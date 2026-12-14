@@ -6,9 +6,11 @@
 
 *Terra, as we imagine it. All eight illustrations in this guide are generated concept art. The runnable project begins with the language underneath this world.*
 
-[Start here](#run-origin) · [First experiment](#cj-at-the-stream) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
+[Start here](#run-origin) · [First experiment](#cj-at-the-stream) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
 
 ## Where we are
+
+**CJ is the intelligence. [Origin](docs/origin.md) is his programming language. [Fabric](docs/fabric.md) is the virtual machine that runs Origin programs.** The [Origin compiler](origin/compiler) is itself written in Origin. It can compile its own source. The [stream experiment](examples/stream.ori) uses the same language to decide what CJ can answer, learn or act on.
 
 CJ Universe is an independent project built from scratch. Our goal is an embodied intelligence that can notice uncertainty, design an experiment, explain the result, and turn a discovery into a skill it can use somewhere new. We also want to find out whether CJ can improve his own learning algorithms under independent evaluation.
 
@@ -17,7 +19,7 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
 | **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Next engineering step** | Give evidence and skills stable identities across sessions. Test a newly introduced rival rule, an interrupted write and a replayed decision before adding more readers. |
+| **Phase 1 in progress** | [Persistent stream profiles](docs/memory.md) preserve observations, predictions, lessons and plans across restarts. Changes to evidence or the rule catalog retire earlier decisions. |
 | **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
@@ -53,7 +55,7 @@ fn main() -> Int {
 | `./origin.sh emit-fabric examples/stream.ori > build/stream.fab` | Save a binary image after building |
 | `./origin.sh exec-fabric build/stream.fab` | Run a saved image without invoking a compiler |
 | `./origin.sh run-fabric examples/stream.ori` | Compile and run directly on Fabric |
-| `./origin.sh test` | Rebuild, test language behavior and errors, compare arithmetic with Python and verify examples |
+| `./origin.sh test` | Rebuild, test language behavior and errors, compare arithmetic with Python, verify examples and exercise persistent profiles |
 
 Read the [language reference](docs/origin.md) and [example walkthrough](examples/README.md). Origin 0.1 supports functions, forward calls, recursion, local variables, conditions, loops, short-circuit logic, checked signed arithmetic, byte strings and mutable integer lists. Runtime allocations live until process exit. A long-running world will require a different memory strategy.
 
@@ -80,7 +82,26 @@ Replay a [journal of observations and corrections](examples/README.md#replay-a-c
 
 The history first supports a prediction that the cube floats. A second report contradicts the first account of the metal block. Every rule now fails. Withdraw the conflicting report and a new prediction becomes possible. The original prediction remains in history, marked stale. Withdrawing both reports leaves two rules that disagree.
 
-The automatic and replay modes use one procedure to derive the surviving rules and record a prediction. The journal holds up to 256 events and replays from input. It is a first test of the memory design. It has no persistent profile or autonomous perception.
+The automatic experiment and journal replay run in memory. They share their rule checks with the persistent version below.
+
+### What does CJ remember after a restart?
+
+Each call below starts a new process. The first question has a supported answer. Add a competing rule and ask the same question again.
+
+```sh
+profile="$(mktemp -d)/stream.json"
+./cj.sh "$profile" init
+./cj.sh "$profile" observe marble sinks --op marble
+./cj.sh "$profile" observe metal sinks --op metal
+./cj.sh "$profile" predict --op first
+./cj.sh "$profile" ask "Will the cube float?"
+./cj.sh "$profile" catalog v2 --op rival
+./cj.sh "$profile" ask "Will the cube float?"
+```
+
+The first reply says the cube floats. Catalog v2 adds a rule that only light red objects float. It fits both reports and predicts that the cube sinks. CJ now withholds the answer. The saved prediction can still be explained, but its authority to act has expired.
+
+The [memory guide](docs/memory.md) shows how to follow the evidence, apply a saved lesson, preview an action and execute a plan once. This experiment supports one question, four observable objects and up to 256 events per profile. An action scores a prediction against a fictional fixture.
 
 The program computes the experiment order. We supplied the rules and fictional observations. The next research challenge is to generate candidate explanations, choose measurements through the body and handle noise or a missing correct rule.
 
@@ -118,7 +139,7 @@ flowchart TD
     V -->|accepted versions| M
 ```
 
-Origin is the implementation language. Fabric already runs Origin programs. The remaining systems are intended to run on it. See the [technical design](docs/architecture.md) for boundaries, responsibilities and recovery.
+Origin is the planned language for CJ’s reasoning, memory policies, perception and language, as well as Soma, Terra, Horizon and Genesis. Fabric already runs Origin programs. We intend to build the guest operating system in Origin as its low-level capabilities grow. The current Fabric interpreter and Origin runtime use C11. The host still supplies the actual processor, memory, files and devices. See the [technical design](docs/architecture.md) for boundaries, responsibilities and recovery.
 
 ## How CJ would think
 
@@ -186,8 +207,10 @@ Origin is the language. CJ is the intelligence we want to build with it. Self-ho
 1. The [Python seed](origin/bootstrap/seed.py) reads the [Origin compiler](origin/compiler) in filename order. A host C11 toolchain builds the first executable using the [runtime](origin/runtime/origin.h).
 2. Stage 1 compiles the same Origin source to C. The host builds stage 2. Stage 2 repeats the process to produce stage 3.
 3. The [bootstrap script](tools/bootstrap.sh) requires the stage 2 and 3 C files to match byte for byte, then checks a stage 3 replay. It reports whether native binaries also match on this host. Stable output alone cannot prove compiler correctness.
-4. The [test driver](tools/test.sh) checks independent expectations for valid programs, rejection, runtime faults, arithmetic and example output. Python is used for initial bootstrapping and tests. The built compiler runs without Python. Generating a new native executable still requires the C toolchain.
+4. The [test driver](tools/test.sh) checks independent expectations for valid programs, rejection, runtime faults, arithmetic and example output. The built compiler runs without Python. Generating a new native executable still requires the C toolchain.
 5. The native compiler translates itself into a portable FAB1 program. Fabric runs that guest compiler twice, first to reproduce its own image, then to regenerate the native C source. Both comparisons must match byte for byte.
+
+**Why is Python still here?** The compiler is self-hosting. Python starts the first build, runs tests and supplies the [profile command line](cj/cli.py) and [durable storage](cj/store.py). Origin 0.1 can read standard input and write output. It has no file locking, atomic file replacement or disk synchronization primitives. Those services currently come from the Linux host through Python. The [decision rules](examples/stream.ori) run in Origin. Each profile request runs on Fabric and as native code. Both results must match before CJ returns an answer or saves a change.
 
 The language roadmap includes an intermediate representation shared across backends, modules, data types for richer records, a standard library, memory management for long-running programs, optimization, a debugger, profiler, interactive shell and package management. Keep ahead-of-time execution for stable programs, an interpreter for checking semantics, and consider just-in-time compilation for frequent guest code after measuring it.
 
@@ -247,9 +270,10 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] Run the Origin compiler inside Fabric and reproduce the FAB1 compiler image and C11 translation.
 - [x] Execute the same small Origin program on the host and the Fabric interpreter. Compare results and costs.
 - [x] Establish one decision and memory path for the stream experiment, including conflicting evidence and withdrawal.
-- [ ] Give records stable identities, version the rule catalog and reject stale decisions after restart.
-- [ ] Verify that a reader can explain a withdrawn decision without treating it as current.
-- [ ] Extend that path across every live reader and writer before leaving Phase 1.
+- [x] Give records stable identities, version the rule catalog and reject stale decisions after restart.
+- [x] Verify that a reader can explain a withdrawn decision without treating it as current.
+- [x] Exercise all current [profile commands](tests/profile_contract.py) through the same Origin checks and test [concurrent and interrupted writes](tests/profile_atomic.py).
+- [ ] Keep Phase 1 open as the experiment grows beyond one question. Verify that evidence for one question cannot authorize another, including through a saved lesson or plan.
 
 ### How to keep the project honest
 

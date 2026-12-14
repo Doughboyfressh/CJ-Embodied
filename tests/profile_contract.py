@@ -1,0 +1,129 @@
+"""Account for every public profile command, including its failure path."""
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from cj import cli, engine, store
+
+
+# Public requests in order, paired with the only event each may append.
+# @ expands to the profile ID returned by init. Reads have no event.
+REQUESTS = [
+    ("init", None),
+    ("observe marble sinks", "marble sinks"),
+    ("observe metal sinks", "metal sinks"),
+    ("predict", "predict"),
+    ("learn @:3", "learn 3"),
+    ("apply @:4", "apply 4"),
+    ("plan @:5", "plan 5"),
+    ("status", None),
+    ("ask", None),
+    ("simulate @:5", None),
+    ("act @:3", "act 3"),
+    ("execute @:6", "execute 6"),
+    ("withdraw @:2", "withdraw 2"),
+    ("catalog v2", "catalog v2"),
+    ("recover", "recover"),
+    ("recall @:3", None),
+    ("explain @:5", None),
+    ("history", None),
+]
+
+
+class ProfileContract(unittest.TestCase):
+    def request(self, argv, journal, *, fail=False, publish=False):
+        path = Path(argv[0])
+        before = path.read_bytes() if path.exists() else None
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(store, "resolve", wraps=store.resolve) as resolve, \
+                patch.object(engine, "run", wraps=engine.run) as run, \
+                patch.object(store, "_publish", wraps=store._publish) as commit, \
+                redirect_stdout(out), redirect_stderr(err):
+            if fail:
+                run.side_effect = ValueError("engine unavailable")
+            code = cli.main(argv)
+        resolve.assert_called_once()
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], journal)
+        self.assertEqual(run.call_args.kwargs.get("view"),
+                         {"status": 0, "recall": 3, "explain": 5}.get(argv[1]))
+        self.assertEqual(run.call_args.kwargs.get("preview"), 5 if argv[1] == "simulate" else None)
+        self.assertEqual(commit.call_count, int(publish))
+        after = path.read_bytes() if path.exists() else None
+        self.assertEqual(before != after, publish)
+        if fail:
+            self.assertEqual(code, 1)
+            self.assertIn("engine unavailable", err.getvalue())
+            self.assertEqual(out.getvalue(), "")
+            return
+        self.assertEqual(code, 0, err.getvalue())
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["revision"], len(journal))
+        return result
+
+    def test_disagreement_never_becomes_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "profile"
+            store.resolve(path, "init")
+            store.resolve(path, "observe", ["marble", "sinks"], op="a")
+            store.resolve(path, "observe", ["metal", "sinks"], op="b")
+            profile = store.resolve(path, "predict", op="p").profile
+            ref = profile + ":3"
+            before = path.read_bytes()
+            run = engine._execute
+
+            def disagree(argv, data=b""):
+                result = run(argv, data)
+                if "--engine" not in argv or "run-fabric" in argv:
+                    return result
+                # Make the final native line well formed but wrong. Keep all
+                # prior receipts intact, so historical replay alone would pass.
+                lines = result.splitlines()
+                if "--view" in argv:
+                    lines[-1] = b"stale|0"
+                else:
+                    lines[-1] = lines[-1].replace(b"|floats|", b"|sinks|")
+                return b"\n".join(lines) + b"\n"
+
+            with patch.object(engine, "_execute", side_effect=disagree):
+                for action, op in [("recall", None), ("simulate", None), ("act", "try")]:
+                    for native in (False, True):
+                        with self.subTest(action=action, native=native):
+                            with self.assertRaisesRegex(ValueError, "disagree"):
+                                store.resolve(path, action, [ref], op=op, native=native)
+                            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(store.resolve(path, "act", [ref], op="try").state["ticks"], 1)
+
+    def test_every_command_requires_the_same_replay(self):
+        arities = {req.split()[0]: len(req.split()) - 1 for req, _ in REQUESTS}
+        self.assertEqual(store.COMMANDS, arities)
+        self.assertEqual(set(store.WRITES), {req.split()[0] for req, cmd in REQUESTS if cmd})
+        self.assertEqual(set(store.READS), set(arities) - set(store.WRITES) - {"init"})
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, journal = "", []
+            for request, command in REQUESTS:
+                argv = [str(Path(tmp) / "profile"), *request.replace("@", profile).split()]
+                if command:
+                    journal.append(command)
+                    argv.extend(["--op", str(len(journal))])
+                with self.subTest(request=request):
+                    self.request(argv, journal, fail=True)
+                    result = self.request(argv, journal, publish=bool(command) or request == "init")
+                    profile = result["profile"]
+                    if command:
+                        self.assertEqual(result["event"]["command"], command)
+                        self.assertFalse(result["duplicate"])
+                        self.request(argv, journal, fail=True)
+                        self.assertTrue(self.request(argv, journal)["duplicate"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

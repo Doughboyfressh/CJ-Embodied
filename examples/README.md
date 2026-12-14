@@ -82,6 +82,27 @@ with status 1. Output for earlier valid lines may already be visible.
 Any observation or withdrawal makes prior decisions stale, even if a later
 decision agrees. Here "current" means the evidence is unchanged. It does
 not imply that a prediction is certain or a rule is valid in general.
-Line IDs are local to one journal. The experiment assumes a fixed rule
-catalog and a static object tray. General memory, durable decisions and
-cross-session identity remain design goals.
+Line IDs are local to one journal. Standalone replay uses a fixed rule
+catalog and a static object tray.
+
+## Keep a decision across runs
+
+The [profile commands](../docs/memory.md) run the same Origin program
+and save the history on the host. Each command below starts a new process.
+
+```sh
+profile="$(mktemp -d)/stream.json"
+./cj.sh "$profile" init
+./cj.sh "$profile" observe marble sinks --op marble
+./cj.sh "$profile" observe metal sinks --op metal
+./cj.sh "$profile" predict --op cube
+./cj.sh "$profile" ask --native
+./cj.sh "$profile" catalog v2 --op rival
+./cj.sh "$profile" ask
+```
+
+The next process reopens the saved prediction. Both targets check each request. Density alone
+survives the first two reports, so CJ answers that the cube floats.
+Catalog v2 adds a rule that predicts floating only for red objects under
+50 g. Both rules fit the reports but disagree on the cube. CJ now
+withholds the answer. The saved prediction keeps its original ID.

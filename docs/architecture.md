@@ -1,18 +1,22 @@
 # CJ Universe architecture
 
-**Current scope.** [Origin 0.1](origin.md) is the programming language.
-The [stream experiment](../examples/README.md#cj-at-the-stream) uses four
-handwritten rules and fictional observations. Give it one test and it
-withholds a prediction about a wooden cube. Give it two and it can predict
-the outcome. [Journal replay](../examples/README.md#replay-a-correction)
-can withdraw observations and compare old and current decisions. Its
-line IDs are meaningful only in that single input history. The larger
-design extends this check to decisions about when
-CJ has enough evidence to act, remember a conclusion or reuse a skill.
+**Phase 1** tests one question about a wooden cube. The standalone
+[stream experiment](../examples/README.md#cj-at-the-stream) chooses tests
+that distinguish four handwritten rules. [Journal replay](../examples/README.md#replay-a-correction)
+lets you correct observations in a single input history.
 
-The examples run natively and on the [Fabric reference VM](fabric.md).
-CJ, the embodied simulation and the guest operating system are proposed
-systems.
+[Persistent profiles](memory.md) use the same [Origin](origin.md) program
+on the [Fabric reference VM](fabric.md) and as a native executable. Both
+results must match before a profile request can succeed. Origin
+checks which answers, lessons, plans, previews and scored trials the
+evidence supports. The [Python host](../cj/store.py) locks the profile,
+replays its history through Origin and verifies each saved decision
+before publishing a change. An old prediction remains available for
+explanation after a correction, a catalog change or a recovery.
+
+Each profile holds up to 256 events. An action scores a prediction about
+the cube. Autonomous CJ, the embodied simulation and the guest operating
+system remain proposals.
 
 ## Build the language once
 

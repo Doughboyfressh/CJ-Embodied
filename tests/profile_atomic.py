@@ -1,0 +1,236 @@
+"""Exercise the persistent CJ writer across competing and interrupted processes."""
+
+import errno
+import json
+import os
+import runpy
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from cj import store
+
+
+def inject_fault():
+    # Only the child running the real CLI gets these faults. Do not unwind
+    # Python or run cleanup handlers on either side of the publication point.
+    _, fault = sys.argv[1:3]
+    del sys.argv[1:3]
+    replace = os.replace
+    sync = os.fsync
+
+    def interrupt(src, dst, **kwargs):
+        if Path(dst).name != Path(sys.argv[1]).name:
+            return replace(src, dst, **kwargs)
+        if fault == "after":
+            replace(src, dst, **kwargs)
+        os._exit(71)
+
+    def io_error(fd):
+        if fault == "directory" and not stat.S_ISDIR(os.fstat(fd).st_mode):
+            return sync(fd)
+        raise OSError(errno.EIO, "simulated sync failure")
+
+    if fault in ("sync", "directory"):
+        os.fsync = io_error
+    else:
+        os.replace = interrupt
+    runpy.run_module("cj.cli", run_name="__main__")
+
+
+class ProfileAtomic(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "CJ profile.json"
+        self.initial = self.ok("init")
+
+    def invoke(self, args, fault=None):
+        cmd = [ROOT / "cj.sh"]
+        env = os.environ.copy()
+        if fault == "fuel":
+            env["FABRIC_FUEL"] = "1"
+        elif fault:
+            cmd = [sys.executable, __file__, "--fault", fault]
+        return subprocess.run([*cmd, self.path, *args], cwd=ROOT, env=env,
+                              capture_output=True, timeout=30)
+
+    def ok(self, *args):
+        result = self.invoke(args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def refused(self, *args, fault=None):
+        before = self.path.read_bytes()
+        result = self.invoke(args, fault)
+        self.assertGreater(result.returncode, 0)
+        self.assertEqual(result.stdout, b"")
+        self.assertTrue(result.stderr)
+        self.assertNotIn(b"Traceback", result.stderr)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def ready(self):
+        self.ok("observe", "marble", "sinks", "--op", "marble")
+        self.ok("observe", "metal", "sinks", "--op", "metal")
+        return self.ok("predict", "--op", "prediction")
+
+    def single_winner(self, pool, *args):
+        attempts = [(*args, "--op", f"a{i}") for i in range(4)]
+        results = list(pool.map(self.invoke, attempts))
+        self.assertEqual(sum(r.returncode == 0 for r in results), 1, results)
+        for result in results:
+            if result.returncode:
+                self.assertGreater(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertTrue(result.stderr)
+                self.assertNotIn(b"Traceback", result.stderr)
+        return json.loads(next(r.stdout for r in results if not r.returncode))
+
+    def test_parallel_writers(self):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            batch = [("observe", "ball", "floats", "--op", str(i)) for i in range(4)]
+            results = list(pool.map(self.invoke, batch))
+            for result in results:
+                self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.ok("status")["state"]["active"], [1, 2, 3, 4])
+
+            prediction = self.ready()
+            self.single_winner(pool, "act", prediction["event"]["id"], "--at", prediction["snapshot"])
+            current = self.ok("status")
+            self.assertEqual(current["revision"], prediction["revision"] + 1)
+            self.assertEqual(current["state"]["ticks"], 1)
+
+            retry = ("act", prediction["event"]["id"], "--op", "once", "--at", current["snapshot"])
+            receipts = list(pool.map(lambda _: self.ok(*retry), range(4)))
+            self.assertEqual(sum(r["duplicate"] for r in receipts), 3)
+            for result in receipts:
+                self.assertEqual(result["event"], receipts[0]["event"])
+        self.assertEqual(self.ok("status")["state"]["ticks"], 2)
+        self.ok("recover", "--op", "barrier")
+        self.refused("predict", "--op", "barrier")  # A valid command cannot rebind an ID.
+        before = self.path.read_bytes()
+        replay = self.ok(*retry)
+        self.assertTrue(replay["duplicate"])
+        self.assertEqual(replay["event"], receipts[0]["event"])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.refused(*retry[:-2])  # Same operation ID, missing snapshot.
+
+    def test_one_execution_per_plan(self):
+        decision = self.ready()["event"]["id"]
+        plan = self.ok("plan", decision, "--op", "plan")
+        ref = plan["event"]["id"]
+        self.assertEqual(self.ok("status")["plans"], [ref])
+        # Distinct operations and no --at. The plan itself can be consumed once.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            winner = self.single_winner(pool, "execute", ref)
+        committed = self.ok("status")
+        self.assertEqual(committed["revision"], plan["revision"] + 1)
+        self.assertEqual(committed["plans"], [])
+        self.assertEqual(committed["state"]["ticks"], 1)
+        self.assertEqual(committed["state"]["score"], 1)
+        retry = self.ok("execute", ref, "--op", winner["event"]["op"])
+        self.assertTrue(retry["duplicate"])
+        self.assertEqual(retry["event"], winner["event"])
+        self.assertEqual(self.ok("status"), committed)
+
+        pending = self.ok("plan", decision, "--op", "pending")["event"]["id"]
+        self.ok("recover", "--op", "recover")
+        self.refused("execute", pending, "--op", "stale")
+        decision = self.ok("predict", "--op", "again")["event"]["id"]
+        pending = self.ok("plan", decision, "--op", "last")["event"]["id"]
+        self.ok("withdraw", f'{plan["profile"]}:2', "--op", "correct")
+        self.ok("observe", "metal", "sinks", "--op", "replace")
+        self.refused("execute", pending, "--op", "obsolete")
+        status = self.ok("status")
+        self.assertEqual(status["plans"], [])
+        self.assertEqual(status["state"]["ticks"], 1)
+
+    def test_interrupted_action(self):
+        prediction = self.ready()
+        act = ("act", prediction["event"]["id"], "--op", "try", "--at", prediction["snapshot"])
+        self.refused(*act, fault="fuel")
+        self.refused(*act, fault="sync")
+        before = self.path.read_bytes()
+        for fault in ("before", "after"):
+            result = self.invoke(act, fault)
+            self.assertEqual(result.returncode, 71, result.stderr)
+            self.assertEqual(result.stdout, b"")
+            if fault == "before":
+                self.assertEqual(self.path.read_bytes(), before)
+                self.assertEqual(self.ok("status")["state"], prediction["state"])
+        committed = self.ok("status")
+        self.assertEqual(committed["revision"], prediction["revision"] + 1)
+        self.assertEqual(committed["state"]["ticks"], 1)
+        self.assertEqual(committed["state"]["score"], 1)
+        self.assertTrue(self.ok(*act)["duplicate"])
+        self.assertEqual(self.ok("status"), committed)
+
+    def test_directory_sync_failure_leaves_retryable_receipt(self):
+        prediction = self.ready()
+        act = ("act", prediction["event"]["id"], "--op", "trial", "--at", prediction["snapshot"])
+        result = self.invoke(act, fault="directory")
+        self.assertGreater(result.returncode, 0)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"durability uncertain", result.stderr)
+        # Rename succeeded. A process restart can see the commit even though
+        # the directory sync failed and power-loss durability is unknown.
+        committed = self.ok("status")
+        self.assertEqual(committed["revision"], prediction["revision"] + 1)
+        self.assertEqual(committed["state"]["ticks"], 1)
+        self.refused(*act, fault="directory")  # The duplicate must retry the directory sync.
+        self.assertTrue(self.ok(*act)["duplicate"])
+        self.assertEqual(self.ok("status"), committed)
+
+    def test_store_only_accepts_one_append(self):
+        event = self.ok("predict", "--op", "original")["event"]
+        before = self.path.read_bytes()
+        profile = self.initial["profile"]
+        second = dict(event, id=f"{profile}:2", op="second")
+        third = dict(event, id=f"{profile}:3", op="third")
+        snapshot = store.resolve(self.path, "history")
+        snapshot.events[0]["state"]["answer"] = True
+        snapshot.events.extend([second, third])
+        self.assertEqual(self.path.read_bytes(), before)
+        with self.assertRaises(ValueError):
+            store.resolve(self.path, "act", [event["id"]], op="disputed")
+        self.assertEqual(self.path.read_bytes(), before)
+        for events in [
+            [second], [event, third], [event, dict(second, op="original")],
+            [event, dict(second, at=f"{profile}:2")],
+            # False and 0 compare equal in Python. Only the Boolean is valid.
+            [event, dict(second, state=dict(event["state"], answer=0))],
+        ]:
+            self.path.write_bytes(store._encode(dict(profile=profile, events=events)))
+            self.refused("predict", "--op", "append")
+
+    def test_corrupt_history(self):
+        prediction = self.ready()
+        self.refused("init")
+        original = self.path.read_bytes()
+        # Valid checksum, wrong historical proof. The latest proof is untouched.
+        doc = json.loads(original)
+        doc["events"][0]["state"] = self.initial["state"]
+        forged = store._encode({"profile": prediction["profile"], "events": doc["events"]})
+        changed = original.replace(b'"prediction"', b'"other"')
+        self.assertNotEqual(changed, original)
+        for invalid in (b"", original[:len(original) // 2], changed, forged):
+            self.path.write_bytes(invalid)
+            self.refused("status")
+            self.refused("predict", "--op", "append")
+            self.refused("predict", "--op", "prediction")  # A retry also needs a valid history.
+        self.path.unlink()
+        self.assertGreater(self.invoke(["status"]).returncode, 0)
+        self.assertFalse(self.path.exists())
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--fault"]:
+        inject_fault()
+    else:
+        unittest.main(verbosity=2)
