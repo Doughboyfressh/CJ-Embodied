@@ -201,6 +201,26 @@ The optimizer, synthesis and deployment run in Origin. The profile
 contains only the ordinary events. Retracting evidence removes its
 influence on the reconstructed program.
 
+### Learning how to revise a search
+
+With 28 comparable solutions, the same replay can [compare methods of
+growing a strategy](evolution.md). A pilot tests which failure signal
+and training penalty produced shorter searches on later examples.
+The selected method starts again on six new cases. Each added condition
+asks whether the preceding program would have failed on an earlier case.
+Both evaluating the condition and falling back to the parent reduce
+the nesting depth. Two changes allow at most four cases of lookback
+for evaluating conditions, plus four for selecting an earlier solution.
+
+Axiom uses the existing path cache and revision witnesses. It compares
+the final program with its ancestors and both earlier planners on
+separate design and validation windows. A gain that depends on a
+single favorable result stays provisional. Later cases can support
+it or retire it. The [host checks](../tests/evolution_wire.py) include
+a forged promotion with exactly the same tree and weights. A
+[profile replay](../tests/profile_evolution.py) checks retirement,
+promotion and withdrawal with one journal and unchanged permissions.
+
 ### Revising a decision
 
 A new observation can force a longer program or a different search

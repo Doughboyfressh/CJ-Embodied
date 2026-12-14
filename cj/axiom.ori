@@ -1967,11 +1967,231 @@ fn revisionStatus(episodes: List, losses: List, repairs: List, first: Int, revis
     return 3;
 }
 
+// Learn how to grow a search program. Each case has four lag paths,
+// stored as (4 * questions + 2 * missed prediction + slower than best).
+// Miss and slow need not agree. A miss can still find the answer cheaply.
+fn lagSignals(episodes: List, t: Int, costs: List, offset: Int, signals: List) -> Int {
+    let best: Int = 8;
+    let lag: Int = 1;
+    while lag <= 4 {
+        if get(costs, offset + lag - 1) < best { best = get(costs, offset + lag - 1); }
+        lag = lag + 1;
+    }
+    lag = 1;
+    while lag <= 4 {
+        let cost: Int = get(costs, offset + lag - 1);
+        let value: Int = 4 * cost;
+        if !repeatsAt(episodes, t, lag) { value = value + 2; }
+        if cost > best { value = value + 1; }
+        push(signals, value);
+        lag = lag + 1;
+    }
+    return 0;
+}
+
+// Header (generator, status, proposed lag), six pilots and one fresh
+// program, then early witnesses. A program is a seed lag followed by
+// up to two (delay, replacement lag) pairs. Zero marks an unused pair.
+fn programAt(g: Int) -> Int { return 3 + 5 * g; }
+
+fn programDepth(evolution: List, pos: Int) -> Int {
+    if get(evolution, pos + 1) == 0 { return 0; }
+    if get(evolution, pos + 3) == 0 { return 1; }
+    return 2;
+}
+
+fn parentFailed(signals: List, evolution: List, pos: Int, depth: Int, g: Int, t: Int) -> Bool {
+    let lag: Int = programLag(signals, evolution, pos, depth, g, t);
+    let value: Int = get(signals, 4 * t + lag - 1);
+    if g % 2 == 0 { return value / 2 % 2 == 1; }
+    return value % 2 == 1;
+}
+
+// Retain the previous program as an operator. Evaluate it as of an
+// earlier case to build a new predicate, then as of today for fallback.
+// Both calls decrease depth. No choice can depend on its own outcome.
+fn programLag(signals: List, evolution: List, pos: Int, depth: Int, g: Int, t: Int) -> Int {
+    if depth == 0 { return get(evolution, pos); }
+    let gate: Int = pos + 2 * depth - 1;
+    if parentFailed(signals, evolution, pos, depth - 1, g, t - get(evolution, gate)) {
+        return get(evolution, gate + 1);
+    }
+    return programLag(signals, evolution, pos, depth - 1, g, t);
+}
+
+// Penalize misses only during synthesis. Every subsequent comparison
+// (including choosing a generator) is in actual question counts.
+fn programLoss(signals: List, evolution: List, pos: Int, depth: Int, g: Int,
+               start: Int, end: Int, penalty: Int) -> Int {
+    let total: Int = 0;
+    let t: Int = start;
+    while t < end {
+        let lag: Int = programLag(signals, evolution, pos, depth, g, t);
+        let value: Int = get(signals, 4 * t + lag - 1);
+        total = total + value / 4 + penalty * (value / 2 % 2);
+        t = t + 1;
+    }
+    return total;
+}
+
+fn growProgram(signals: List, evolution: List, pos: Int, g: Int, start: Int) -> Int {
+    let best: Int = -1;
+    let seed: Int = 0;
+    let lag: Int = 1;
+    while lag <= 4 {
+        set(evolution, pos, lag);
+        let loss: Int = programLoss(signals, evolution, pos, 0, g, start, start + 6, g / 2);
+        if best < 0 || loss < best { best = loss; seed = lag; }
+        lag = lag + 1;
+    }
+    set(evolution, pos, seed);
+    let depth: Int = 0;
+    while depth < 2 {
+        let gate: Int = pos + 2 * depth + 1;
+        let wait: Int = 0;
+        let alt: Int = 0;
+        let delay: Int = 1;
+        while delay <= 2 {
+            let count: Int = 0;
+            let t: Int = start;
+            while t < start + 6 {
+                if parentFailed(signals, evolution, pos, depth, g, t - delay) { count = count + 1; }
+                t = t + 1;
+            }
+            // Require support for both branches. Keep the parent on a
+            // tie, then prefer the earliest delay and smallest lag.
+            if count >= 2 && count <= 4 {
+                set(evolution, gate, delay);
+                lag = 1;
+                while lag <= 4 {
+                    set(evolution, gate + 1, lag);
+                    let score: Int = programLoss(signals, evolution, pos, depth + 1, g, start, start + 6, g / 2);
+                    if score < best { best = score; wait = delay; alt = lag; }
+                    lag = lag + 1;
+                }
+            }
+            delay = delay + 1;
+        }
+        set(evolution, gate, wait);
+        set(evolution, gate + 1, alt);
+        if wait == 0 { return depth; }
+        depth = depth + 1;
+    }
+    return depth;
+}
+
+// Four history rows allow two nested delays of two. Freeze six
+// different designs BEFORE accumulating the next four judge rows.
+fn pilotSearch(episodes: List, bank: List, graph: List, n: Int, cache: List,
+               first: Int, evolution: List, signals: List) -> Int {
+    while size(evolution) < programAt(7) { push(evolution, 0); }
+    let t: Int = first - 14;
+    while size(signals) < 4 * t { push(signals, 0); }
+    while t < first {
+        push(evolution, get(episodes, 2 * t));
+        let costs: List = list();
+        let lag: Int = 1;
+        while lag <= 4 {
+            let votes: List = lagWeights(episodes, n, t, 0, lag);
+            push(costs, recordPath(bank, graph, votes, cache, episodes, t, evolution));
+            lag = lag + 1;
+        }
+        lagSignals(episodes, t, costs, 0, signals);
+        t = t + 1;
+        if t == first - 4 {
+            let pilot: Int = 0;
+            while pilot < 6 {
+                growProgram(signals, evolution, programAt(pilot), pilot, first - 10);
+                pilot = pilot + 1;
+            }
+        }
+    }
+    let g: Int = 0;
+    let best: Int = -1;
+    while g < 6 {
+        let pos: Int = programAt(g);
+        let cost: Int = programLoss(signals, evolution, pos, programDepth(evolution, pos), g, first - 4, first, 0);
+        if best < 0 || cost < best { set(evolution, 0, g); best = cost; }
+        g = g + 1;
+    }
+    return get(evolution, 0);
+}
+
+// Score the earlier proposal where it would fire, even if it failed
+// validation. Its fallback is the rolling baseline as of the same case.
+fn revisionCost(losses: List, repairs: List, revision: List, t: Int) -> Int {
+    if get(revision, 0) != 0 && fires(losses, t, revision) {
+        let first: Int = get(revision, 6);
+        let pair: Int = repairIndex(get(revision, 4), get(revision, 5));
+        return get(repairs, (t - first) * repairCount(first) + pair);
+    }
+    return get(losses, 6 * t + 5);
+}
+
+// A new program must earn its complexity twice, against both earlier
+// planners and every simpler ancestor. All use the same question bank.
+fn beatsControls(signals: List, evolution: List, losses: List, repairs: List, revision: List,
+                 start: Int, end: Int) -> Bool {
+    let baseline: Int = 0;
+    let revised: Int = 0;
+    let t: Int = start;
+    while t < end {
+        baseline = baseline + get(losses, 6 * t + 5);
+        revised = revised + revisionCost(losses, repairs, revision, t);
+        t = t + 1;
+    }
+    let pos: Int = programAt(6);
+    let depth: Int = programDepth(evolution, pos);
+    let g: Int = get(evolution, 0);
+    let total: Int = programLoss(signals, evolution, pos, depth, g, start, end, 0);
+    if total >= baseline || total >= revised { return false; }
+    while depth > 0 {
+        depth = depth - 1;
+        if total >= programLoss(signals, evolution, pos, depth, g, start, end, 0) { return false; }
+    }
+    return true;
+}
+
+fn evolutionStatus(signals: List, evolution: List, losses: List, repairs: List, revision: List) -> Int {
+    let first: Int = get(revision, 6);
+    let k: Int = size(signals) / 4;
+    let pos: Int = programAt(6);
+    let depth: Int = programDepth(evolution, pos);
+    let g: Int = get(evolution, 0);
+    set(evolution, 2, programLag(signals, evolution, pos, depth, g, k));
+    if depth == 0 { return 0; }
+    if !beatsControls(signals, evolution, losses, repairs, revision, first, first + 6) { return 1; }
+    if !beatsControls(signals, evolution, losses, repairs, revision, first + 6, first + 10) { return 2; }
+
+    // Would losing just one favorable observation erase the advantage?
+    // Omit the best saving against each planner separately, keeping the
+    // frozen paths. A provisional result may gain support on later cases.
+    let gain: Int = 0;
+    let best: Int = 0;
+    let otherGain: Int = 0;
+    let otherBest: Int = 0;
+    let t: Int = first + 6;
+    while t < k {
+        let lag: Int = programLag(signals, evolution, pos, depth, g, t);
+        let cost: Int = get(signals, 4 * t + lag - 1) / 4;
+        let a: Int = get(losses, 6 * t + 5) - cost;
+        let b: Int = revisionCost(losses, repairs, revision, t) - cost;
+        if t >= first + 10 && (a < 0 || b < 0) { return 3; }
+        gain = gain + a;
+        otherGain = otherGain + b;
+        if a > best { best = a; }
+        if b > otherBest { otherBest = b; }
+        t = t + 1;
+    }
+    if gain <= best || otherGain <= otherBest { return 5; }
+    return 4;
+}
+
 // Review header: winner and four totals over the last eight trials.
 // Append (lesson, four paths) for each replay. Reuse the rolling totals
 // to reconstruct the historical planner with no knowledge of the future.
 fn assessSearch(examples: List, episodes: List, bank: List, graph: List,
-                n: Int, revision: List) -> List {
+                n: Int, revision: List, evolution: List) -> List {
     let review: List = list();
     let k: Int = size(episodes) / 2;
     if k < 3 { return review; }
@@ -1989,6 +2209,8 @@ fn assessSearch(examples: List, episodes: List, bank: List, graph: List,
         while size(revision) < 6 { push(revision, 0); }
         push(revision, first);
     }
+    let signals: List = list();
+    if k >= 28 { pilotSearch(episodes, bank, graph, n, cache, first, evolution, signals); }
     if start < 2 { start = 2; }
     while size(losses) < 6 * start { push(losses, 0); }
     let t: Int = start;
@@ -2033,6 +2255,13 @@ fn assessSearch(examples: List, episodes: List, bank: List, graph: List,
                 push(repairs, recordPath(bank, graph, votes, cache, episodes, t, revision));
                 lag = lag + 1;
             }
+            // The first four single-lag paths are already in the revision.
+            if k >= 28 {
+                lagSignals(episodes, t, repairs, (t - first) * repairCount(first) + 1, signals);
+                if t == first + 5 {
+                    growProgram(signals, evolution, programAt(6), get(evolution, 0), first);
+                }
+            }
             if t == first + 5 {
                 let conditional: Int = fitRevision(losses, repairs, first, revision);
                 fitPeriod(episodes, losses, repairs, first, revision, conditional);
@@ -2041,6 +2270,7 @@ fn assessSearch(examples: List, episodes: List, bank: List, graph: List,
         t = t + 1;
     }
     if size(revision) > 0 { set(revision, 0, revisionStatus(episodes, losses, repairs, first, revision)); }
+    if size(evolution) > 0 { set(evolution, 1, evolutionStatus(signals, evolution, losses, repairs, revision)); }
     return review;
 }
 
@@ -2077,7 +2307,8 @@ fn writeTrials(bank: List, n: Int, rows: List, start: Int, end: Int, width: Int)
 
 // Include the full path witnesses, including rejected alternatives.
 // The existing four-policy review still describes the baseline planner.
-fn writeReview(bank: List, base: List, review: List, weights: List, revision: List) -> Int {
+fn writeReview(bank: List, base: List, review: List, weights: List, revision: List,
+               deployed: List, evolution: List) -> Int {
     if size(review) == 0 { return 0; }
     let start: Int = 5;
     if size(revision) > 0 { start = size(review) - 40; }
@@ -2087,6 +2318,20 @@ fn writeReview(bank: List, base: List, review: List, weights: List, revision: Li
     write(":");
     writeNumbers(review, 1, 5);
     writeTrials(bank, size(base), review, start, size(review), 5);
+    if size(evolution) > 0 {
+        write(cat(":evolve:", str(get(evolution, 0))));
+        write(cat(":", str(get(evolution, 1))));
+        write(":");
+        writeNumbers(deployed, 0, size(deployed));
+        let g: Int = 0;
+        while g <= 6 {
+            if g == 0 { write(":"); } else { write("/"); }
+            let pos: Int = programAt(g);
+            writeNumbers(evolution, pos, pos + 1 + 2 * programDepth(evolution, pos));
+            g = g + 1;
+        }
+        writeTrials(bank, size(base), evolution, programAt(7), size(evolution), 5);
+    }
     if size(revision) > 0 {
         write(":revision:");
         if get(revision, 0) == 0 { write("-"); } else { writeNumbers(revision, 1, 6); }
@@ -2115,13 +2360,18 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
     let graph: List = list();
     while size(graph) <= mask { push(graph, 0); }
     let revision: List = list();
-    let review: List = assessSearch(examples, episodes, bank, graph, n, revision);
+    let evolution: List = list();
+    let review: List = assessSearch(examples, episodes, bank, graph, n, revision, evolution);
     let policy: Int = 1;
     if size(review) > 0 { policy = get(review, 0); }
     let base: List = searchWeights(examples, episodes, n, size(episodes), policy);
     let weights: List = base;
     if size(revision) > 0 && get(revision, 0) == 4 {
         weights = lagWeights(episodes, n, size(episodes) / 2, get(revision, 4), get(revision, 5));
+    }
+    let previous: List = weights;
+    if size(evolution) > 0 && get(evolution, 1) == 4 {
+        weights = lagWeights(episodes, n, size(episodes) / 2, 0, get(evolution, 2));
     }
     let memo: List = searchMemo(mask);
     let cost: Int = solveSearch(bank, graph, weights, memo, mask);
@@ -2176,7 +2426,7 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
             i = i + 1;
         }
     }
-    writeReview(bank, base, review, weights, revision);
+    writeReview(bank, base, review, previous, revision, weights, evolution);
     return true;
 }
 

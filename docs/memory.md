@@ -188,6 +188,7 @@ After the [nested discovery](recursive.md) example, try these forms.
 | `"How would you search for PROFILE:N?"` | Show the [measurement tree](search.md) for the alternatives that remain today, including matching saved lessons. |
 | `"How did you evaluate the search for PROFILE:N?"` | Compare [search policies](assessment.md), see their paths on the last trial or find out why CJ cannot score them yet. |
 | `"How did you revise the search for PROFILE:N?"` | Show the [proposed change](revision.md), the separate validation results and the lesson that retired it, if any. |
+| `"How did you improve the search for PROFILE:N?"` | Show [how CJ trained the strategy](evolution.md), each generation’s scores and whether one result accounts for the gain. |
 | `"What would change without PROFILE:M for PROFILE:N?"` | Probe prediction N without report M. |
 
 Named lookups require exactly one match for each reference. Use IDs if
@@ -383,9 +384,10 @@ candidates, which may still tie.
 
 With at least three comparable solutions, `strategy.evaluation` gives
 the winning baseline `policy`, its `weights` in candidate order and
-question totals in `scores`. The weighted `strategy.cost` uses the final
-weights in `strategy.revision` when present, otherwise the baseline
-weights. Either can ignore some or all of the matches in `sources`.
+question totals in `scores`. For the weights used in `strategy.cost`
+look first in `strategy.evolution`, then `strategy.revision`, then
+`strategy.evaluation`. Use the first section present. Each method
+can ignore some or all of the matches in `sources`.
 
 - `episodes` lists qualifying `lesson` IDs and one-based `candidate`
   numbers in save order.
@@ -402,10 +404,21 @@ the baseline. Only an `active` revision replaces the baseline weights.
 | `status` | `none` if nothing qualified, `rejected` if validation failed, `retired` on later failure, `ready` for a validated condition that is currently false, or `active`. |
 | `program` | A learned `period`, a condition with `span`, `reference`, `threshold` and two `lags`, or `null`. A zero lag omits a vote. |
 | `margin` | Current excess questions over the reference for a condition, otherwise `null`. The reference `best` means the shortest path on each earlier trial. |
-| `weights` | Actual weights used for the displayed tree. |
+| `weights` | Recommendation after revision. An active evolved strategy can replace it. |
 | `fit`, `validation` | Total questions for the usual planner (`incumbent`), the replacement (`repair`), and the proposed rule (`conditional`), plus `triggers`. A repeat applies on every trial. These totals are `null` without a proposal. |
 | `trials` | The saved `lesson`, `phase`, baseline `incumbent` and its `path`, candidate `repair` path, previous `margin` and whether the rule `triggered`. These hypothetical paths remain visible after retirement. |
 | `retired` | First monitoring lesson that invalidated the proposal, or `null`. |
+
+At 28 eligible solutions, `strategy.evolution` records how CJ
+[compared training methods and grew a strategy](evolution.md).
+
+| Field | Meaning |
+|---|---|
+| `pilots`, `chosen` | Six methods in order of increasing miss penalty (0, 1, 2), then signal (`miss`, `slow`). Each records its `program`, penalized `fit` totals and four later question counts in `costs`. The winner's index starts at zero. |
+| `program`, `fit` | A fresh starting lag followed by up to two delay and replacement lag pairs. Each generation has one training total including penalties. |
+| `trials` | Each `lesson`, its `phase`, every generation's `lags` and raw question `costs`, plus the `baseline` and hypothetical `revision` counts. |
+| `status` | `none` for a starting rule alone, `outscored` for a failed design comparison, `rejected` for failed validation, `provisional` for a gain that depends on one case, `active` for a deployed rule or `retired` after a monitoring loss. |
+| `lag`, `weights`, `retired` | The proposed lag even when unused, the actual weights in candidate order and the first retiring lesson ID or `null`. Only `active` replaces the revision's recommendation. |
 
 These are read-time suggestions. A later lesson can influence their
 order even when the target's scope is frozen. It cannot add a new

@@ -165,6 +165,13 @@ the first mistake when a pattern breaks. The comparison uses the
 original tree for each trial. Live searches can re-plan after each
 measurement, so the real cost can differ from the replay estimate.
 
+### Beyond the first revision
+
+At 28 comparable solutions CJ also [compares six ways to train a
+strategy](evolution.md). The revision remains visible as a control.
+When the new strategy qualifies, the tree uses its weights. The
+comparisons below end at 27 solutions.
+
 ## Results on new tasks
 
 The [native comparison](../tools/replay_search.py) tested every string

@@ -19,7 +19,7 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
 | **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), [find a hidden switch between skills](docs/induction.md), [turn a switch into a new test](docs/invention.md), learn a repeating pattern, [evaluate search strategies](docs/assessment.md), [revise a failing search](docs/revision.md), explain a prediction and stop dependent plans when the evidence changes. |
+| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), [find a hidden switch between skills](docs/induction.md), [turn a switch into a new test](docs/invention.md), learn a repeating pattern, [evaluate search strategies](docs/assessment.md), [revise a failing search](docs/revision.md), [use a strategy’s mistakes to build its successor](docs/evolution.md), explain a prediction and stop dependent plans when the evidence changes. |
 | **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
@@ -167,6 +167,14 @@ A [separate test](docs/assessment.md#what-happens-when-a-pattern-breaks) tried e
 With 20 comparable solutions, CJ can [learn when to change course](docs/revision.md). In one run he found that his usual search had spent three extra questions over four cases. He built a rule that favors the two most recent solutions when that warning appears. The rule saved a question on four separate validation cases. A later solution cost it an extra question, so CJ retired it. Ask `How did you revise the search for PROFILE:N?` for the rule and its evidence.
 
 CJ can also discover an interval between repeating solutions. Across 4,096 [synthetic histories](docs/revision.md#results-on-new-tasks) built from nine-position patterns, the revised search used **4,289 questions versus 5,166** when the pattern continued. When the opposite switch came next, it used **8,011 versus 7,140**. With all four outcomes equally represented it spent six more questions overall. CJ can propose and test strategies within a bounded set of operations. Whether to trust a fragile pattern is still an open problem.
+
+### Can CJ improve the way he invents strategies?
+
+With 28 comparable solutions, CJ can [compare six ways of training a strategy](docs/evolution.md), then use the winner to build a fresh one. Each change can test whether the **previous version of the strategy** would have made a mistake. In one profile, the first change made a mistake the starting rule would have avoided. The second change learned to recognize exactly that situation.
+
+On four validation cases, the starting rule and first change each needed seven questions. The second change needed **six**, compared with **eight** for the usual planner. A later loss retired it. CJ also keeps a proposal provisional when its advantage depends on one favorable result. Ask `How did you improve the search for PROFILE:N?` to see what he tried, what failed and which rule he uses now.
+
+Across [16,384 later synthetic trials](docs/evolution.md#does-the-validation-advantage-carry-over), the new planner used **25,598 questions** to the previous planner’s **25,610**. Keeping the training method fixed used 25,599. Only one deployed program had two changes, and it produced the same tree as the previous planner on that trial. CJ can use a strategy as a building block. Whether the extra depth reliably helps is still open.
 
 ## CJ at the stream
 
@@ -396,7 +404,8 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] [Synthesize conditional searches](docs/search.md), [test the cost of misleading experience](tests/profile_strategy.py) and [check the limits of the search](tests/strategy_limits.py).
 - [x] [Compare search strategies using earlier lessons](docs/assessment.md), [check the effect on fresh tasks](tests/assessment_trials.py) and [rebuild the scores after a withdrawal](tests/profile_assessment.py).
 - [x] [Learn criteria for changing a search](docs/revision.md), [test new strategies on separate cases](tests/revision_trials.py), [retire failed proposals](tests/profile_revision.py) and [check long dependencies at the journal limit](tests/revision_limits.py).
-- [ ] Stay in Phase 1. Test when a pattern is too weak to justify switching strategies, how CJ can select compatible skills by meaning and units, handle unfamiliar patterns beyond the current catalogs and resolve more questions without guessing. Track the cost of longer histories.
+- [x] [Compare ways to train a strategy](docs/evolution.md), [reuse the previous strategy’s errors](tests/evolution_trials.py), [keep fragile gains provisional](tests/profile_evolution.py) and [measure the next unseen case](tools/replay_evolution.py).
+- [ ] Stay in Phase 1. Test whether CJ can predict when validation will mislead him, invent operations beyond the current rule families and select compatible skills by meaning and units. Track the cost of longer histories and the number of questions resolved without guessing.
 
 ### How to keep the project honest
 

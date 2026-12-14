@@ -139,6 +139,8 @@ For three to eight tied [operators](invention.md) in a current
    least three comparable solutions, CJ [evaluates four policies](assessment.md)
    for assigning these weights. At 20 comparable solutions CJ can
    [revise the baseline](revision.md) after a separate validation.
+   At 28 he can [compare methods of training a strategy](evolution.md)
+   and compose a new one from the failures of its predecessors.
    A transferred test must use the same earlier test IDs and truth
    table. Its output roles may change.
    Whole lessons and literal exceptions require the same branches and

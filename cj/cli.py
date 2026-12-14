@@ -14,7 +14,7 @@ from cj import engine, store
 
 
 QUESTION = "Will the cube float?"
-SEARCH_INTENTS = ("search", "evaluation", "revision")
+SEARCH_INTENTS = ("search", "evaluation", "revision", "evolution")
 HELP = """Start with ./cj.sh PATH init. Give each later change a unique --op KEY.
 
 Read a profile
@@ -32,6 +32,7 @@ Read a profile
   ask "How would you search for PROFILE:N?" --reply
   ask "How did you evaluate the search for PROFILE:N?" --reply
   ask "How did you revise the search for PROFILE:N?" --reply
+  ask "How did you improve the search for PROFILE:N?" --reply
   ask "What would change without PROFILE:M for PROFILE:N?" --reply
   ask "Why did you predict 2401 for z of 3?" --reply
   ask "What would change without scale of 1 for z of 3?" --reply
@@ -98,7 +99,7 @@ def parse(argv):
         followup = re.fullmatch(r"What about (\S+)\?", text)
         why = re.fullmatch(r"Why did you predict (\S+)\?", text)
         search = re.fullmatch(r"How would you search for (\S+)\?", text)
-        evaluation = re.fullmatch(r"How did you (evaluate|revise) the search for (\S+)\?", text)
+        review = re.fullmatch(r"How did you (evaluate|revise|improve) the search for (\S+)\?", text)
         without = re.fullmatch(r"What would change without (\S+) for (\S+)\?", text)
         named_why = re.fullmatch(r"Why did you predict (-?[0-9]+) for ([a-z]{1,8}) of ([0-9]+)\?", text)
         named_without = re.fullmatch(r"What would change without ([a-z]{1,8}) of ([0-9]+) "
@@ -121,9 +122,9 @@ def parse(argv):
         elif search:
             req.intent = "search"
             req.args = [search[1]]
-        elif evaluation:
-            req.intent = "evaluation" if evaluation[1] == "evaluate" else "revision"
-            req.args = [evaluation[2]]
+        elif review:
+            req.intent = {"evaluate": "evaluation", "revise": "revision", "improve": "evolution"}[review[1]]
+            req.args = [review[2]]
         elif without:
             req.intent = "without"
             req.action = "probe"
@@ -501,7 +502,7 @@ def evaluation_note(strategy, view=None):
     return "\n".join(lines)
 
 
-def repeat_note(revision, episodes, view):
+def repeat_note(revision, episodes, view, planner):
     period = revision["program"]["period"]
     when = "the last eligible lesson" if period == 1 else f"{period} eligible lessons ago"
     lines = [
@@ -536,7 +537,7 @@ def repeat_note(revision, episodes, view):
         else:
             lines.append("The repeat matched all four validation lessons but did not reduce the question total.")
         lines.append("Validation required all four matches and fewer questions than the baseline. "
-                     "CJ keeps the baseline without selecting a runner-up.")
+                     f"{planner} keeps the baseline without selecting a runner-up.")
     elif revision["status"] == "retired":
         reason = mismatch(revision["retired"])
         if reason:
@@ -545,11 +546,11 @@ def repeat_note(revision, episodes, view):
     else:
         candidate = episodes[-period]["candidate"]
         lines.append("The repeat matched all four validation lessons and saved questions. "
-                     f"CJ now gives alternative {candidate} the extra weight.")
+                     f"{planner} now gives alternative {candidate} the extra weight.")
     return lines
 
 
-def conditional_note(revision):
+def conditional_note(revision, planner):
     status = revision["status"]
     program = revision["program"]
     span, threshold = program["span"], program["threshold"]
@@ -580,11 +581,12 @@ def conditional_note(revision):
                      f'conditional {row["conditional"]} ({count} {unit}).')
     if status == "rejected":
         lines.append("Validation required at least two triggers, fewer questions than the baseline "
-                     "and no more than using the repair every time. CJ keeps the baseline.")
+                     f"and no more than using the repair every time. {planner} keeps the baseline.")
     elif status == "ready":
-        lines.append("The repair passed validation. The condition is false now, so CJ uses the baseline.")
+        actor = planner if planner == "CJ" else planner.lower()
+        lines.append(f"The repair passed validation. The condition is false now, so {actor} uses the baseline.")
     elif status == "active":
-        lines.append("The repair passed validation and the condition holds now. CJ uses the repair.")
+        lines.append(f"The repair passed validation and the condition holds now. {planner} uses the repair.")
     return lines
 
 
@@ -597,23 +599,117 @@ def revision_note(strategy, view):
         return intro
 
     weights = ", ".join(map(str, revision["weights"]))
+    planner = "The earlier planner" if "evolution" in strategy else "CJ"
     if revision["program"] is None:
         return ("No revision qualified. CJ tested conditional repairs and looked for an interval "
                 "that repeated all six fit outcomes. Neither approach met the requirements for "
-                f"reducing questions. CJ keeps the baseline weights of {weights}.")
+                f"reducing questions. {planner} keeps the baseline weights of {weights}.")
     if "period" in revision["program"]:
-        lines = repeat_note(revision, strategy["evaluation"]["episodes"], view)
+        lines = repeat_note(revision, strategy["evaluation"]["episodes"], view, planner)
     else:
-        lines = conditional_note(revision)
+        lines = conditional_note(revision, planner)
     if revision["status"] == "retired":
         ref = revision["retired"]
         trial = next(row for row in revision["trials"] if row["lesson"] == ref)
         method = "repeat" if "period" in revision["program"] else "repair"
         lines.append(f'For lesson {view.events[ref - 1]["id"]}, replay question counts were '
                      f'baseline {len(trial["path"])}, {method} {len(trial["repair"])}. '
-                     "CJ uses the baseline until the next review.")
-    lines.append(f"Current weights in alternative order are {weights}. Withdrawing evidence can change "
+                     f"{planner} uses the baseline until the next review.")
+    kind = "Recommended" if "evolution" in strategy else "Current"
+    lines.append(f"{kind} weights in alternative order are {weights}. Withdrawing evidence can change "
                  "or remove this revision when CJ replays the surviving lessons.")
+    return "\n".join(lines)
+
+
+def evolution_note(strategy, view, *, standalone=False):
+    evolution = strategy.get("evolution")
+    if evolution is None:
+        intro = "Testing how to improve the search requires at least 28 eligible lessons."
+        if "evaluation" in strategy:
+            intro += f' This search has {len(strategy["evaluation"]["episodes"])}.'
+        return intro
+
+    pilots = evolution["pilots"]
+    winner = pilots[evolution["chosen"]]
+    status = evolution["status"]
+    program = evolution["program"]
+    signal = winner["signal"]
+    penalty = winner["penalty"]
+    scores = [sum(pilot["costs"]) for pilot in pilots]
+    opening = "No change to the starting rule qualified." if status == "none" else f"The evolved search is {status}."
+    lines = [opening]
+    if standalone:
+        earlier = strategy["revision"]
+        weights = ", ".join(map(str, earlier["weights"]))
+        policy = strategy["evaluation"]["policy"]
+        lines.append("CJ replayed hypothetical searches using the current alternatives and questions. "
+                     f"The baseline policy is {policy}. The earlier planner recommends weights of {weights}.")
+    lines.extend([
+        "CJ trained six pilot rules on six lessons and ranked them by question count on the next four. "
+        "A miss means favoring the wrong alternative. Slow means needing more questions than the shortest "
+        "of four lag choices.",
+        f"With training penalties of 0, 1 and 2 per miss, pilot totals were miss {scores[::2]} "
+        f"and slow {scores[1::2]}. Ties favor a lower penalty, then the miss signal.",
+        f"CJ chose the {signal} signal and a penalty of {penalty} per miss, then started over on six new lessons.",
+        f"The starting rule uses lag {program[0]}. A lag counts eligible lessons back from the current case. "
+        "The alternative from that lesson gets weight 3 and all others get weight 1."
+    ])
+    # Each condition looks back at its immediate parent, which may
+    # itself have a condition. Use Origin's choice for the current lag.
+    for index in range(1, len(program), 2):
+        delay, lag = program[index:index + 2]
+        parent = "starting rule" if index == 1 else "rule including the first change"
+        when = "the preceding lesson" if delay == 1 else "the lesson two steps back"
+        event = "missed" if signal == "miss" else "been slow"
+        lines.append(f"- If the {parent} would have {event} on {when}, the proposal switches to lag {lag}. "
+                     "Otherwise it keeps that rule's choice for the current case.")
+    if standalone and len(program) > 1:
+        last = evolution["trials"][-1]
+        ref = view.events[last["lesson"] - 1]["id"]
+        lines.append(f'On replay of lesson {ref}, successive versions would have chosen lags {last["lags"]}, '
+                     f'with question counts {last["costs"]}.')
+    lines.append(f'Fit scores including penalties were {evolution["fit"]} in generation order. '
+                 "The following replay totals count questions alone.")
+    labels = ("seed", "first change", "second change")
+    for phase, title in (("fit", "Six fit trials"), ("validation", "Four separate validation trials")):
+        trials = [row for row in evolution["trials"] if row["phase"] == phase]
+        baseline = sum(row["baseline"] for row in trials)
+        revision = sum(row["revision"] for row in trials)
+        costs = zip(*(row["costs"] for row in trials))
+        totals = ", ".join(f"{label} {sum(counts)}" for label, counts in zip(labels, costs))
+        lines.append(f"- {title} gave baseline {baseline}, revision {revision}, {totals}.")
+    if strategy["revision"]["status"] in ("rejected", "retired"):
+        lines.append("The revision total includes its proposed changes even though CJ set them aside.")
+    if status in ("active", "provisional"):
+        baseline = engine.remaining_savings(evolution["trials"], "baseline")
+        revision = engine.remaining_savings(evolution["trials"], "revision")
+        lines.append("The new rule beat every comparison in fitting and validation. "
+                     "To check whether one case explains the gain, CJ recounts questions across validation "
+                     "and monitoring, omitting the case with the biggest saving for each comparison "
+                     "separately. All search choices stay fixed.")
+        lines.append(f"Remaining question savings are {baseline} against the baseline and {revision} "
+                     "against the revision. Both must stay positive to use the new rule.")
+        if status == "provisional":
+            lines.append("Zero means a tie. Negative savings mean extra questions. "
+                         "Later wins can activate the rule. A loss to either comparison retires it.")
+    elif status == "retired":
+        ref = evolution["retired"]
+        trial = next(row for row in evolution["trials"] if row["lesson"] == ref)
+        lines.append(f'On lesson {view.events[ref - 1]["id"]}, replay costs were baseline {trial["baseline"]}, '
+                     f'revision {trial["revision"]}, evolved {trial["costs"][-1]}. '
+                     "A loss to either comparison retires the rule.")
+    else:
+        lines.append({
+            "none": "CJ requires an improved rule before switching.",
+            "outscored": "At least one comparison matched or beat the new rule on the fit lessons.",
+            "rejected": "At least one comparison matched or beat the new rule on the validation lessons."
+        }[status])
+    lag = evolution["lag"]
+    candidate = strategy["evaluation"]["episodes"][-lag]["candidate"]
+    decision = "CJ uses that lag." if status == "active" else "CJ keeps the earlier planner's weights."
+    weights = ", ".join(map(str, evolution["weights"]))
+    lines.append(f"The proposal favors alternative {candidate} at lag {lag}. {decision} "
+                 f"Current weights in alternative order are {weights}.")
     return "\n".join(lines)
 
 
@@ -669,15 +765,20 @@ def search_note(strategy, view=None, *, intent="search"):
             kind = ("rule", "test", "combination of tests")[len(operators[i - 1]["tests"])]
             matches.append(f"Alternative {i} uses the same {kind} as {joined(names)}.")
     notes = []
-    if "evaluation" in strategy or intent != "search":
-        notes.append(evaluation_note(strategy, view if intent == "evaluation" else None))
-    if "revision" in strategy or intent == "revision":
-        notes.append(revision_note(strategy, view))
+    if intent == "evolution" and "evolution" in strategy:
+        notes.append(evolution_note(strategy, view, standalone=True))
+    else:
+        if "evaluation" in strategy or intent != "search":
+            notes.append(evaluation_note(strategy, view if intent == "evaluation" else None))
+        if "revision" in strategy or intent == "revision":
+            notes.append(revision_note(strategy, view))
+        if "evolution" in strategy or intent == "evolution":
+            notes.append(evolution_note(strategy, view))
     if intent == "search":
         lines.extend(notes)
     else:
-        if intent == "revision" and "revision" not in strategy:
-            notes.reverse()
+        if intent in ("revision", "evolution") and intent not in strategy:
+            notes.insert(0, notes.pop())
         lines = [*notes, "", *lines]
     if "evaluation" in strategy:
         lines.append(" ".join(matches))
@@ -824,10 +925,11 @@ def read_view(action, view, intent=None):
         strategy = audit["strategy"]
         result["strategy"] = dict(strategy, sources=[
             [events[n - 1]["id"] for n in refs] for refs in strategy["sources"]])
-        for section, fields in (("evaluation", ("episodes", "trials")), ("revision", ("trials",))):
+        for section in ("evaluation", "revision", "evolution"):
             if section not in strategy:
                 continue
             review = strategy[section].copy()
+            fields = ("episodes", "trials") if section == "evaluation" else ("trials",)
             for key in fields:
                 review[key] = [dict(row, lesson=events[row["lesson"] - 1]["id"]) for row in review[key]]
             if review.get("retired") is not None:

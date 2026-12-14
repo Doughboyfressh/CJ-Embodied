@@ -551,6 +551,8 @@ _POLICIES = ("uniform", "history", "recent", "context")
 _REFERENCES = (*_POLICIES, "best")
 _LAGS = tuple(combinations_with_replacement(range(7), 2))
 _REVISION_STATES = ("none", "rejected", "retired", "ready", "active")
+_SINGLE_LAGS = range(1, 5)
+_EVOLUTION_STATES = ("none", "outscored", "rejected", "retired", "active", "provisional")
 
 
 def _policy_scores(paths: dict, end: int) -> dict:
@@ -674,6 +676,120 @@ def _check_revision(episodes: list, paths: dict, repairs: dict, weights: list, c
                 fit=training, validation=test, trials=trials)
 
 
+def _lag_trace(program: list, pos: int, errors: dict) -> list:
+    """Choices of the seed and each successive child before seeing pos."""
+    choices = [program[0]]
+    for j in range(1, len(program), 2):
+        delay, alternative = program[j:j + 2]
+        # Test the parent's decision at that earlier time. Its own
+        # condition may reach back another two episodes.
+        earlier = pos - delay
+        prior = _lag_trace(program[:j], earlier, errors)[-1]
+        choices.append(alternative if errors[earlier][prior] else choices[-1])
+    return choices
+
+
+def _fit_lags(rows: range, penalty: int, costs: dict, misses: dict, errors: dict) -> tuple:
+    """Verify the greedy lineage using only the six training cases."""
+    def loss(i, lag):
+        return costs[i][lag] + penalty * misses[i][lag]
+
+    score, seed = min((sum(loss(i, lag) for i in rows), lag) for lag in _SINGLE_LAGS)
+    program, scores = [seed], [score]
+    for _ in range(2):
+        # The parent is frozen, even on rows preceding its training window.
+        parent = {i: _lag_trace(program, i, errors)[-1]
+                  for i in range(rows.start - 2, rows.stop)}
+        children = []
+        for delay in (1, 2):
+            fired = {i for i in rows if errors[i - delay][parent[i - delay]]}
+            if 2 <= len(fired) <= 4:
+                for lag in _SINGLE_LAGS:
+                    total = sum(loss(i, lag if i in fired else parent[i]) for i in rows)
+                    if total < scores[-1]:
+                        children.append((total, delay, lag))
+        if not children:
+            break
+        score, delay, lag = min(children)
+        program.extend((delay, lag))
+        scores.append(score)
+    return program, scores
+
+
+def remaining_savings(trials: list, control: str) -> int:
+    """Questions saved after dropping the single best result against this control."""
+    # Keep every choice fixed. The biggest saving may occur on a
+    # different validation or monitoring case for each control.
+    savings = [r[control] - r["costs"][-1] for r in trials if r["phase"] in ("validation", "monitor")]
+    return sum(savings) - max(savings)
+
+
+def _check_evolution(episodes: list, paths: dict, revision: dict, claims: list) -> dict:
+    """Compare generators on the pilot, then check a fresh, frozen lineage."""
+    first = len(episodes) - len(revision["trials"])
+    costs = {i: {lag: len(path) for lag, path in row.items()} for i, row in paths.items()}
+    misses = {i: {lag: episodes[i - lag][1] != episodes[i][1] for lag in _SINGLE_LAGS}
+              for i in paths}
+    slow = {i: {lag: cost > min(row.values()) for lag, cost in row.items()}
+            for i, row in costs.items()}
+    signals = dict(miss=misses, slow=slow)
+    training = range(first - 10, first - 4)
+    judge = range(first - 4, first)
+    pilots = []
+    for penalty in (0, 1, 2):
+        for signal, errors in signals.items():
+            program, fit = _fit_lags(training, penalty, costs, misses, errors)
+            raw = [costs[i][_lag_trace(program, i, errors)[-1]] for i in judge]
+            pilots.append(dict(penalty=penalty, signal=signal, program=program, fit=fit, costs=raw))
+
+    # Only raw pilot questions can select the generator. Discard its
+    # fitted program and learn a new one on the main training window.
+    chosen = min(range(len(pilots)), key=lambda g: sum(pilots[g]["costs"]))
+    selected = pilots[chosen]
+    errors = signals[selected["signal"]]
+    program, fit = _fit_lags(range(first, first + 6), selected["penalty"], costs, misses, errors)
+    lag = _lag_trace(program, len(episodes), errors)[-1]
+    trials = []
+    for i, row in enumerate(revision["trials"], first):
+        lags = _lag_trace(program, i, errors)
+        # Compare against the hypothetical repair even if it was rejected.
+        previous = row["repair"] if row["triggered"] else row["path"]
+        trials.append(dict(lesson=row["lesson"], phase=row["phase"], lags=lags,
+                           costs=[costs[i][x] for x in lags], baseline=len(row["path"]),
+                           revision=len(previous)))
+
+    def improves(rows):
+        totals = [sum(col) for col in zip(*(row["costs"] for row in rows))]
+        controls = [sum(row[key] for row in rows) for key in ("baseline", "revision")]
+        return totals[-1] < min(controls + totals[:-1])
+
+    weights = revision["weights"]
+    retired = None
+    if len(program) == 1:
+        status = "none"
+    elif not improves(trials[:6]):
+        status = "outscored"
+    elif not improves(trials[6:10]):
+        status = "rejected"
+    else:
+        retired = next((r["lesson"] for r in trials[10:]
+                        if r["costs"][-1] > min(r["baseline"], r["revision"])), None)
+        if retired is not None:
+            status = "retired"
+        elif any(remaining_savings(trials, key) <= 0 for key in ("baseline", "revision")):
+            status = "provisional"
+        else:
+            status = "active"
+            weights = _repair_weights(episodes, len(episodes), len(weights), (0, lag))
+
+    programs = [pilot["program"] for pilot in pilots] + [program]
+    if claims != [str(chosen), str(_EVOLUTION_STATES.index(status)), ",".join(map(str, weights)),
+                  "/".join(",".join(map(str, p)) for p in programs)]:
+        raise ValueError("Inconsistent search evolution")
+    return dict(status=status, weights=weights, chosen=chosen, pilots=pilots, program=program,
+                fit=fit, lag=lag, retired=retired, trials=trials)
+
+
 class _SearchReview:
     """Check Origin's paths against the same frozen bank as the final tree."""
 
@@ -744,6 +860,21 @@ class _SearchReview:
                 raise ValueError("Unfinished search trial")
         return paths
 
+    def _evolution(self, fields: list, episodes: list, repairs: dict, revision: dict) -> dict:
+        # Two nested conditions can look back four cases before the
+        # pilot. The main cases reuse the checked revision witnesses.
+        early = fields[5].split("/")
+        if len(early) != 14:
+            raise ValueError("Invalid evolution trial count")
+        singles = {}
+        for pos, row in enumerate(early, min(repairs) - 14):
+            options = {lag: _repair_weights(episodes, pos, len(self.sources), (0, lag))
+                       for lag in _SINGLE_LAGS}
+            singles[pos] = self._paths(row, episodes[pos], options)
+        for pos, options in repairs.items():
+            singles[pos] = {lag: options[0, lag] for lag in _SINGLE_LAGS}
+        return _check_evolution(episodes, singles, revision, fields[1:5])
+
     def read(self, fields: list) -> tuple:
         matches = Counter(chain.from_iterable(self.sources))
         outcomes = Counter(self.signatures.values())
@@ -753,7 +884,7 @@ class _SearchReview:
         if k < 3:
             if fields:
                 raise ValueError("Unexpected search evaluation")
-            return [1 + len(ids) for ids in self.sources], None, None
+            return [1 + len(ids) for ids in self.sources], {}
         if len(fields) < 5 or fields[0] != "review":
             raise ValueError("Missing or malformed search evaluation")
         _, policy, weights, totals, rows, *extra = fields
@@ -764,6 +895,11 @@ class _SearchReview:
         # The ordinary review contains up to eight recent trials.
         # Older witnesses supply the baselines as of each earlier prefix.
         earliest = start
+        evolution = None
+        if k >= 28:
+            if len(extra) != 12 or extra[0] != "evolve":
+                raise ValueError("Missing or malformed search evolution")
+            evolution, extra = extra[:6], extra[6:]
         if k >= 20:
             if len(extra) != 6 or extra[0] != "revision":
                 raise ValueError("Missing or malformed search revision")
@@ -794,7 +930,7 @@ class _SearchReview:
         evaluation = dict(policy=best, weights=actual, scores=scores,
                           episodes=[dict(lesson=ref, candidate=i) for ref, i in episodes],
                           trials=trials, context=suffix)
-        revision = None
+        reports = dict(evaluation=evaluation)
         if extra:
             alternatives = {}
             pairs = _LAGS + tuple((0, lag) for lag in range(7, first + 1))
@@ -802,8 +938,12 @@ class _SearchReview:
                 options = {pair: _repair_weights(episodes, pos, len(actual), pair) for pair in pairs}
                 alternatives[pos] = self._paths(row, episodes[pos], options)
             revision = _check_revision(episodes, paths, alternatives, actual, extra[1:4])
+            reports["revision"] = revision
             actual = revision["weights"]
-        return actual, evaluation, revision
+            if evolution:
+                reports["evolution"] = self._evolution(evolution, episodes, alternatives, revision)
+                actual = reports["evolution"]["weights"]
+        return actual, reports
 
 
 class _History:
@@ -1355,7 +1495,7 @@ class _History:
             raise ValueError("Inconsistent search partition count")
         stop = last if truncated else 1000
         review = _SearchReview(sources, {x: row for x, row in questions.items() if x < stop})
-        weights, evaluation, revision = review.read(fields)
+        weights, reports = review.read(fields)
         records = iter(encoded.split("/"))
         leaves = []
 
@@ -1394,13 +1534,8 @@ class _History:
                 or _number(cost, total) != total or _number(depth, n - 1) != height):
             raise ValueError("Inconsistent search summary")
         self.check_questions(stage, questions, leaves, stop)
-        result = dict(name=stage["name"], sources=sources, cost=total, depth=height,
-                      partitions=partitions, truncated=truncated, tree=tree)
-        if evaluation:
-            result["evaluation"] = evaluation
-        if revision:
-            result["revision"] = revision
-        return result
+        return dict(name=stage["name"], sources=sources, cost=total, depth=height,
+                    partitions=partitions, truncated=truncated, tree=tree, **reports)
 
     def depends_on(self, refs: list[int], omitted: int) -> bool:
         return any(omitted in self.proofs[ref]["active"]
