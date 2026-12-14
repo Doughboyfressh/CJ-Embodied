@@ -18,7 +18,7 @@ def start(skills):
 
 
 def reports(name, points):
-    return [f"catalog {name} v3", f"scope {name} invent",
+    return [f"catalog {name} v3", f"scope {name} invent2",
             *(f"teach {name} {x} {y}" for x, y in points)]
 
 

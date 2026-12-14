@@ -143,16 +143,48 @@ class InventionWire(unittest.TestCase):
             self.receive(commands + ["renew 18"], rows[:-2])
 
     @staticmethod
-    def predicates():
+    def scalars():
         # Scalars a, b, c, d return x+10, x+20, x+30, x+40 respectively.
-        commands = induction_wire.InductionWire.library(3)
-        commands += ["teach d 0 40", "teach d 1 41", "predict d 3", "learn 15"]
+        return induction_wire.InductionWire.library(3) + [
+            "teach d 0 40", "teach d 1 41", "predict d 3", "learn 15"]
+
+    @classmethod
+    def predicates(cls):
+        commands = cls.scalars()
         for name, exceptions in (("p", {2, 3, 6, 7}), ("q", {1, 3, 5, 7})):
             commands += [f"catalog {name} v3", f"scope {name} invent"]
             commands += [f"teach {name} {x} {x + (20 if x in exceptions else 10)}"
                          for x in range(9)]
             commands += [f"predict {name} 3", f"learn {len(commands) + 1}"]
         return commands  # lessons p=29, q=42
+
+    def test_guarded_transfer_requires_the_unseen_joint_state(self):
+        # Freeze both searches before learning either predicate. Only at
+        # x=3 do p and q both select their alternate branch.
+        commands = self.scalars() + ["catalog p v3", "scope p invent2",
+                                     "catalog q v3", "scope q invent2"]
+        for name, exceptions in (("p", {2, 3}), ("q", {1, 3})):
+            commands += [f"teach {name} {x} {x + (20 if x in exceptions else 10)}"
+                         for x in range(5)]
+            commands += [f"predict {name} 3", f"learn {len(commands) + 1}"]
+        commands += ["catalog w v3", "scope w invent2", "teach w 0 30", "teach w 1 31",
+                     "teach w 2 42", "predict w 3"]
+        rows = self.output(commands, "--view", "40", "--audit")
+        options = dict(view=40, audit=True)
+        state, audit = self.receive(commands, rows, **options)[-2:]
+        self.assertEqual(state["value"], 43)
+        self.assertFalse(state["act"] or state["learn"])
+        self.assertEqual(audit["challenge"], dict(name="w", input=3, kind="fill"))
+        self.reject_edits(commands, rows, "w:3:fill", ["", "w:4:fill", "w:3:33:43"], **options)
+
+        # The legacy decision has consistent ready, act and learn flags.
+        # Substituting it at the first guarded receipt must still fail.
+        legacy = commands[:35] + ["scope w invent"] + commands[36:39]
+        old = self.output(legacy)
+        self.assertTrue(self.receive(legacy, old)[-1]["learn"])
+        self.assertEqual(old[:-1], rows[:39])
+        with self.assertRaises(ValueError):
+            self.receive(commands[:39], old)
 
     def relation(self):
         return self.predicates() + [

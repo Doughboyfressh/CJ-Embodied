@@ -54,6 +54,8 @@ Append an event
 Use 1 to 8 lowercase letters per name. The name cube is reserved.
 Inputs and trace results range from 0 to 999. Final observations range
 from 0 to 9999. Use PROFILE:N for each event ID.
+New invent scopes record invent2 in the journal. Retrying an older
+operation keeps the original search and receipt.
 See docs/memory.md and docs/discovery.md for examples, evidence and limits."""
 
 

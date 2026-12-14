@@ -22,7 +22,7 @@ OP_ID = re.compile(r"[a-zA-Z0-9._-]{1,64}")
 _INPUT = re.compile(r"0|[1-9][0-9]{0,2}")
 _OUTPUT = re.compile(r"0|[1-9][0-9]{0,3}")
 _COMMAND = re.compile(r"[a-z]+(?: [a-z0-9/]+){0,3}")
-_SCOPE = re.compile(r"scope [a-z]{1,8} (?:saved|auto|induce|invent|"
+_SCOPE = re.compile(r"scope [a-z]{1,8} (?:saved|auto|induce|invent2?|"
                     r"[1-9][0-9]{0,2}(?: [1-9][0-9]{0,2}){1,3})")
 
 # Arity is part of the public interface. Never pass a raw CLI string to Origin.
@@ -382,7 +382,7 @@ def _named_references(action, args, lookup, events):
     return [prediction, _unique(reports, f"active observation of {lookup[0]}({lookup[1]})")]
 
 
-def _canonical(action, args, profile, events):
+def _canonical(action, args, profile, events, prior_command=None):
     if action == "scope":
         name, *members = args
         if len(engine.subjects(name)) != 1:
@@ -390,6 +390,10 @@ def _canonical(action, args, profile, events):
         if len(members) == 1:
             if members[0] not in ("saved", "auto", "induce", "invent"):
                 raise ValueError("expected saved, auto, induce, invent or two to four lesson IDs")
+            # Keep the original search version on a retry. The caller
+            # still checks the exact command and snapshot under the lock.
+            if members[0] == "invent" and prior_command != f"scope {name} invent":
+                return f"scope {name} invent2"
             return f"scope {name} {members[0]}"
         ids = [_reference(member, profile, events) for member in members]
         if ids != sorted(set(ids)):
@@ -472,8 +476,8 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False,
         query = None
         followup = action == "ask" and len(args) == 1
         if writing:
-            command = _canonical(action, args, profile, events)
             prior = next((e for e in events if e["op"] == op), None)
+            command = _canonical(action, args, profile, events, prior["command"] if prior else None)
             if prior is not None:
                 if (prior["command"], prior["at"]) != (command, at):
                     raise ValueError("operation ID is already bound to a different request")

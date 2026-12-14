@@ -164,7 +164,8 @@ Each distinct input counts once. A single lesson or literal exception
 rule requires at least two default inputs and a fully measured interval
 from the lowest to highest report before it can authorize learning or
 action. A reused test requires both outcomes and at least three distinct
-observations. Competing explanations can agree on a value while blocking
+observations. A unique fit can still require a check for a missing
+combination. Competing explanations can agree on a value while blocking
 a plan. A correction can change the whole search, including its choice
 of family.
 
@@ -194,3 +195,42 @@ the saved lesson were correct. Both runs use the same numeric family,
 noise-free measurements and eight-operation ceiling. This experiment
 measures transfer under those conditions. It does not establish general
 rule invention or understanding of meaning and units.
+
+## When a shortcut fits every example
+
+Imagine CJ knows a switch called `r` and another called `t`. In seven
+observations of a new task, using `r` alone fits perfectly. But the
+target has never been measured where both switches fire. One possible
+rule says to use `r`. Another says to use `r` **unless** `t` fires.
+
+In the [regression test](../tests/invention_trials.py), CJ finds that
+input **935** separates these possibilities. The simpler rule predicts
+**5622**. CJ can report that guess, but blocks learning, planning and
+action and requests the missing measurement. The answer **7046**
+causes him to learn the exception as a relationship between the two
+switches. An earlier gap at 933 would have missed it.
+
+The full test pairs five binary relationships with each other. Each
+pair describes a task with three yes-or-no properties. We remove each
+of the eight possible combinations in turn, giving 200 trials. The
+previous and current searches see the same examples and produce the
+same provisional and final values. They differ in when they grant
+permission to use a prediction.
+
+| Outcome across 200 tasks | Previous search | Current search |
+|---|---:|---:|
+| Correct and eligible for action | 139 | 136 |
+| Incorrect and eligible for action | 18 | 0 |
+| Correct but provisional | 5 | 8 |
+| Incorrect but provisional | 11 | 29 |
+| No answer | 27 | 27 |
+
+In the 25 trials that omit the all-true combination, we then supply
+that measurement. CJ saves each rule and applies it correctly at all
+75 further locations. Earlier tasks already revealed the individual
+properties at those locations.
+
+This check covers one missing combination of a pair of learned tests.
+It can miss other dependencies and offers no guarantee on unfamiliar
+tasks. It also costs three correct authorizations on this grid.
+Run `python3 tests/invention_trials.py --full` to repeat both comparisons.

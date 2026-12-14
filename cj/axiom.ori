@@ -111,13 +111,14 @@ fn outcome(id: Int, result: Bool) -> Text {
 // evidence change, last catalog change and retirement event. Slot 78
 // links to the current lesson scope, with up to five IDs at 79..83 (the
 // fifth signals overflow). Slot 72 of a scope selects pairs (0), regions
-// (1) or operator invention (2).
+// (1), the original operator search (2) or its guarded revision (3).
 // Slot 84 marks the primitive representative. 85 keys cached models.
 // 86 tracks binding or retirement events since the first binding, 87
 // the first scalar lesson. Lessons store the executable node at 6..7,
 // leaf count at 8, ambient dependency at 9, worst-case cost at 32,
 // flattened steps at 14..29, a one-input cache at 30..31 and retirement
-// date at 77. A learned selector has its bitset at 33..52.
+// date at 77. A learned selector has its bitset at 33..52 and slots
+// 53..71 cache the first inputs realizing pairs with older selectors.
 // The journal order is a topological ordering.
 // Slots 88..95 hold pinned or learned source IDs. For observations,
 // slot 90 links ordered inputs. Slots 91..93 cache a binding ID, the
@@ -385,7 +386,7 @@ fn selectScope(log: List, data: Text) -> Int {
         if bindingAt(log, name, logSize(log)) == 0 { fail("Scope is already automatic."); }
         return appendEvent(log, 16, 0, name, 0, 0);
     }
-    let invent: Bool = args == "invent";
+    let invent: Bool = args == "invent" || args == "invent2";
     let infer: Bool = args == "induce" || invent;
     let largest: Int = 0;
     let predicates: Int = 0;
@@ -440,6 +441,7 @@ fn selectScope(log: List, data: Text) -> Int {
     let binding: Int = appendEvent(log, 16, size(ids), name, 0, 0);
     if infer { set(log, slot(binding) + 72, 1); }
     if invent { set(log, slot(binding) + 72, 2); }
+    if args == "invent2" { set(log, slot(binding) + 72, 3); }
     let i: Int = 0;
     while i < size(ids) {
         set(log, slot(binding) + 88 + i, get(ids, i));
@@ -506,8 +508,14 @@ fn writeRoute(log: List, tag: Int, param: Int, x: Int) -> Int {
 // default, alternate, first test, second test. The low five parameter
 // bits hold a truth table and readiness. Higher digits encode exceptions
 // as x+1 in base 1001, so even a literal exception at zero survives.
+// A whole lesson or unary transfer has no literal exceptions. Its high
+// digits can instead carry one outstanding experiment, also as x+1.
 fn inventing(log: List, binding: Int) -> Bool {
-    return binding != 0 && get(log, slot(binding) + 72) == 2;
+    return binding != 0 && get(log, slot(binding) + 72) >= 2;
+}
+
+fn literalRule(tag: Int) -> Bool {
+    return tag % 66049 == 0 && tag / 66049 % 257 != 0;
 }
 
 fn hasSelector(log: List, id: Int) -> Bool {
@@ -540,6 +548,7 @@ fn selector(log: List, id: Int, x: Int) -> Int {
 fn signal(log: List, tag: Int, param: Int, x: Int) -> Int {
     let p: Int = tag / 257 % 257;
     if p == 0 {
+        if !literalRule(tag) { return 0; }
         let points: Int = param / 32;
         while points > 0 {
             if points % 1001 == x + 1 { return 1; }
@@ -622,6 +631,7 @@ fn writeOperator(log: List, tag: Int, param: Int, x: Int) -> Int {
     write(cat(".", str(param / 2 % 16)));
     write(".");
     let points: Int = param / 32;
+    if !literalRule(tag) { points = 0; }
     let sep: Text = "";
     while points > 0 {
         write(cat(sep, str(points % 1001 - 1)));
@@ -1286,6 +1296,12 @@ fn operatorTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
     }
     if param % 2 == 1 { return false; }
     let name: Int = get(result, stage);
+    if !literalRule(tag) && param >= 32 {
+        write(nameText(name));
+        write(cat(":", str(param / 32 - 1)));
+        write(":fill");
+        return true;
+    }
     let seen: List = list();
     while size(seen) < 1000 { push(seen, 0); }
     let lo: Int = 1000;
@@ -1855,7 +1871,80 @@ fn residuals(ids: List, xs: List, masks: List, dense: Bool) -> List {
     return model;
 }
 
-fn invent(log: List, ids: List, xs: List, masks: List, signatures: List) -> List {
+// Expanding a saved test back into its components would defeat the
+// purpose of learning it. Only look for an additional test outside its
+// definition. Strictly earlier references and the step limit bound depth.
+fn usesTest(log: List, p: Int, q: Int) -> Bool {
+    if p == q { return true; }
+    if p < q { return false; }
+    let tag: Int = get(log, slot(p) + 6);
+    if tag < 16974593 { return false; }
+    return usesTest(log, tag / 257 % 257, q) || usesTest(log, tag % 257, q);
+}
+
+// The same pair can recur after every new measurement, correction and
+// omission. Cache only a fact about immutable selectors, never whether
+// the target has witnessed it. The four 10-bit digits hold x+1, zero
+// for unknown or 1001 for an unreachable combination.
+fn jointWitness(log: List, p: Int, q: Int, cell: Int) -> Int {
+    // Cache on the later lesson so rebinding the same tests does not
+    // repeat a domain scan. Above the four digits store the earlier ID.
+    let start: Int = slot(q) + 53;
+    let pos: Int = start;
+    while pos < start + 18 && get(log, pos) != 0 && get(log, pos) / 1099511627776 != p {
+        pos = pos + 1;
+    }
+    if get(log, pos) / 1099511627776 != p { set(log, pos, p * 1099511627776); }
+    let weight: Int = powerOfTwo(10 * cell);
+    let value: Int = get(log, pos) / weight % 1024;
+    if value == 0 {
+        let x: Int = 0;
+        while x < 1000 && (selector(log, p, x) != cell / 2 || selector(log, q, x) != cell % 2) {
+            x = x + 1;
+        }
+        value = x + 1;
+        set(log, pos, get(log, pos) + weight * value);
+    }
+    if value == 1001 { return 0; }
+    return value;
+}
+
+// Three observed cells can hide an exception on the fourth. Compare
+// the transferred test with each external selector. For a whole lesson
+// (p == 0), every pair could define an exception.
+fn missingContext(log: List, tests: List, signals: List, p: Int) -> Int {
+    let i: Int = 0;
+    while i < size(tests) {
+        let j: Int = i + 1;
+        while j < size(tests) {
+            let first: Int = get(tests, i);
+            let second: Int = get(tests, j);
+            if p == 0 || p == first || (p == second && !usesTest(log, p, first)) {
+                let a: Int = powerOfTwo(i);
+                let b: Int = powerOfTwo(j);
+                let missing: Int = 15;
+                let k: Int = 0;
+                while k < size(signals) && missing > 0 {
+                    let bits: Int = get(signals, k);
+                    let bit: Int = powerOfTwo(2 * (bits / a % 2) + bits / b % 2);
+                    if missing / bit % 2 != 0 { missing = missing - bit; }
+                    k = k + 1;
+                }
+                let cell: Int = 0;
+                while cell < 4 && missing != powerOfTwo(cell) { cell = cell + 1; }
+                if cell < 4 {
+                    let sample: Int = jointWitness(log, first, second, cell);
+                    if sample != 0 { return sample; }
+                }
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn invent(log: List, binding: Int, ids: List, xs: List, masks: List, signatures: List) -> List {
     let n: Int = size(xs);
     let dense: Bool = get(xs, n - 1) - get(xs, 0) + 1 == n;
     let model: List = withheld(1);
@@ -1878,7 +1967,9 @@ fn invent(log: List, ids: List, xs: List, masks: List, signatures: List) -> List
             common = common / 2;
             i = i + 1;
         }
-        return model;
+        if ready == 0 || n < 3 || get(model, 1) != 1 || get(log, slot(binding) + 72) != 3 {
+            return model;
+        }
     }
     let tests: List = list();
     i = 0;
@@ -1886,6 +1977,7 @@ fn invent(log: List, ids: List, xs: List, masks: List, signatures: List) -> List
         if hasSelector(log, get(ids, i)) { push(tests, get(ids, i)); }
         i = i + 1;
     }
+    if get(model, 1) == 1 && size(tests) < 2 { return model; }
     if size(tests) > 0 {
         // Inputs indistinguishable to every available predicate must
         // always use the same output lesson. Merge their constraints
@@ -1911,6 +2003,11 @@ fn invent(log: List, ids: List, xs: List, masks: List, signatures: List) -> List
             }
             i = i + 1;
         }
+        if get(model, 1) == 1 {
+            let gap: Int = missingContext(log, tests, signals, 0);
+            if gap != 0 { set(model, 3, 32 * gap); }
+            return model;
+        }
         // Try an intact prior predicate before discovering a relation.
         let arity: Int = 1;
         while arity <= 2 && (arity == 1 || size(signals) >= 4) {
@@ -1929,7 +2026,14 @@ fn invent(log: List, ids: List, xs: List, masks: List, signatures: List) -> List
                 if get(model, 0) == 6 { return withheld(6); }
                 i = i + 1;
             }
-            if get(model, 1) > 0 { return model; }
+            if get(model, 1) > 0 {
+                if arity == 1 && get(model, 1) == 1 && size(signals) >= 3 &&
+                   get(log, slot(binding) + 72) == 3 {
+                    let gap: Int = missingContext(log, tests, signals, get(model, 2) / 257 % 257);
+                    if gap != 0 { set(model, 3, 4 + 32 * gap); }
+                }
+                return model;
+            }
             arity = arity + 1;
         }
     }
@@ -1966,7 +2070,7 @@ fn induce(log: List, binding: Int, ids: List, name: Int, revision: Int, omit: In
     }
     let n: Int = size(xs);
     if n == 0 { return withheld(4); }
-    if search { return invent(log, ids, xs, masks, signatures); }
+    if search { return invent(log, binding, ids, xs, masks, signatures); }
     let model: List = withheld(1);
     let prefix: List = list();
     let suffix: List = list();

@@ -107,6 +107,21 @@ possible default supplies an exception set of mismatches. A common
 alternate must cover all its mismatches. CJ keeps the smallest such
 sets, including ties.
 
+Before accepting a unique whole lesson, Axiom checks pairs of available
+selectors. For a unique transferred test, it checks that test against
+each selector outside its own definition. If the reports cover three
+of four combinations, Axiom searches inputs 0–999 for the fourth.
+It checks pairs in lesson order and requests the lowest input for the
+first reachable gap. An impossible combination cannot block a lesson.
+This [additional experiment](invention.md#when-a-shortcut-fits-every-example)
+can overturn a perfect fit. The request concerns the test decisions,
+even if the tentative calculation fails at that input.
+
+The later selector caches the first input for each combination,
+keyed by the earlier lesson ID. Repeated searches can reuse the result.
+The current observations determine which combinations are still missing
+on every revision, including hypothetical removals.
+
 On learning an operator, Axiom compiles its decision over the finite
 input domain to twenty 50-bit words. This stores branch choices only.
 The journal retains the original recipe, evidence and dependencies.

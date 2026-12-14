@@ -353,11 +353,20 @@ Before learning a default or literal exception rule, CJ requires two
 distinct default observations and every integer input between the
 lowest and highest reports. A `fill` request seeks a missing measurement.
 A transferred test needs both outcomes and at least three distinct
-inputs. A two-test rule needs all four combinations. More than eight
+inputs. For a unique whole lesson or transferred test, CJ can also
+request a [missing combination](invention.md#when-a-shortcut-fits-every-example)
+of two selectors. A two-test rule needs all four combinations. More than eight
 tied candidates or a minimum of more than five literal exceptions gives
 `limit`. If no branch pair covers the measurements, CJ reports `conflict`.
 In `ancestry`, operator `steps` list branches followed by tests. A
 lesson can appear in both roles.
+
+New `scope NAME invent` requests record `invent2` in the journal.
+Earlier `invent` entries retain their original permissions and replay
+without the additional check. A retry with the original operation ID
+keeps that receipt. To apply the check to an older search, run
+`scope NAME invent` with a fresh operation ID. This freezes the
+currently available skills and retires plans tied to the previous scope.
 
 With `v4` (`cycle-v1`), CJ compares the direct formulas from `v2` with
 repeating sequences of length two, three and four. The readings supply

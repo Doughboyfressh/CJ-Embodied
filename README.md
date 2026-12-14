@@ -144,6 +144,8 @@ With `scope r invent`, CJ can use **when a skill switches** as a test in a new r
 
 We [tested the effect of memory](tests/invention_trials.py) by giving CJ the same target measurements with and without access to one learned relationship. Across 100 generated pairs he withheld all 300 test answers without it. With it he answered all 300 correctly. The targets depended on three binary properties that earlier tasks had already observed. The relationship was learned within a fixed search procedure.
 
+We then [left out an entire combination of conditions](docs/invention.md#when-a-shortcut-fits-every-example). In one case seven examples made a shortcut look perfect. CJ asked for the one input that exposed its exception. Across 200 such tasks the new check reduced incorrect predictions eligible for action from 18 to zero. It also held back three correct predictions. CJ still proposed 29 wrong answers, all provisional.
+
 These are small numeric experiments. Each stage can use up to eight operations. Cycle lengths are limited to two, three or four. The [question forms](docs/memory.md#read-without-changing-the-profile) have a fixed grammar.
 
 ## CJ at the stream

@@ -1,6 +1,11 @@
 """Follow learned selectors, their new uses and their evidence across restarts."""
 
+from pathlib import Path
+import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from cj import store
 
 if __package__:
     from .profile_recursive import ProfileCase, local
@@ -19,6 +24,43 @@ class ProfileInvention(ProfileCase):
 
     def measure(self, name, xs, offset):
         return [self.save("teach", name, x, x + offset) for x in xs]
+
+    def test_legacy_scope_and_retries_survive_a_new_search_version(self):
+        self.skill("a", 10)
+        self.skill("b", 20)
+        at = self.save("catalog", "z", "v3")
+        # Scope receipt from aefa823, before any target measurements.
+        # Fix the historical state independently of today's command encoder.
+        pin = f"{self.profile}:10"
+        legacy = dict(id=pin, op="old", at=at, command="scope z invent", state=dict(
+            catalog="discovery-v1", subject="z", input=0, generation=10, active=[],
+            stages=[dict(name="z", input=0, binding=10, scope=[4, 8], expired=[],
+                         operators=[], pairs=[], rules=[])],
+            verdict="missing", value=None, act=False, answer=False, learn=False,
+            epoch=0, score=0, ticks=0))
+        self.events[pin] = legacy
+        document = dict(profile=self.profile, events=list(self.events.values()))
+        self.path.write_bytes(store._encode(document))
+        old = ("scope", "z", "invent", "--op", "old", "--at", at)
+        self.assertEqual(self.call(*old)["event"], legacy)
+        self.examples("z", 10, 11, 22)
+        pred = self.save("predict", "z", 2)
+        self.assertEqual(self.events[pred]["state"]["value"], 22)
+        self.assertEqual(self.call(*old)["state"]["stages"][0]["binding"], 10)
+        self.deny("scope", "z", "invent2")
+        self.call("scope", "z", "invent", "--op", "old", reject=True)
+        self.call("scope", "z", "induce", "--op", "old", "--at", at, reject=True)
+
+        fresh = self.save("scope", "z", "invent")
+        self.assertEqual(self.events[fresh]["command"], "scope z invent2")
+        self.assertEqual(self.call("ask", pred)["lost"]["answer"], fresh)
+        new = ("scope", "z", "invent", "--op", self.events[fresh]["op"])
+        for request, receipt in ((old, legacy), (new, self.events[fresh])):
+            retry = self.call(*request, "--native")
+            self.assertTrue(retry["duplicate"])
+            self.assertEqual(retry["event"], receipt)
+            self.assertEqual(retry["state"]["stages"][0]["binding"], local(fresh))
+        self.assertEqual(self.call("history")["events"], list(self.events.values()))
 
     def test_scope_is_distinct_from_induction(self):
         first = self.skill("weekday", 10)
