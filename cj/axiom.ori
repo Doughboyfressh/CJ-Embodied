@@ -1724,71 +1724,377 @@ fn searchPaths(bank: List, graph: List, weights: List, cache: List) -> Int {
     return pos + n;
 }
 
-// Compare the same four policies on the same recent outcomes, hiding
-// each outcome and its future in turn. These are counterfactual costs
-// on today's question bank. No simulated answer enters the journal.
-// Review layout: winner, four costs, then (lesson, four paths) per trial.
-fn assessSearch(examples: List, episodes: List, bank: List, graph: List, n: Int) -> List {
-    let review: List = list();
-    if size(episodes) < 6 { return review; }
-    while size(review) < 5 { push(review, 0); }
-    let cache: List = list();
-    let end: Int = size(episodes) - 16;
-    if end < 4 { end = 4; }
-    while end < size(episodes) {
-        push(review, get(episodes, end));
-        let policy: Int = 0;
-        while policy < 4 {
-            let weights: List = searchWeights(examples, episodes, n, end, policy);
-            let start: Int = searchPaths(bank, graph, weights, cache);
-            let path: Int = get(cache, start + get(episodes, end + 1));
-            push(review, path);
-            let cost: Int = get(review, policy + 1);
-            while path > 0 { cost = cost + 1; path = path / 33; }
-            set(review, policy + 1, cost);
-            policy = policy + 1;
-        }
-        end = end + 2;
+// A repair is a tiny program with two references to previous solutions.
+// Zero omits the reference. The two votes per reference can accumulate
+// on a single candidate or favor two different ones. Position t is the
+// first unseen solution. Only earlier outcomes can influence this tree.
+fn lagWeights(episodes: List, n: Int, t: Int, a: Int, b: Int) -> List {
+    let weights: List = list();
+    while size(weights) < n { push(weights, 1); }
+    if a > 0 { set(weights, get(episodes, 2 * (t - a) + 1), 3); }
+    if b > 0 {
+        let i: Int = get(episodes, 2 * (t - b) + 1);
+        set(weights, i, get(weights, i) + 2);
     }
-    let i: Int = 1;
-    while i < 4 {
-        if get(review, i + 1) < get(review, get(review, 0) + 1) { set(review, 0, i); }
+    return weights;
+}
+
+// Every audit uses the same optimizer, including hypothetical searches.
+// Cache trees before selecting a path. Never use the withheld outcome
+// to choose a question, or a hypothetical answer to change the journal.
+fn recordPath(bank: List, graph: List, weights: List, cache: List,
+              episodes: List, t: Int, rows: List) -> Int {
+    let start: Int = searchPaths(bank, graph, weights, cache);
+    let path: Int = get(cache, start + get(episodes, 2 * t + 1));
+    push(rows, path);
+    let cost: Int = 0;
+    while path > 0 { cost = cost + 1; path = path / 33; }
+    return cost;
+}
+
+// Each row of losses contains the four policy costs, their minimum,
+// and the cost of the policy selected BEFORE that outcome. Compare
+// the latter with a reference over a window ending just before t.
+fn searchMargin(losses: List, t: Int, span: Int, ref: Int) -> Int {
+    let gap: Int = 0;
+    let i: Int = t - span;
+    while i < t {
+        gap = gap + get(losses, 6 * i + 5) - get(losses, 6 * i + ref);
         i = i + 1;
     }
+    return gap;
+}
+
+// Compile possible warning criteria from margins actually seen on
+// six fit cases. Both sides must have support. Equivalent partitions
+// need only the first (shortest window, then earliest comparator).
+// Rows are span, reference, threshold, trigger count, six-bit mask.
+fn searchCriteria(losses: List, first: Int) -> List {
+    let criteria: List = list();
+    let seen: List = list();
+    while size(seen) < 64 { push(seen, 0); }
+    let span: Int = 1;
+    while span <= 4 {
+        let ref: Int = 0;
+        while ref <= 4 {
+            let gaps: List = list();
+            while size(gaps) < 6 {
+                push(gaps, searchMargin(losses, first + size(gaps), span, ref));
+            }
+            let i: Int = 0;
+            while i < 6 {
+                let threshold: Int = get(gaps, i);
+                if threshold > 0 {
+                    let count: Int = 0;
+                    let mask: Int = 0;
+                    let j: Int = 5;
+                    while j >= 0 {
+                        mask = mask * 2;
+                        if get(gaps, j) >= threshold {
+                            mask = mask + 1;
+                            count = count + 1;
+                        }
+                        j = j - 1;
+                    }
+                    if count >= 2 && count <= 4 && get(seen, mask) == 0 {
+                        set(seen, mask, 1);
+                        push(criteria, span);
+                        push(criteria, ref);
+                        push(criteria, threshold);
+                        push(criteria, count);
+                        push(criteria, mask);
+                    }
+                }
+                i = i + 1;
+            }
+            ref = ref + 1;
+        }
+        span = span + 1;
+    }
+    return criteria;
+}
+
+// The first 28 programs are the unordered pairs of lags 0..6.
+// Extend the single-reference programs back to the earliest available
+// episode. All rows in a block use the same programs, in the same order.
+fn repairCount(first: Int) -> Int {
+    return 28 + first - 6;
+}
+
+fn repairIndex(a: Int, b: Int) -> Int {
+    if b > 6 { return 28 + b - 7; }
+    return a * (13 - a) / 2 + b;
+}
+
+// Fit the trigger and the repair together. The conditional search must
+// beat both the existing planner and blindly applying the same repair.
+// No validation or monitoring path exists yet when this function runs.
+// Revision header: status, span, comparator, threshold, two lags, first fit index.
+fn fitRevision(losses: List, repairs: List, first: Int, revision: List) -> Int {
+    let criteria: List = searchCriteria(losses, first);
+    let best: Int = -1;
+    let bestCost: Int = -1;
+    let width: Int = repairCount(first);
+    let pair: Int = 0;
+    let a: Int = 0;
+    while a <= 6 {
+        let b: Int = a;
+        while b <= 6 {
+            let terms: Int = 0;
+            if a > 0 { terms = terms + 1; }
+            if b > 0 { terms = terms + 1; }
+            let i: Int = 0;
+            while i < size(criteria) {
+                let mask: Int = get(criteria, i + 4);
+                let baseline: Int = 0;
+                let always: Int = 0;
+                let cost: Int = 0;
+                let j: Int = 0;
+                while j < 6 {
+                    let old: Int = get(losses, 6 * (first + j) + 5);
+                    let alt: Int = get(repairs, width * j + pair);
+                    baseline = baseline + old;
+                    always = always + alt;
+                    if mask % 2 == 1 { cost = cost + alt; } else { cost = cost + old; }
+                    mask = mask / 2;
+                    j = j + 1;
+                }
+                if cost < baseline && cost < always {
+                    // Break cost ties by fewer triggers, fewer references,
+                    // shorter span, comparator, threshold, then ordered lags.
+                    // The maximum margin is four times (seven minus one).
+                    let rank: Int = (cost * 5 + get(criteria, i + 3)) * 3 + terms;
+                    rank = (rank * 5 + get(criteria, i)) * 5 + get(criteria, i + 1);
+                    rank = (rank * 25 + get(criteria, i + 2)) * 28 + pair;
+                    if best < 0 || rank < best {
+                        best = rank;
+                        bestCost = cost;
+                        set(revision, 1, get(criteria, i));
+                        set(revision, 2, get(criteria, i + 1));
+                        set(revision, 3, get(criteria, i + 2));
+                        set(revision, 4, a);
+                        set(revision, 5, b);
+                    }
+                }
+                i = i + 5;
+            }
+            pair = pair + 1;
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    return bestCost;
+}
+
+// A rule that helps on every trial cannot beat its own unconditional
+// use. Test this separately. Infer the shortest lag reproducing the
+// six fit outcomes, including overlapping recurrences, then compare
+// its already recorded paths with BOTH competitors. The search cannot
+// use a validation outcome to choose which period to try.
+fn repeatsAt(episodes: List, t: Int, lag: Int) -> Bool {
+    return get(episodes, 2 * t + 1) == get(episodes, 2 * (t - lag) + 1);
+}
+
+fn fitPeriod(episodes: List, losses: List, repairs: List, first: Int,
+             revision: List, conditional: Int) -> Int {
+    let lag: Int = 1;
+    while lag <= first {
+        let i: Int = 0;
+        while i < 6 && repeatsAt(episodes, first + i, lag) { i = i + 1; }
+        if i == 6 {
+            let baseline: Int = 0;
+            let cost: Int = 0;
+            let pair: Int = repairIndex(0, lag);
+            i = 0;
+            while i < 6 {
+                baseline = baseline + get(losses, 6 * (first + i) + 5);
+                cost = cost + get(repairs, repairCount(first) * i + pair);
+                i = i + 1;
+            }
+            if cost < baseline && (conditional < 0 || cost < conditional) {
+                set(revision, 1, 0);
+                set(revision, 2, 5);
+                set(revision, 3, 0);
+                set(revision, 4, 0);
+                set(revision, 5, lag);
+            }
+            return 0;
+        }
+        lag = lag + 1;
+    }
+    return 0;
+}
+
+fn fires(losses: List, t: Int, revision: List) -> Bool {
+    if get(revision, 2) == 5 { return true; }
+    return searchMargin(losses, t, get(revision, 1), get(revision, 2)) >= get(revision, 3);
+}
+
+// Judge just the frozen proposal. Do not shop for a runner-up if it
+// fails validation. A later harmful intervention retires this proposal
+// for the rest of its block. Withdrawal rebuilds the entire comparison.
+fn revisionStatus(episodes: List, losses: List, repairs: List, first: Int, revision: List) -> Int {
+    let periodic: Bool = get(revision, 2) == 5;
+    if !periodic && get(revision, 1) == 0 { return 0; }
+    let pair: Int = repairIndex(get(revision, 4), get(revision, 5));
+    let width: Int = repairCount(first);
+    let baseline: Int = 0;
+    let always: Int = 0;
+    let cost: Int = 0;
+    let count: Int = 0;
+    let t: Int = first + 6;
+    while t < first + 10 {
+        if periodic && !repeatsAt(episodes, t, get(revision, 5)) { return 1; }
+        let old: Int = get(losses, 6 * t + 5);
+        let alt: Int = get(repairs, width * (t - first) + pair);
+        baseline = baseline + old;
+        always = always + alt;
+        if fires(losses, t, revision) {
+            count = count + 1;
+            cost = cost + alt;
+        } else { cost = cost + old; }
+        t = t + 1;
+    }
+    if count < 2 || cost >= baseline || cost > always { return 1; }
+    while t < size(losses) / 6 {
+        if periodic && !repeatsAt(episodes, t, get(revision, 5)) { return 2; }
+        if fires(losses, t, revision) && get(repairs, width * (t - first) + pair) > get(losses, 6 * t + 5) {
+            return 2;
+        }
+        t = t + 1;
+    }
+    if fires(losses, t, revision) { return 4; }
+    return 3;
+}
+
+// Review header: winner and four totals over the last eight trials.
+// Append (lesson, four paths) for each replay. Reuse the rolling totals
+// to reconstruct the historical planner with no knowledge of the future.
+fn assessSearch(examples: List, episodes: List, bank: List, graph: List,
+                n: Int, revision: List) -> List {
+    let review: List = list();
+    let k: Int = size(episodes) / 2;
+    if k < 3 { return review; }
+    while size(review) < 5 { push(review, 0); }
+    let cache: List = list();
+    let losses: List = list();
+    let repairs: List = list();
+    let first: Int = k;
+    let start: Int = k - 8;
+    if k >= 20 {
+        // Two warm-ups, eight baseline trials, six fit, four validation.
+        // With each new block, advance all four windows by eight cases.
+        first = 10 + (k - 20) / 8 * 8;
+        start = first - 12; // four earlier margins plus eight policy trials
+        while size(revision) < 6 { push(revision, 0); }
+        push(revision, first);
+    }
+    if start < 2 { start = 2; }
+    while size(losses) < 6 * start { push(losses, 0); }
+    let t: Int = start;
+    while t < k {
+        let incumbent: Int = get(review, 0);
+        push(review, get(episodes, 2 * t));
+        let shortest: Int = 8;
+        let policy: Int = 0;
+        while policy < 4 {
+            let weights: List = searchWeights(examples, episodes, n, 2 * t, policy);
+            let cost: Int = recordPath(bank, graph, weights, cache, episodes, t, review);
+            push(losses, cost);
+            if cost < shortest { shortest = cost; }
+            let score: Int = get(review, policy + 1) + cost;
+            if t >= start + 8 { score = score - get(losses, 6 * (t - 8) + policy); }
+            set(review, policy + 1, score);
+            policy = policy + 1;
+        }
+        push(losses, shortest);
+        push(losses, get(losses, 6 * t + incumbent));
+        set(review, 0, 0);
+        policy = 1;
+        while policy < 4 {
+            if get(review, policy + 1) < get(review, get(review, 0) + 1) { set(review, 0, policy); }
+            policy = policy + 1;
+        }
+        if t >= first {
+            push(revision, get(episodes, 2 * t));
+            let a: Int = 0;
+            while a <= 6 {
+                let b: Int = a;
+                while b <= 6 {
+                    let votes: List = lagWeights(episodes, n, t, a, b);
+                    push(repairs, recordPath(bank, graph, votes, cache, episodes, t, revision));
+                    b = b + 1;
+                }
+                a = a + 1;
+            }
+            let lag: Int = 7;
+            while lag <= first {
+                let votes: List = lagWeights(episodes, n, t, 0, lag);
+                push(repairs, recordPath(bank, graph, votes, cache, episodes, t, revision));
+                lag = lag + 1;
+            }
+            if t == first + 5 {
+                let conditional: Int = fitRevision(losses, repairs, first, revision);
+                fitPeriod(episodes, losses, repairs, first, revision, conditional);
+            }
+        }
+        t = t + 1;
+    }
+    if size(revision) > 0 { set(revision, 0, revisionStatus(episodes, losses, repairs, first, revision)); }
     return review;
 }
 
-// Expose the exact measurement inputs behind every score. The reader
-// can follow each path against the same certified question partitions.
-fn writeReview(bank: List, weights: List, review: List) -> Int {
-    if size(review) == 0 { return 0; }
-    write(cat(":review:", str(get(review, 0))));
-    let i: Int = 0;
-    while i < size(weights) {
-        if i == 0 { write(":"); } else { write(","); }
-        write(str(get(weights, i)));
+fn writeNumbers(items: List, start: Int, end: Int) -> Int {
+    let i: Int = start;
+    while i < end {
+        if i > start { write(","); }
+        write(str(get(items, i)));
         i = i + 1;
     }
-    i = 1;
-    while i < 5 {
-        if i == 1 { write(":"); } else { write(","); }
-        write(str(get(review, i)));
+    return 0;
+}
+
+fn writeTrials(bank: List, n: Int, rows: List, start: Int, end: Int, width: Int) -> Int {
+    let i: Int = start;
+    while i < end {
+        if i == start { write(":"); } else { write("/"); }
+        write(str(get(rows, i)));
+        let next: Int = i + width;
         i = i + 1;
-    }
-    while i < size(review) {
-        if i == 5 { write(":"); } else { write("/"); }
-        write(str(get(review, i)));
-        i = i + 1;
-        while i % 5 != 0 {
-            let path: Int = get(review, i);
+        while i < next {
+            let path: Int = get(rows, i);
             let sep: Text = ";";
             while path > 0 {
-                write(cat(sep, str(get(bank, (path % 33 - 1) * (2 + 2 * size(weights))))));
+                write(cat(sep, str(get(bank, (path % 33 - 1) * (2 + 2 * n)))));
                 sep = ",";
                 path = path / 33;
             }
             i = i + 1;
         }
+    }
+    return 0;
+}
+
+// Include the full path witnesses, including rejected alternatives.
+// The existing four-policy review still describes the baseline planner.
+fn writeReview(bank: List, base: List, review: List, weights: List, revision: List) -> Int {
+    if size(review) == 0 { return 0; }
+    let start: Int = 5;
+    if size(revision) > 0 { start = size(review) - 40; }
+    write(cat(":review:", str(get(review, 0))));
+    write(":");
+    writeNumbers(base, 0, size(base));
+    write(":");
+    writeNumbers(review, 1, 5);
+    writeTrials(bank, size(base), review, start, size(review), 5);
+    if size(revision) > 0 {
+        write(":revision:");
+        if get(revision, 0) == 0 { write("-"); } else { writeNumbers(revision, 1, 6); }
+        write(cat(":", str(get(revision, 0))));
+        write(":");
+        writeNumbers(weights, 0, size(weights));
+        writeTrials(bank, size(base), review, 5, start, 5);
+        writeTrials(bank, size(base), revision, 7, size(revision), 1 + repairCount(get(revision, 6)));
     }
     return 0;
 }
@@ -1808,10 +2114,15 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
     let mask: Int = powerOfTwo(n) - 1;
     let graph: List = list();
     while size(graph) <= mask { push(graph, 0); }
-    let review: List = assessSearch(examples, episodes, bank, graph, n);
+    let revision: List = list();
+    let review: List = assessSearch(examples, episodes, bank, graph, n, revision);
     let policy: Int = 1;
     if size(review) > 0 { policy = get(review, 0); }
-    let weights: List = searchWeights(examples, episodes, n, size(episodes), policy);
+    let base: List = searchWeights(examples, episodes, n, size(episodes), policy);
+    let weights: List = base;
+    if size(revision) > 0 && get(revision, 0) == 4 {
+        weights = lagWeights(episodes, n, size(episodes) / 2, get(revision, 4), get(revision, 5));
+    }
     let memo: List = searchMemo(mask);
     let cost: Int = solveSearch(bank, graph, weights, memo, mask);
     let col: Int = get(memo, 3 * mask + 2);
@@ -1865,7 +2176,7 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
             i = i + 1;
         }
     }
-    writeReview(bank, weights, review);
+    writeReview(bank, base, review, weights, revision);
     return true;
 }
 

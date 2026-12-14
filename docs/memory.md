@@ -187,6 +187,7 @@ After the [nested discovery](recursive.md) example, try these forms.
 | `"Why did you predict PROFILE:N?"` | Explain the exact saved prediction. |
 | `"How would you search for PROFILE:N?"` | Show the [measurement tree](search.md) for the alternatives that remain today, including matching saved lessons. |
 | `"How did you evaluate the search for PROFILE:N?"` | Compare [search policies](assessment.md), see their paths on the last trial or find out why CJ cannot score them yet. |
+| `"How did you revise the search for PROFILE:N?"` | Show the [proposed change](revision.md), the separate validation results and the lesson that retired it, if any. |
 | `"What would change without PROFILE:M for PROFILE:N?"` | Probe prediction N without report M. |
 
 Named lookups require exactly one match for each reference. Use IDs if
@@ -381,10 +382,10 @@ hypothetical `output` with the `next` subtree. A leaf lists the remaining
 candidates, which may still tie.
 
 With at least three comparable solutions, `strategy.evaluation` gives
-the winning `policy`, effective `weights` in candidate order and
-question totals in `scores`. The weighted `strategy.cost` describes the
-new tree. It uses these weights even when the chosen policy ignores
-some or all of the matches listed in `sources`.
+the winning baseline `policy`, its `weights` in candidate order and
+question totals in `scores`. The weighted `strategy.cost` uses the final
+weights in `strategy.revision` when present, otherwise the baseline
+weights. Either can ignore some or all of the matches in `sources`.
 
 - `episodes` lists qualifying `lesson` IDs and one-based `candidate`
   numbers in save order.
@@ -392,6 +393,19 @@ some or all of the matches listed in `sources`.
   giving the ordered inputs each policy would have tested.
 - `context` gives the longest current ending with two earlier known
   successors, even when another policy wins. It is empty if none qualifies.
+
+At 20 eligible solutions, `strategy.revision` records a comparison with
+the baseline. Only an `active` revision replaces the baseline weights.
+
+| Field | Meaning |
+|---|---|
+| `status` | `none` if nothing qualified, `rejected` if validation failed, `retired` on later failure, `ready` for a validated condition that is currently false, or `active`. |
+| `program` | A learned `period`, a condition with `span`, `reference`, `threshold` and two `lags`, or `null`. A zero lag omits a vote. |
+| `margin` | Current excess questions over the reference for a condition, otherwise `null`. The reference `best` means the shortest path on each earlier trial. |
+| `weights` | Actual weights used for the displayed tree. |
+| `fit`, `validation` | Total questions for the usual planner (`incumbent`), the replacement (`repair`), and the proposed rule (`conditional`), plus `triggers`. A repeat applies on every trial. These totals are `null` without a proposal. |
+| `trials` | The saved `lesson`, `phase`, baseline `incumbent` and its `path`, candidate `repair` path, previous `margin` and whether the rule `triggered`. These hypothetical paths remain visible after retirement. |
+| `retired` | First monitoring lesson that invalidated the proposal, or `null`. |
 
 These are read-time suggestions. A later lesson can influence their
 order even when the target's scope is frozen. It cannot add a new

@@ -7,9 +7,9 @@ import shutil
 import subprocess
 import tempfile
 from collections import Counter
-from itertools import chain, combinations
+from itertools import chain, combinations, combinations_with_replacement
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 _ROOT = Path(__file__).resolve().parents[1]
 _DRIVER = _ROOT / "origin.sh"
@@ -548,6 +548,130 @@ def _recipe(stage: dict) -> tuple:
 
 
 _POLICIES = ("uniform", "history", "recent", "context")
+_REFERENCES = (*_POLICIES, "best")
+_LAGS = tuple(combinations_with_replacement(range(7), 2))
+_REVISION_STATES = ("none", "rejected", "retired", "ready", "active")
+
+
+def _policy_scores(paths: dict, end: int) -> dict:
+    # The incumbent for an episode is chosen before seeing that episode.
+    window = range(max(2, end - 8), end)
+    return {name: sum(len(paths[i][name]) for i in window) for name in _POLICIES}
+
+
+def _repair_weights(episodes: list, pos: int, count: int, lags: tuple) -> list:
+    weights = [1] * count
+    for lag in lags:
+        if lag:
+            _, candidate = episodes[pos - lag]
+            weights[candidate - 1] += 2
+    return weights
+
+
+def _repair_totals(rows: range, baseline: dict, repairs: dict, pair: tuple, fired: set) -> dict:
+    return dict(incumbent=sum(len(baseline[i]) for i in rows),
+                repair=sum(len(repairs[i][pair]) for i in rows),
+                conditional=sum(len(repairs[i][pair] if i in fired else baseline[i]) for i in rows),
+                triggers=sum(i in fired for i in rows))
+
+
+def _fit_revision(rows: range, episodes: list, baseline: dict, repairs: dict,
+                  margin: Callable[[int, int, int], int]) -> Optional[tuple]:
+    # Compare only the six fit rows. A failure on subsequent rows must
+    # never cause a different hypothesis to be selected for this block.
+    best = None
+    for span in range(1, 5):
+        for ref in range(len(_REFERENCES)):
+            features = {i: margin(i, span, ref) for i in rows}
+            for threshold in {x for x in features.values() if x > 0}:
+                fired = {i for i in rows if features[i] >= threshold}
+                if not 2 <= len(fired) <= 4:
+                    continue
+                for pair in _LAGS:
+                    totals = _repair_totals(rows, baseline, repairs, pair, fired)
+                    cost = totals["conditional"]
+                    if cost >= min(totals["incumbent"], totals["repair"]):
+                        continue
+                    rank = (cost, len(fired), sum(bool(x) for x in pair),
+                            span, ref, threshold, *pair)
+                    if best is None or rank < best:
+                        best = rank
+    # Only the shortest exact recurrence may compete. Ties preserve
+    # the existing conditional choice, even if a longer lag fits too.
+    for period in range(1, rows.start + 1):
+        if all(episodes[i][1] == episodes[i - period][1] for i in rows):
+            cost = sum(len(repairs[i][0, period]) for i in rows)
+            if cost < sum(len(baseline[i]) for i in rows) and (best is None or cost < best[0]):
+                return (0, 5, 0, 0, period)
+            break
+    return best[3:] if best else None
+
+
+def _check_revision(episodes: list, paths: dict, repairs: dict, weights: list, claims: list) -> dict:
+    """Reconstruct the decision from the checked paths, without solving any trees."""
+    first = min(repairs)
+    fit = range(first, first + 6)
+    validation = range(first + 6, first + 10)
+    monitor = range(first + 10, len(episodes))
+    names, baseline, differences = {}, {}, {}
+    for i in range(first - 4, len(episodes)):
+        scores = _policy_scores(paths, i)
+        names[i] = min(scores, key=scores.get)
+        baseline[i] = paths[i][names[i]]
+        lengths = [len(paths[i][name]) for name in _POLICIES]
+        differences[i] = [len(baseline[i]) - n for n in (*lengths, min(lengths))]
+
+    def margin(pos, span, ref):
+        # Even the retrospective best comparator can only see prior rows.
+        return sum(differences[i][ref] for i in range(pos - span, pos))
+
+    winner = _fit_revision(fit, episodes, baseline, repairs, margin)
+    program = current = retired = training = test = None
+    status = "none"
+    margins, fired = {}, set()
+    if winner:
+        span, ref, threshold, a, b = winner
+        pair = (a, b)
+        mismatches = set()
+        if span:
+            program = dict(span=span, reference=_REFERENCES[ref], threshold=threshold, lags=[a, b])
+            margins = {i: margin(i, span, ref) for i in repairs}
+            current = margin(len(episodes), span, ref)
+            fired = {i for i in repairs if margins[i] >= threshold}
+        else:
+            # A recurrence predicts the candidate itself. A mismatch
+            # disproves it even when both searches used equally many inputs.
+            program = dict(period=b)
+            fired = set(repairs)
+            mismatches = {i for i in repairs if episodes[i][1] != episodes[i - b][1]}
+        training = _repair_totals(fit, baseline, repairs, pair, fired)
+        test = _repair_totals(validation, baseline, repairs, pair, fired)
+        if (test["triggers"] < 2 or test["conditional"] >= test["incumbent"]
+                or test["conditional"] > test["repair"] or mismatches.intersection(validation)):
+            status = "rejected"
+        else:
+            retired = next((episodes[i][0] for i in monitor if i in fired
+                            and (i in mismatches or len(repairs[i][pair]) > len(baseline[i]))), None)
+            if retired is not None:
+                status = "retired"
+            elif not span or current >= threshold:
+                status = "active"
+                weights = _repair_weights(episodes, len(episodes), len(weights), pair)
+            else:
+                status = "ready"
+
+    # Matching the exact encoding also checks canonical numbers and pair order.
+    if claims != [",".join(map(str, winner)) if winner else "-",
+                  str(_REVISION_STATES.index(status)), ",".join(map(str, weights))]:
+        raise ValueError("Inconsistent search revision")
+    trials = []
+    for i in repairs:
+        phase = "fit" if i in fit else "validation" if i in validation else "monitor"
+        trials.append(dict(lesson=episodes[i][0], phase=phase, incumbent=names[i],
+                           path=baseline[i], margin=margins.get(i), triggered=i in fired,
+                           repair=repairs[i][pair] if winner else None))
+    return dict(status=status, weights=weights, program=program, margin=current, retired=retired,
+                fit=training, validation=test, trials=trials)
 
 
 class _SearchReview:
@@ -565,8 +689,10 @@ class _SearchReview:
         # The same subproblem must have the same answer, including when
         # encountered in a different trial or in the refitted tree.
         key = tuple((i, weights[i - 1]) for i in indices)
-        if self.choices.setdefault(key, x) != x:
-            raise ValueError("Inconsistent search choice")
+        if key in self.choices:
+            if self.choices[key] != x:
+                raise ValueError("Inconsistent search choice")
+            return self.bank[x]
         # Check obvious contradictions without optimizing a tree here.
         # A complete split wins in one step. Identical partitions on
         # this subset tie on cost and depth, so the first input wins.
@@ -578,6 +704,7 @@ class _SearchReview:
             raise ValueError("Search question cannot separate candidates")
         if any((not tied and ties[x]) or (q < x and tied == ties[x]) for q, tied in ties.items()):
             raise ValueError("Search skips a complete or earlier equivalent split")
+        self.choices[key] = x
         return self.bank[x]
 
     def _priors(self, prefix: list, before: int = 257) -> tuple:
@@ -599,45 +726,62 @@ class _SearchReview:
         context = [1 + followers.count(i) for i in self.signatures]
         return (uniform, history, recent, context), suffix
 
+    def _paths(self, row: str, episode: tuple, priors: dict) -> dict:
+        lesson, target = episode
+        ref, *encoded = row.split(";")
+        if _number(ref, 256, 1) != lesson or len(encoded) != len(priors):
+            raise ValueError("Invalid search trial")
+        paths = {}
+        for key, path in zip(priors, encoded):
+            indices = list(self.signatures)
+            paths[key] = []
+            for token in path.split(","):
+                x = _number(token, 999)
+                values = self.question(indices, priors[key], x)
+                indices = [i for i in indices if values[i - 1] == values[target - 1]]
+                paths[key].append(x)
+            if indices != [target]:
+                raise ValueError("Unfinished search trial")
+        return paths
+
     def read(self, fields: list) -> tuple:
         matches = Counter(chain.from_iterable(self.sources))
         outcomes = Counter(self.signatures.values())
         episodes = sorted((ref, i) for i, ids in enumerate(self.sources, 1) for ref in ids
                           if matches[ref] == 1 and outcomes[self.signatures[i]] == 1)
-        if len(episodes) < 3:
+        k = len(episodes)
+        if k < 3:
             if fields:
                 raise ValueError("Unexpected search evaluation")
-            return [1 + len(ids) for ids in self.sources], None
-        if len(fields) != 5 or fields[0] != "review":
+            return [1 + len(ids) for ids in self.sources], None, None
+        if len(fields) < 5 or fields[0] != "review":
             raise ValueError("Missing or malformed search evaluation")
-        _, policy, weights, totals, rows = fields
-        start = max(2, len(episodes) - 8)
+        _, policy, weights, totals, rows, *extra = fields
+        start = max(2, k - 8)
         rows = rows.split("/")
-        if len(rows) != len(episodes) - start:
+        if len(rows) != k - start:
             raise ValueError("Invalid search trial count")
+        # The ordinary review contains up to eight recent trials.
+        # Older witnesses supply the baselines as of each earlier prefix.
+        earliest = start
+        if k >= 20:
+            if len(extra) != 6 or extra[0] != "revision":
+                raise ValueError("Missing or malformed search revision")
+            first = 10 + 8 * ((k - 20) // 8)
+            earliest = max(2, first - 12)
+            earlier, repairs = extra[4].split("/"), extra[5].split("/")
+            if len(earlier) != start - earliest or len(repairs) != k - first:
+                raise ValueError("Invalid revision trial count")
+            rows = earlier + rows
+        elif extra:
+            raise ValueError("Unexpected search revision")
         sequence = [i for _, i in episodes]
-        scores = dict.fromkeys(_POLICIES, 0)
-        trials = []
-        for pos, row in enumerate(rows, start):
-            lesson, target = episodes[pos]
-            ref, *encoded = row.split(";")
-            if _number(ref, 256, 1) != lesson or len(encoded) != len(_POLICIES):
-                raise ValueError("Invalid search trial")
-            priors, _ = self._priors(sequence[:pos], lesson)
-            paths = {}
-            for name, prior, path in zip(_POLICIES, priors, encoded):
-                indices = list(self.signatures)
-                paths[name] = []
-                for token in path.split(","):
-                    x = _number(token, 999)
-                    values = self.question(indices, prior, x)
-                    indices = [i for i in indices if values[i - 1] == values[target - 1]]
-                    paths[name].append(x)
-                if indices != [target]:
-                    raise ValueError("Unfinished search trial")
-                scores[name] += len(paths[name])
-            trials.append(dict(lesson=lesson, paths=paths))
+        paths = {}
+        for pos, row in enumerate(rows, earliest):
+            priors, _ = self._priors(sequence[:pos], episodes[pos][0])
+            paths[pos] = self._paths(row, episodes[pos], dict(zip(_POLICIES, priors)))
 
+        scores = _policy_scores(paths, k)
         best = min(scores, key=scores.get)
         winner = _number(policy, len(_POLICIES) - 1)
         priors, suffix = self._priors(sequence)
@@ -645,9 +789,21 @@ class _SearchReview:
                 or [_number(t, 256, 1) for t in totals.split(",")] != list(scores.values())
                 or [_number(w, 257, 1) for w in weights.split(",")] != priors[winner]):
             raise ValueError("Inconsistent search evaluation")
-        return priors[winner], dict(policy=best, weights=priors[winner], scores=scores,
-                                    episodes=[dict(lesson=ref, candidate=i) for ref, i in episodes],
-                                    trials=trials, context=suffix)
+        actual = priors[winner]
+        trials = [dict(lesson=episodes[i][0], paths=paths[i]) for i in range(start, k)]
+        evaluation = dict(policy=best, weights=actual, scores=scores,
+                          episodes=[dict(lesson=ref, candidate=i) for ref, i in episodes],
+                          trials=trials, context=suffix)
+        revision = None
+        if extra:
+            alternatives = {}
+            pairs = _LAGS + tuple((0, lag) for lag in range(7, first + 1))
+            for pos, row in enumerate(repairs, first):
+                options = {pair: _repair_weights(episodes, pos, len(actual), pair) for pair in pairs}
+                alternatives[pos] = self._paths(row, episodes[pos], options)
+            revision = _check_revision(episodes, paths, alternatives, actual, extra[1:4])
+            actual = revision["weights"]
+        return actual, evaluation, revision
 
 
 class _History:
@@ -1199,7 +1355,7 @@ class _History:
             raise ValueError("Inconsistent search partition count")
         stop = last if truncated else 1000
         review = _SearchReview(sources, {x: row for x, row in questions.items() if x < stop})
-        weights, evaluation = review.read(fields)
+        weights, evaluation, revision = review.read(fields)
         records = iter(encoded.split("/"))
         leaves = []
 
@@ -1242,6 +1398,8 @@ class _History:
                       partitions=partitions, truncated=truncated, tree=tree)
         if evaluation:
             result["evaluation"] = evaluation
+        if revision:
+            result["revision"] = revision
         return result
 
     def depends_on(self, refs: list[int], omitted: int) -> bool:

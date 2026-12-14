@@ -168,8 +168,8 @@ For identical weight vectors it reuses the paths to all outcomes.
 Only after building those paths does Axiom look up the withheld
 candidate and count its questions.
 
-Axiom refits the winning policy to current memory and emits its tree,
-weights, trial paths and scores. The host checks eligibility and order,
+Axiom refits the winning policy to current memory. It emits baseline
+weights, trial paths and scores alongside the final search tree. The host checks eligibility and order,
 reconstructs the votes and follows each path to a single candidate.
 It checks that identical weighted subsets make consistent choices and
 that the totals justify the winner. The [test oracle](../tests/assessment_trials.py)
@@ -177,6 +177,29 @@ independently enumerates complete trees for small cases to check
 optimality. The policy comparison never participates in authorizing
 a prediction, a lesson or an action. Replaying the journal requires
 no additional persistent state.
+
+### Revising the search
+
+After 20 qualifying solutions, Axiom [synthesizes a search program](revision.md)
+from the results of the earlier comparison. It records paths for
+every candidate change before selecting a proposal. The same
+optimizer and possible splits serve the original policies and every
+proposed replacement. Only past solutions can supply votes.
+
+For a conditional program, Axiom groups conditions that would trigger
+on the same subset of six design cases. Each group keeps its preferred
+representative. This avoids testing every equivalent threshold against
+every replacement. A separate search finds the shortest interval that
+reproduces all six outcomes. Axiom freezes one proposal before seeing
+the validation paths and never substitutes another if it fails.
+
+The host verifies all paths, rechecks the proposal against its rivals
+and reconstructs the validation and retirement decisions. The
+[wire tests](../tests/revision_wire.py) reject a proposal chosen
+after seeing validation, even if it would produce the same final tree.
+The optimizer, synthesis and deployment run in Origin. The profile
+contains only the ordinary events. Retracting evidence removes its
+influence on the reconstructed program.
 
 ### Revising a decision
 

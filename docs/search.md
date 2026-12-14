@@ -137,8 +137,10 @@ For three to eight tied [operators](invention.md) in a current
 2. Start each candidate with weight one. By default, each distinct
    current subject with a matching saved operator adds one. With at
    least three comparable solutions, CJ [evaluates four policies](assessment.md)
-   for assigning these weights. A transferred test must use
-   the same earlier test IDs and truth table. Its output roles may change.
+   for assigning these weights. At 20 comparable solutions CJ can
+   [revise the baseline](revision.md) after a separate validation.
+   A transferred test must use the same earlier test IDs and truth
+   table. Its output roles may change.
    Whole lessons and literal exceptions require the same branches and
    exception inputs. A target and its descendants cannot vote for it.
 3. For each question that separates the surviving candidates, solve the

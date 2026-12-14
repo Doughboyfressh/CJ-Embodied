@@ -212,7 +212,7 @@ them across policies saves computation without putting any simulated
 answer into memory.
 
 These are synthetic numeric problems with exact reports and a
-representable solution. CJ selects among four human-defined ways to
-use memory. The cost metric, question limits and policy families are
-fixed. Learning a new evaluator or inventing new policy families
-remains open.
+representable solution. The four human-defined policies now serve as
+a baseline. With 20 comparable solutions, CJ can
+[revise that baseline](revision.md). People still define the available
+operations, question limits and measurement cost.

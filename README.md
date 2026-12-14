@@ -19,7 +19,7 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
 | **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), [find a hidden switch between skills](docs/induction.md), [turn a switch into a new test](docs/invention.md), learn a repeating pattern, [evaluate search strategies](docs/assessment.md), explain a prediction and stop dependent plans when the evidence changes. |
+| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), [find a hidden switch between skills](docs/induction.md), [turn a switch into a new test](docs/invention.md), learn a repeating pattern, [evaluate search strategies](docs/assessment.md), [revise a failing search](docs/revision.md), explain a prediction and stop dependent plans when the evidence changes. |
 | **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
@@ -160,7 +160,13 @@ CJ can now [compare four ways of choosing questions](docs/assessment.md). He hid
 
 In [four runs of 16 tasks](tests/assessment_stream.py), CJ solved each problem and used its saved lesson on the next. When the pattern changed halfway through a run, he switched strategies after three more solutions. Across all 64 tasks he needed **88 extra measurements**. Counting all matches took 111. Always following repeated patterns took 87.
 
-A [separate test](docs/assessment.md#what-happens-when-a-pattern-breaks) tried every continuation of a four-rule cycle. CJ saved 12 questions when the cycle continued and spent 24 extra when it broke. The four strategies and how they are scored are still human-designed.
+A [separate test](docs/assessment.md#what-happens-when-a-pattern-breaks) tried every continuation of a four-rule cycle. CJ saved 12 questions when the cycle continued and spent 24 extra when it broke. The four starting strategies and the cost of a question are human-designed.
+
+### Can CJ invent a better strategy?
+
+With 20 comparable solutions, CJ can [learn when to change course](docs/revision.md). In one run he found that his usual search had spent three extra questions over four cases. He built a rule that favors the two most recent solutions when that warning appears. The rule saved a question on four separate validation cases. A later solution cost it an extra question, so CJ retired it. Ask `How did you revise the search for PROFILE:N?` for the rule and its evidence.
+
+CJ can also discover an interval between repeating solutions. Across 4,096 [synthetic histories](docs/revision.md#results-on-new-tasks) built from nine-position patterns, the revised search used **4,289 questions versus 5,166** when the pattern continued. When the opposite switch came next, it used **8,011 versus 7,140**. With all four outcomes equally represented it spent six more questions overall. CJ can propose and test strategies within a bounded set of operations. Whether to trust a fragile pattern is still an open problem.
 
 ## CJ at the stream
 
@@ -389,6 +395,7 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] [Learn exceptions and combine selectors](tests/invention_oracle.py), [compare searches with and without a learned relationship](tests/invention_trials.py) and [verify the same evidence through restarts](tests/profile_invention.py).
 - [x] [Synthesize conditional searches](docs/search.md), [test the cost of misleading experience](tests/profile_strategy.py) and [check the limits of the search](tests/strategy_limits.py).
 - [x] [Compare search strategies using earlier lessons](docs/assessment.md), [check the effect on fresh tasks](tests/assessment_trials.py) and [rebuild the scores after a withdrawal](tests/profile_assessment.py).
+- [x] [Learn criteria for changing a search](docs/revision.md), [test new strategies on separate cases](tests/revision_trials.py), [retire failed proposals](tests/profile_revision.py) and [check long dependencies at the journal limit](tests/revision_limits.py).
 - [ ] Stay in Phase 1. Test when a pattern is too weak to justify switching strategies, how CJ can select compatible skills by meaning and units, handle unfamiliar patterns beyond the current catalogs and resolve more questions without guessing. Track the cost of longer histories.
 
 ### How to keep the project honest
