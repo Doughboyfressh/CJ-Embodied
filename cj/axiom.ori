@@ -104,29 +104,65 @@ fn outcome(id: Int, result: Bool) -> Text {
 // or just outer(x) if inner is zero. Referencing events inherit the question.
 // Kinds 0..3 stream observations, 4 withdrawal, 5 prediction, 6 text recall,
 // 7 cube catalog, 8 recovery, 9 plan, 10 action, 11 lesson, 12 execution,
-// 13 numeric observation. Public IDs are one-based positions in a profile.
-fn logSize(log: List) -> Int { return size(log) / 6; }
+// 13 numeric observation, 14 named catalog. IDs are one-based positions.
+// Slots 6..47 cache one model (2 headers + up to 20 parameter pairs).
+// Slots 48..50 memoize a prediction's continuity checks during replay.
+// Slots 51..53 index the last change, last catalog and retirement event.
+// These derived slots are rebuilt from events, never trusted from disk.
+fn rowWidth() -> Int { return 54; }
+fn slot(id: Int) -> Int { return rowWidth() * (id - 1); }
+fn logSize(log: List) -> Int { return size(log) / rowWidth(); }
+
+fn lastChange(log: List, revision: Int) -> Int {
+    if revision == 0 { return 0; }
+    return get(log, slot(revision) + 51);
+}
+
+fn lastCatalog(log: List, revision: Int) -> Int {
+    if revision == 0 { return 0; }
+    return get(log, slot(revision) + 52);
+}
+
+fn evidenceKind(kind: Int) -> Bool {
+    return kind <= 4 || kind == 7 || kind == 8 || kind == 13 || kind == 14;
+}
+
+// A retirement affects today's evidence, never a stored historical model.
+fn retire(log: List, prior: Int, id: Int) -> Int {
+    set(log, slot(id) + 5, prior);
+    return set(log, slot(prior) + 53, id);
+}
 
 fn appendEvent(log: List, kind: Int, data: Int, outer: Int, inner: Int, x: Int) -> Int {
-    if logSize(log) >= 256 { fail("Journal exceeds 256 events."); }
+    let id: Int = logSize(log) + 1;
+    if id > 256 { fail("Journal exceeds 256 events."); }
+    let change: Int = lastChange(log, id - 1);
+    let policy: Int = lastCatalog(log, id - 1);
+    if evidenceKind(kind) { change = id; }
+    if kind == 7 || kind == 14 { policy = id; }
     push(log, kind);
     push(log, data);
     push(log, outer);
     push(log, inner);
     push(log, x);
-    if kind == 4 { push(log, data); } else { push(log, 0); }
-    return logSize(log);
+    let end: Int = slot(id) + 51;
+    while size(log) < end { push(log, 0); }
+    push(log, change);
+    push(log, policy);
+    push(log, 0);
+    if kind == 4 { retire(log, data, id); }
+    return id;
 }
 
 fn record(log: List, kind: Int, data: Int) -> Int {
     return appendEvent(log, kind, data, 0, 0, 0);
 }
 
-fn event(log: List, id: Int) -> Int { return get(log, 6 * id - 6); }
-fn detail(log: List, id: Int) -> Int { return get(log, 6 * id - 5); }
-fn outerOf(log: List, id: Int) -> Int { return get(log, 6 * id - 4); }
-fn innerOf(log: List, id: Int) -> Int { return get(log, 6 * id - 3); }
-fn inputOf(log: List, id: Int) -> Int { return get(log, 6 * id - 2); }
+fn event(log: List, id: Int) -> Int { return get(log, slot(id)); }
+fn detail(log: List, id: Int) -> Int { return get(log, slot(id) + 1); }
+fn outerOf(log: List, id: Int) -> Int { return get(log, slot(id) + 2); }
+fn innerOf(log: List, id: Int) -> Int { return get(log, slot(id) + 3); }
+fn inputOf(log: List, id: Int) -> Int { return get(log, slot(id) + 4); }
 
 fn link(log: List, kind: Int, id: Int) -> Int {
     return appendEvent(log, kind, id, outerOf(log, id), innerOf(log, id), inputOf(log, id));
@@ -215,69 +251,39 @@ fn relevant(name: Int, outer: Int, inner: Int) -> Bool {
 fn changesEvidence(log: List, i: Int, outer: Int, inner: Int) -> Bool {
     let kind: Int = event(log, i);
     if kind == 8 { return true; }
-    if kind <= 4 || kind == 7 || kind == 13 {
-        return relevant(outerOf(log, i), outer, inner);
-    }
-    return false;
+    return evidenceKind(kind) && relevant(outerOf(log, i), outer, inner);
 }
 
 fn generation(log: List, outer: Int, inner: Int) -> Int {
-    let i: Int = logSize(log);
+    let i: Int = lastChange(log, logSize(log));
     while i > 0 {
         if changesEvidence(log, i, outer, inner) { return i; }
-        i = i - 1;
+        i = lastChange(log, i - 1);
     }
     return 0;
 }
 
-fn catalog(log: List) -> Int {
-    let i: Int = logSize(log);
+fn catalogFor(log: List, name: Int) -> Int {
+    let i: Int = lastCatalog(log, logSize(log));
     while i > 0 {
-        if event(log, i) == 7 { return detail(log, i); }
-        i = i - 1;
+        if outerOf(log, i) == name { return detail(log, i); }
+        i = lastCatalog(log, i - 1);
     }
     return 1;
 }
 
-fn withdrawn(log: List) -> List {
-    let mask: List = list();
-    let n: Int = logSize(log);
-    while size(mask) <= n { push(mask, 0); }
-    let i: Int = 1;
-    while i <= n {
-        let source: Int = get(log, 6 * i - 1);
-        if source != 0 { set(mask, source, 1); }
-        i = i + 1;
-    }
-    return mask;
+fn numericLabel(log: List, outer: Int, inner: Int) -> Text {
+    let first: Text = "affine-v1";
+    if catalogFor(log, outer) == 2 { first = "curve-v1"; }
+    if inner == 0 { return first; }
+    if catalogFor(log, inner) == 2 { return cat(first, "/curve-v1"); }
+    if first == "curve-v1" { return cat(first, "/affine-v1"); }
+    return first;
 }
 
-fn active(log: List, mask: List, id: Int) -> Bool {
-    return (event(log, id) < 4 || event(log, id) == 13) && get(mask, id) == 0;
-}
-
-// Derive the current rule set from active observations. A withdrawal can
-// restore a previously eliminated candidate. Never count predictions as data.
-fn supported(rows: List, log: List) -> List {
-    let rules: List = list();
-    let mask: List = withdrawn(log);
-    let n: Int = logSize(log);
-    let count: Int = 4;
-    if catalog(log) == 2 { count = 5; }
-    let rule: Int = 0;
-    while rule < count {
-        let ok: Bool = true;
-        let i: Int = 1;
-        while i <= n && ok {
-            if event(log, i) < 4 && get(mask, i) == 0 {
-                ok = floats(rule, rows, event(log, i)) == (detail(log, i) == 1);
-            }
-            i = i + 1;
-        }
-        if ok { push(rules, rule); }
-        rule = rule + 1;
-    }
-    return rules;
+fn active(log: List, id: Int) -> Bool {
+    let kind: Int = event(log, id);
+    return (kind < 4 || kind == 13) && get(log, slot(id) + 53) == 0;
 }
 
 // A unanimous answer for this cube need not identify a unique rule.
@@ -290,86 +296,36 @@ fn decision(rules: List, rows: List, cube: Int) -> Int {
     return 2;
 }
 
-// Numeric decision: code, value (0 if withheld), unique, stage count,
-// then one block per attempted stage: name, input, count, (slope, intercept)*.
-fn solveStage(log: List, name: Int, x: Int, mask: List, result: List) -> Int {
+// A candidate is an executable pair (tag, intercept). The units digit
+// of tag is m in 0..9. The tens digit is q, zero in v1 and 0 or 1 in v2.
+fn evaluate(tag: Int, intercept: Int, x: Int) -> Int {
+    return (tag / 10 * x + tag % 10) * x + intercept;
+}
+
+// Each attempted stage retains all candidates, including dissenting ones.
+// Multiple functions can agree at a single input yet differ elsewhere.
+fn runStage(model: List, name: Int, x: Int, result: List) -> Int {
     set(result, 3, get(result, 3) + 1);
     push(result, name);
     push(result, x);
-    let count: Int = size(result);
-    push(result, 0);
-
-    // The first point fixes the intercept for each slope. A second
-    // distinct input leaves at most one slope. Check exact divisibility
-    // before division so an unsupported fraction can never be rounded.
-    let anchor: Int = -1;
-    let y: Int = 0;
-    let slope: Int = -1;
-    let n: Int = logSize(log);
-    let i: Int = 1;
-    while i <= n {
-        if event(log, i) == 13 && get(mask, i) == 0 && outerOf(log, i) == name {
-            let atX: Int = inputOf(log, i);
-            let atY: Int = detail(log, i);
-            if anchor < 0 {
-                anchor = atX;
-                y = atY;
-            } else {
-                let dx: Int = atX - anchor;
-                let dy: Int = atY - y;
-                if slope < 0 && dx != 0 {
-                    if dy % dx != 0 { return 3; }
-                    slope = dy / dx;
-                    if slope < 0 || slope > 9 { return 3; }
-                }
-                if dy != slope * dx { return 3; }
-            }
+    push(result, get(model, 1));
+    let code: Int = get(model, 0);
+    if get(model, 1) != 1 { set(result, 2, 0); }
+    let i: Int = 2;
+    while i < size(model) {
+        let tag: Int = get(model, i);
+        let intercept: Int = get(model, i + 1);
+        push(result, tag);
+        push(result, intercept);
+        let value: Int = evaluate(tag, intercept, x);
+        if i == 2 {
+            set(result, 1, value);
+        } else {
+            if get(result, 1) != value { code = 2; }
         }
-        i = i + 1;
+        i = i + 2;
     }
-    if anchor < 0 { return 4; }
-    if slope >= 0 {
-        set(result, count, 1);
-        push(result, slope);
-        push(result, y - slope * anchor);
-        set(result, 1, y + slope * (x - anchor));
-        return 1;
-    }
-
-    // Repeated identical reports support the observed point only.
-    set(result, 2, 0);
-    set(result, count, 10);
-    let m: Int = 0;
-    while m < 10 {
-        push(result, m);
-        push(result, y - m * anchor);
-        m = m + 1;
-    }
-    if x != anchor { return 2; }
-    set(result, 1, y);
-    return 1;
-}
-
-fn solve(log: List, outer: Int, inner: Int, x: Int, mask: List) -> List {
-    let result: List = list();
-    push(result, 1);
-    push(result, 0);
-    push(result, 1);
-    push(result, 0);
-    let code: Int = 1;
-    if inner != 0 {
-        code = solveStage(log, inner, x, mask, result);
-        x = get(result, 1);
-        if code == 1 && (x < 0 || x > 999) { code = 5; }
-    }
-    // An unsupported intermediate result blocks even a constant outer rule.
-    if code == 1 { code = solveStage(log, outer, x, mask, result); }
-    set(result, 0, code);
-    if code != 1 {
-        set(result, 1, 0);
-        set(result, 2, 0);
-    }
-    return result;
+    return code;
 }
 
 fn writeStages(result: List) -> Int {
@@ -395,23 +351,251 @@ fn writeStages(result: List) -> Int {
     return 0;
 }
 
-// The decision header is (code, value, unique). Codes 0 and 1 permit a
-// point answer. Only a unique rule at every stage supports a lesson.
-// The tail contains the stream candidates or the numeric stage records.
-fn decide(rows: List, log: List, cube: Int, outer: Int, inner: Int, x: Int) -> List {
-    if outer != 0 { return solve(log, outer, inner, x, withdrawn(log)); }
-    let rules: List = supported(rows, log);
-    let result: List = list();
-    let code: Int = decision(rules, rows, cube);
-    push(result, code);
-    push(result, code);
-    if size(rules) == 1 { push(result, 1); } else { push(result, 0); }
-    let i: Int = 0;
-    while i < size(rules) {
-        push(result, get(rules, i));
+// All surviving functions are nondecreasing on 0..999 and share at
+// least one observed input. Skip the region where fewer than two
+// candidates predict nonnegative outputs.
+fn firstTrial(result: List, first: Int, end: Int) -> Int {
+    let lo: Int = 0;
+    let hi: Int = 999;
+    while lo < hi {
+        let mid: Int = (lo + hi) / 2;
+        let count: Int = 0;
+        let i: Int = first;
+        while i < end && count < 2 {
+            if evaluate(get(result, i), get(result, i + 1), mid) >= 0 {
+                count = count + 1;
+            }
+            i = i + 2;
+        }
+        if count >= 2 { hi = mid; } else { lo = mid + 1; }
+    }
+    return lo;
+}
+
+// Suggest only an observation for which two distinct predictions can
+// both be reported. This read never consults or changes any fixture.
+fn challenge(result: List) -> Int {
+    let stage: Int = 4;
+    while stage < size(result) {
+        let first: Int = stage + 3;
+        let end: Int = first + 2 * get(result, stage + 2);
+        if end - first >= 4 {
+            let x: Int = firstTrial(result, first, end);
+            while x <= 999 {
+                let a: Int = -1;
+                let possible: Int = 0;
+                let i: Int = first;
+                while i < end {
+                    let y: Int = evaluate(get(result, i), get(result, i + 1), x);
+                    if y >= 0 && y <= 9999 {
+                        possible = possible + 1;
+                        if a < 0 { a = y; }
+                        if a != y {
+                            write(nameText(get(result, stage)));
+                            write(cat(":", str(x)));
+                            write(cat(":", str(a)));
+                            return write(cat(":", str(y)));
+                        }
+                    }
+                    i = i + 2;
+                }
+                // Beyond the shared observation no function is negative,
+                // and any that exceeded the upper bound cannot return.
+                if possible < 2 { x = 1000; } else { x = x + 1; }
+            }
+        }
+        stage = end;
+    }
+    return 0;
+}
+
+// A version of a subject is a small executable program. Each program
+// contains its status, candidate count and stream IDs or (tag, offset)
+// pairs. Both normal updates and hypothetical histories use refine.
+fn initialModel(name: Int, version: Int) -> List {
+    let model: List = list();
+    if name != 0 {
+        push(model, 4);
+        push(model, 0);
+        return model;
+    }
+    let count: Int = 4;
+    if version == 2 { count = 5; }
+    push(model, 1);
+    push(model, count);
+    let rule: Int = 0;
+    while rule < count { push(model, rule); rule = rule + 1; }
+    return model;
+}
+
+fn refine(rows: List, log: List, prior: List, id: Int, version: Int) -> List {
+    let kind: Int = event(log, id);
+    let x: Int = inputOf(log, id);
+    let y: Int = detail(log, id);
+    let model: List = list();
+    push(model, 1);
+    // The first numeric observation supplies an intercept for each tag.
+    if get(prior, 0) == 4 {
+        let count: Int = 10 * version;
+        push(model, count);
+        let tag: Int = 0;
+        while tag < count {
+            push(model, tag);
+            push(model, y - evaluate(tag, 0, x));
+            tag = tag + 1;
+        }
+        return model;
+    }
+    push(model, 0);
+    let i: Int = 2;
+    while i < size(prior) {
+        let rule: Int = get(prior, i);
+        let keep: Bool = false;
+        i = i + 1;
+        if kind == 13 {
+            keep = evaluate(rule, get(prior, i), x) == y;
+        } else {
+            keep = floats(rule, rows, kind) == (y == 1);
+        }
+        if keep {
+            push(model, rule);
+            if kind == 13 { push(model, get(prior, i)); }
+            set(model, 1, get(model, 1) + 1);
+        }
+        if kind == 13 { i = i + 1; }
+    }
+    if get(model, 1) == 0 { set(model, 0, 3); }
+    return model;
+}
+
+// A withdrawal, correction or catalog change can bring back a rival.
+// Rebuild just the affected subject using its currently active reports.
+fn rebuild(rows: List, log: List, name: Int, version: Int, omit: Int) -> List {
+    let model: List = initialModel(name, version);
+    let first: Int = 0;
+    let i: Int = 1;
+    while i <= logSize(log) && get(model, 0) != 3 {
+        if i != omit && outerOf(log, i) == name && active(log, i) {
+            // Repeating a calibration point cannot constrain another tag.
+            if first == 0 || event(log, i) != event(log, first) ||
+               inputOf(log, i) != inputOf(log, first) || detail(log, i) != detail(log, first) {
+                model = refine(rows, log, model, i, version);
+                if first == 0 { first = i; }
+            }
+        }
         i = i + 1;
     }
+    return model;
+}
+
+fn versionAt(log: List, name: Int, revision: Int) -> Int {
+    revision = lastChange(log, revision);
+    while revision > 0 {
+        if event(log, revision) != 8 && outerOf(log, revision) == name { return revision; }
+        revision = lastChange(log, revision - 1);
+    }
+    return 0;
+}
+
+fn readModel(log: List, name: Int, id: Int) -> List {
+    let start: Int = slot(id) + 6;
+    let width: Int = 1;
+    if name != 0 { width = 2; }
+    let end: Int = start + 2 + width * get(log, start + 1);
+    let model: List = list();
+    while start < end {
+        push(model, get(log, start));
+        start = start + 1;
+    }
+    return model;
+}
+
+fn modelAt(rows: List, log: List, name: Int, revision: Int, omit: Int) -> List {
+    let id: Int = versionAt(log, name, revision);
+    if id == 0 { return initialModel(name, 1); }
+    let start: Int = slot(id) + 6;
+    let probe: Bool = omit != 0 && name == outerOf(log, omit);
+    if !probe && get(log, start) != 0 { return readModel(log, name, id); }
+    // Never derive a past program from newer observations.
+    if revision != logSize(log) { fail("Missing historical model."); }
+    let version: Int = catalogFor(log, name);
+    if probe { return rebuild(rows, log, name, version, omit); }
+
+    let fitted: List = list();
+    let kind: Int = event(log, id);
+    if (kind < 4 || kind == 13) && get(log, slot(id) + 5) == 0 {
+        let prev: Int = versionAt(log, name, id - 1);
+        // The standalone demo can construct an entire temporary history
+        // before asking its first question. Rebuild if no snapshot exists.
+        if prev != 0 && get(log, slot(prev) + 6) != 0 {
+            fitted = refine(rows, log, readModel(log, name, prev), id, version);
+        }
+    }
+    if size(fitted) == 0 { fitted = rebuild(rows, log, name, version, 0); }
+    if size(fitted) > 42 { fail("Model exceeds journal row."); }
+    let j: Int = 0;
+    while j < size(fitted) {
+        set(log, start + j, get(fitted, j));
+        j = j + 1;
+    }
+    return fitted;
+}
+
+fn streamRules(model: List) -> List {
+    let rules: List = list();
+    let i: Int = 2;
+    while i < size(model) {
+        push(rules, get(model, i));
+        i = i + 1;
+    }
+    return rules;
+}
+
+fn supported(rows: List, log: List) -> List {
+    return streamRules(modelAt(rows, log, 0, logSize(log), 0));
+}
+
+// Header: outcome code, value, unique. Stream adds rule IDs. Numeric
+// adds stage count then (name, input, count, (tag, intercept)*) per stage.
+fn decideFrom(rows: List, log: List, cube: Int, outer: Int, inner: Int, x: Int, revision: Int, omit: Int) -> List {
+    let result: List = list();
+    if outer == 0 {
+        let rules: List = streamRules(modelAt(rows, log, 0, revision, omit));
+        let verdictId: Int = decision(rules, rows, cube);
+        push(result, verdictId);
+        push(result, verdictId);
+        if size(rules) == 1 { push(result, 1); } else { push(result, 0); }
+        let i: Int = 0;
+        while i < size(rules) {
+            push(result, get(rules, i));
+            i = i + 1;
+        }
+        return result;
+    }
+    push(result, 1);
+    push(result, 0);
+    push(result, 1);
+    push(result, 0);
+    let code: Int = 1;
+    if inner != 0 {
+        code = runStage(modelAt(rows, log, inner, revision, omit), inner, x, result);
+        x = get(result, 1);
+        if code == 1 && (x < 0 || x > 999) { code = 5; }
+    }
+    // An unsupported intermediate result blocks even a constant outer rule.
+    if code == 1 {
+        code = runStage(modelAt(rows, log, outer, revision, omit), outer, x, result);
+    }
+    set(result, 0, code);
+    if code != 1 {
+        set(result, 1, 0);
+        set(result, 2, 0);
+    }
     return result;
+}
+
+fn decide(rows: List, log: List, cube: Int, outer: Int, inner: Int, x: Int) -> List {
+    return decideFrom(rows, log, cube, outer, inner, x, logSize(log), 0);
 }
 
 fn predict(log: List, rows: List, cube: Int, outer: Int, inner: Int, x: Int) -> Int {
@@ -500,6 +684,223 @@ fn available(rows: List, log: List, cube: Int, kind: Int) -> Int {
     return 0;
 }
 
+// A witness is a smallest sufficient subset of the active reports. It
+// explains this result only. A new report can still overturn the decision.
+fn cubeWitness(rows: List, log: List, cube: Int, lesson: Bool) -> List {
+    // Once permitted, reports for the same object necessarily agree.
+    // Keep the first active ID for each of at most four different objects.
+    let ids: List = list();
+    let seen: List = list();
+    while size(seen) < 4 { push(seen, 0); }
+    let count: Int = 1;
+    let i: Int = 1;
+    while i <= logSize(log) {
+        let obj: Int = event(log, i);
+        if obj < 4 && active(log, i) && get(seen, obj) == 0 {
+            push(ids, i);
+            set(seen, obj, 1);
+            count = count * 2;
+        }
+        i = i + 1;
+    }
+
+    // A subset retains every rule that survived the full evidence. If
+    // it still permits this use, it proves the same answer or lesson.
+    // Visit masks in descending order, earliest source in the highest
+    // bit, so ties prefer the lexicographically earliest list of IDs.
+    let best: List = ids;
+    let version: Int = catalogFor(log, 0);
+    let subset: Int = count;
+    while subset > 0 {
+        subset = subset - 1;
+        let test: List = list();
+        if version != 1 { record(test, 7, version); }
+        let candidate: List = list();
+        let bit: Int = count;
+        let j: Int = 0;
+        while j < size(ids) {
+            bit = bit / 2;
+            if (subset / bit) % 2 == 1 {
+                let id: Int = get(ids, j);
+                push(candidate, id);
+                record(test, event(log, id), detail(log, id));
+            }
+            j = j + 1;
+        }
+        if size(candidate) < size(best) && permitted(decide(rows, test, cube, 0, 0, 0), lesson) {
+            best = candidate;
+        }
+    }
+    return best;
+}
+
+// A report at the requested input proves that point. For a unique
+// function, find the earliest pair of distinct inputs that excludes all
+// rivals. With v2, the secant of x*x + m*x + b has slope x1 + x2 + m.
+// Thus a linear rule of slope m excludes a curved rival if x1+x2 > m.
+// A curved rule excludes a linear rival if x1+x2 > 9-m.
+fn markStage(log: List, marked: List, result: List, stage: Int, lesson: Bool) -> Int {
+    let name: Int = get(result, stage);
+    let x: Int = get(result, stage + 1);
+    let threshold: Int = 0;
+    if catalogFor(log, name) == 2 {
+        let tag: Int = get(result, stage + 3);
+        if tag < 10 { threshold = tag; } else { threshold = 9 - (tag - 10); }
+    }
+    let ids: List = list();
+    let i: Int = 1;
+    while i <= logSize(log) {
+        if event(log, i) == 13 && active(log, i) && outerOf(log, i) == name {
+            let v: Int = inputOf(log, i);
+            if !lesson && v == x { return set(marked, i, 1); }
+            // With threshold + 2 distinct nonnegative inputs, the first
+            // must have a partner. Keep scanning for a direct report.
+            if size(ids) < threshold + 2 {
+                let j: Int = 0;
+                while j < size(ids) && inputOf(log, get(ids, j)) != v { j = j + 1; }
+                if j == size(ids) { push(ids, i); }
+            }
+        }
+        i = i + 1;
+    }
+    let a: Int = 0;
+    while a < size(ids) {
+        let b: Int = a + 1;
+        while b < size(ids) {
+            if inputOf(log, get(ids, a)) + inputOf(log, get(ids, b)) > threshold {
+                set(marked, get(ids, a), 1);
+                return set(marked, get(ids, b), 1);
+            }
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    // Distinct quadratics can agree on at most two inputs. Three
+    // distinct observations therefore suffice if no pair does.
+    if size(ids) < 3 { fail("Missing evidence for numeric decision."); }
+    set(marked, get(ids, 0), 1);
+    set(marked, get(ids, 1), 1);
+    return set(marked, get(ids, 2), 1);
+}
+
+fn witness(rows: List, log: List, cube: Int, outer: Int, inner: Int, x: Int, result: List, lesson: Bool) -> List {
+    let ids: List = list();
+    if !permitted(result, lesson) { return ids; }
+    if outer == 0 { return cubeWitness(rows, log, cube, lesson); }
+
+    // The names of composed stages are distinct. Their evidence sets
+    // are disjoint, so the union of their minima is also minimal.
+    let marked: List = list();
+    while size(marked) <= logSize(log) { push(marked, 0); }
+    let stage: Int = 4;
+    while stage < size(result) {
+        markStage(log, marked, result, stage, lesson);
+        stage = stage + 3 + 2 * get(result, stage + 2);
+    }
+    let i: Int = 1;
+    while i < size(marked) {
+        if get(marked, i) == 1 { push(ids, i); }
+        i = i + 1;
+    }
+    return ids;
+}
+
+// A surviving lesson was unique at every previous revision. Check that
+// the updated relation still has the same sole rule or (tag, intercept).
+fn sameRule(original: List, stage: Int, now: List) -> Bool {
+    if !permitted(now, true) { return false; }
+    if stage == 0 { return get(original, 3) == get(now, 3); }
+    return get(original, stage + 3) == get(now, 7) && get(original, stage + 4) == get(now, 8);
+}
+
+// Return the first loss of answer and lesson support, respectively.
+// Zero means still supported. Reusing the same source extends its checked
+// prefix. Later agreement never erases an interruption.
+fn continuity(rows: List, log: List, cube: Int, id: Int) -> List {
+    if event(log, id) != 5 { fail("Expected a prediction."); }
+    let outer: Int = outerOf(log, id);
+    let inner: Int = innerOf(log, id);
+    let x: Int = inputOf(log, id);
+    let base: Int = slot(id) + 48;
+    let checked: Int = get(log, base);
+    let point: Int = get(log, base + 1);
+    let lesson: Int = get(log, base + 2);
+    let original: List = decideFrom(rows, log, cube, outer, inner, x, id, 0);
+    if checked == 0 {
+        checked = id;
+        if !permitted(original, false) { point = id; }
+        if !permitted(original, true) { lesson = id; }
+    }
+    let i: Int = checked + 1;
+    while i <= logSize(log) && point == 0 {
+        if changesEvidence(log, i, outer, inner) {
+            let kind: Int = event(log, i);
+            if kind == 7 || kind == 8 || kind == 14 {
+                point = i;
+            } else {
+                // Each evidence revision changes exactly one relation.
+                // Until the first loss all other stages retain their
+                // original outputs, including the input to the outer rule.
+                let name: Int = outerOf(log, i);
+                let stage: Int = 0;
+                let input: Int = x;
+                let expected: Int = get(original, 1);
+                if name != 0 { stage = 4; }
+                if inner != 0 {
+                    let last: Int = 7 + 2 * get(original, 6);
+                    if name == inner {
+                        expected = get(original, last + 1);
+                    } else {
+                        stage = last;
+                        input = get(original, last + 1);
+                    }
+                }
+                let now: List = decideFrom(rows, log, cube, name, 0, input, i, 0);
+                if !permitted(now, false) || get(now, 1) != expected { point = i; }
+                if lesson == 0 && !sameRule(original, stage, now) { lesson = i; }
+            }
+            if point != 0 && lesson == 0 { lesson = i; }
+        }
+        i = i + 1;
+    }
+    set(log, base, logSize(log));
+    set(log, base + 1, point);
+    set(log, base + 2, lesson);
+    let lost: List = list();
+    push(lost, point);
+    push(lost, lesson);
+    return lost;
+}
+
+fn writeIds(ids: List) -> Int {
+    let i: Int = 0;
+    while i < size(ids) {
+        if i > 0 { write(","); }
+        write(str(get(ids, i)));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn audit(rows: List, log: List, cube: Int, id: Int) -> Int {
+    let lost: List = continuity(rows, log, cube, id);
+    let outer: Int = outerOf(log, id);
+    let inner: Int = innerOf(log, id);
+    let x: Int = inputOf(log, id);
+    let now: List = decide(rows, log, cube, outer, inner, x);
+    if get(lost, 0) == 0 { write("1|"); } else { write("0|"); }
+    if get(lost, 1) == 0 { write("1|"); } else { write("0|"); }
+    if usable(rows, log, cube, id, false) { write("1|"); } else { write("0|"); }
+    write(cat(str(get(lost, 0)), "|"));
+    write(cat(str(get(lost, 1)), "|"));
+    writeIds(witness(rows, log, cube, outer, inner, x, now, false));
+    write("|");
+    writeIds(witness(rows, log, cube, outer, inner, x, now, true));
+    write("|");
+    if outer != 0 { challenge(now); }
+    return print("");
+}
+
 fn view(rows: List, log: List, cube: Int, id: Int) -> Int {
     if id == 0 {
         available(rows, log, cube, 9);
@@ -544,10 +945,10 @@ fn writeRules(rules: List, rows: List, cube: Int, floating: Bool) -> Int {
 
 // Every decision yields one proof. Keep the original stream wire format so
 // existing profiles remain verifiable without migrating or rewriting them.
-fn proof(rows: List, log: List, cube: Int, epoch: Int, ticks: Int, score: Int, outer: Int, inner: Int, x: Int) -> Int {
-    let result: List = decide(rows, log, cube, outer, inner, x);
+fn proof(rows: List, log: List, cube: Int, epoch: Int, ticks: Int, score: Int, outer: Int, inner: Int, x: Int, omit: Int) -> Int {
+    let result: List = decideFrom(rows, log, cube, outer, inner, x, logSize(log), omit);
     let code: Int = get(result, 0);
-    if outer == 0 { write(cat("v", str(catalog(log)))); } else { write("affine-v1"); }
+    if outer == 0 { write(cat("v", str(catalogFor(log, 0)))); } else { write(numericLabel(log, outer, inner)); }
     write(cat("|", str(generation(log, outer, inner))));
     write(cat("|", str(epoch)));
     if outer == 0 {
@@ -564,11 +965,10 @@ fn proof(rows: List, log: List, cube: Int, epoch: Int, ticks: Int, score: Int, o
         if code == 1 { write(str(get(result, 1))); }
         write("|");
     }
-    let mask: List = withdrawn(log);
     let sep: Text = "";
     let i: Int = 1;
     while i <= logSize(log) {
-        if active(log, mask, i) && relevant(outerOf(log, i), outer, inner) {
+        if i != omit && active(log, i) && relevant(outerOf(log, i), outer, inner) {
             write(sep);
             write(str(i));
             sep = ",";
@@ -587,8 +987,8 @@ fn proof(rows: List, log: List, cube: Int, epoch: Int, ticks: Int, score: Int, o
 }
 
 fn eventProof(rows: List, log: List, cube: Int, epoch: Int, ticks: Int, score: Int, id: Int) -> Int {
-    if id == 0 { return proof(rows, log, cube, epoch, ticks, score, 0, 0, 0); }
-    return proof(rows, log, cube, epoch, ticks, score, outerOf(log, id), innerOf(log, id), inputOf(log, id));
+    if id == 0 { return proof(rows, log, cube, epoch, ticks, score, 0, 0, 0, 0); }
+    return proof(rows, log, cube, epoch, ticks, score, outerOf(log, id), innerOf(log, id), inputOf(log, id), 0);
 }
 
 fn reference(log: List, word: Text) -> Int {
@@ -609,14 +1009,14 @@ fn correct(log: List, data: Text) -> Int {
     let space: Int = separator(data, 32);
     if space == len(data) { fail("Expected a replacement value."); }
     let prior: Int = reference(log, slice(data, 0, space));
-    if !active(log, withdrawn(log), prior) { fail("Expected an active observation."); }
+    if !active(log, prior) { fail("Expected an active observation."); }
     let kind: Int = event(log, prior);
     let word: Text = slice(data, space + 1, len(data));
     let replacement: Int = 0;
     if kind == 13 { replacement = natural(word, 4); } else { replacement = streamResult(word); }
     if replacement == detail(log, prior) { fail("The observation is unchanged."); }
     let id: Int = appendEvent(log, kind, replacement, outerOf(log, prior), 0, inputOf(log, prior));
-    set(log, 6 * id - 1, prior);
+    retire(log, prior, id);
     return id;
 }
 
@@ -634,6 +1034,13 @@ fn replayLine(rows: List, log: List, cube: Int, line: Text, engine: Bool) -> Int
     if split == len(line) { fail("Expected a journal event."); }
     let op: Text = slice(line, 0, split);
     let data: Text = slice(line, split + 1, len(line));
+    if engine && op == "renew" {
+        let prior: Int = reference(log, data);
+        if get(continuity(rows, log, cube, prior), 0) != 0 {
+            fail("Prediction lost answer support.");
+        }
+        return predict(log, rows, cube, outerOf(log, prior), innerOf(log, prior), inputOf(log, prior));
+    }
     if engine && op == "teach" { return teach(log, data); }
     if engine && op == "correct" { return correct(log, data); }
     if engine && op == "predict" {
@@ -642,16 +1049,23 @@ fn replayLine(rows: List, log: List, cube: Int, line: Text, engine: Bool) -> Int
     }
     if op == "withdraw" {
         let which: Int = reference(log, data);
-        if !active(log, withdrawn(log), which) {
+        if !active(log, which) {
             fail("Expected an active observation.");
         }
         return link(log, 4, which);
     }
     if engine && op == "catalog" {
+        let space: Int = separator(data, 32);
+        let name: Int = 0;
+        if space < len(data) {
+            name = nameId(slice(data, 0, space));
+            data = slice(data, space + 1, len(data));
+        }
         let version: Int = 0;
         if data == "v1" { version = 1; }
         if data == "v2" { version = 2; }
-        if version == 0 || version == catalog(log) { fail("Expected a different catalog."); }
+        if version == 0 || version == catalogFor(log, name) { fail("Expected a different catalog."); }
+        if name != 0 { return appendEvent(log, 14, version, name, 0, 0); }
         return record(log, 7, version);
     }
     if engine && (op == "plan" || op == "act" || op == "learn" || op == "apply" || op == "execute") {
@@ -726,14 +1140,30 @@ fn replay(rows: List, log: List, cube: Int, input: Text, engine: Bool) -> Int {
         } else {
             if target != "cube" {
                 let q: List = question(target);
-                return proof(rows, log, cube, epoch, ticks, score, get(q, 0), get(q, 1), get(q, 2));
+                return proof(rows, log, cube, epoch, ticks, score, get(q, 0), get(q, 1), get(q, 2), 0);
             }
         }
         return eventProof(rows, log, cube, epoch, ticks, score, source);
     }
     if arg(1) != "--view" || target != "0" { source = reference(log, target); }
     if argc() == 4 { eventProof(rows, log, cube, epoch, ticks, score, source); }
-    if arg(1) == "--view" { return view(rows, log, cube, source); }
+    if arg(1) == "--probe" {
+        let omit: Int = reference(log, arg(3));
+        let outer: Int = outerOf(log, source);
+        let inner: Int = innerOf(log, source);
+        if event(log, source) != 5 || !active(log, omit) || !relevant(outerOf(log, omit), outer, inner) {
+            fail("Expected a prediction and relevant active evidence.");
+        }
+        return proof(rows, log, cube, epoch, ticks, score, outer, inner, inputOf(log, source), omit);
+    }
+    if arg(1) == "--view" {
+        if arg(3) == "--audit" {
+            if source == 0 { fail("Expected a prediction."); }
+            view(rows, log, cube, source);
+            return audit(rows, log, cube, source);
+        }
+        return view(rows, log, cube, source);
+    }
     usePrediction(rows, log, cube, "preview", source, -1);
     return eventProof(rows, log, cube, epoch, ticks + 1, score, source);
 }
@@ -764,9 +1194,10 @@ fn main() -> Int {
         let single: Bool = arg(0) == "--one-test" || arg(0) == "--replay" || arg(0) == "--engine";
         let readMode: Bool = arg(1) == "--preview" || arg(1) == "--view";
         let query: Bool = argc() == 3 && (arg(1) == "--query" || readMode);
-        let full: Bool = argc() == 4 && readMode && arg(3) == "--current";
+        let full: Bool = argc() == 4 && ((readMode && arg(3) == "--current") ||
+            (arg(1) == "--view" && arg(3) == "--audit") || arg(1) == "--probe");
         if !(argc() == 1 && single) && !(arg(0) == "--engine" && (query || full)) {
-            fail("Usage: stream [--one-test | --replay | --engine [--query Q | --preview N | --view N]]");
+            fail("Usage: stream [--one-test | --replay | --engine [--query Q | --preview N | --view N [--audit] | --probe N M]]");
         }
         budget = 1;
     }

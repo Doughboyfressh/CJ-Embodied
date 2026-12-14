@@ -22,12 +22,14 @@ OP_ID = re.compile(r"[a-zA-Z0-9._-]{1,64}")
 _OUTPUT = re.compile(r"0|[1-9][0-9]{0,3}")
 
 # Arity is part of the public interface. Never pass a raw CLI string to Origin.
-READS = {"status": 0, "history": 0, "topics": 0, "ask": 0, "recall": 1, "explain": 1, "simulate": 1}
+READS = {"status": 0, "history": 0, "topics": 0, "ask": 0,
+         "recall": 1, "explain": 1, "simulate": 1, "probe": 2}
 WRITES = {"observe": 2, "teach": 3, "withdraw": 1, "correct": 2,
-          "predict": 0, "catalog": 1, "recover": 0,
+          "predict": 0, "renew": 1, "catalog": 1, "recover": 0,
           "plan": 1, "act": 1, "learn": 1, "apply": 1, "execute": 1}
 COMMANDS = {"init": 0, **READS, **WRITES}
-EXTRA_ARITIES = {"ask": 2, "predict": 2, "apply": 2}
+EXTRA_ARITIES = {"ask": 2, "predict": 2, "apply": 2, "catalog": 2}
+ARITIES = frozenset({*COMMANDS.items(), *EXTRA_ARITIES.items(), ("ask", 1)})
 
 _COMMON = {
     "catalog": str, "generation": int, "epoch": int, "verdict": str,
@@ -35,10 +37,11 @@ _COMMON = {
     "act": bool, "learn": bool, "ticks": int, "score": int,
 }
 _STREAM = {**_COMMON, "rules": list, "floating": list}
-_AFFINE = {**_COMMON, "subject": str, "input": int, "value": int, "stages": list}
-_WITHHELD = {**_AFFINE, "value": type(None)}
+_NUMERIC = {**_COMMON, "subject": str, "input": int, "value": int, "stages": list}
+_WITHHELD = {**_NUMERIC, "value": type(None)}
 _STAGE = {"name": str, "input": int, "rules": list}
 _RULE = {"slope": int, "intercept": int}
+_CURVE = {**_RULE, "square": int}
 
 
 def _shape(record, fields):
@@ -47,16 +50,28 @@ def _shape(record, fields):
 
 
 def _valid_proof(state):
-    if type(state) is not dict:
+    if type(state) is not dict or type(state.get("catalog")) is not str:
         return False
-    if state.get("catalog") == "affine-v1":
-        fields = _AFFINE if state.get("verdict") == "value" else _WITHHELD
-        if not _shape(state, fields) or not 1 <= len(state["stages"]) <= 2:
+    catalog = state["catalog"]
+    if catalog in engine.NUMERIC_CATALOGS:
+        fields = _NUMERIC if state.get("verdict") == "value" else _WITHHELD
+        if not _shape(state, fields):
             return False
-        for stage in state["stages"]:
-            if (not _shape(stage, _STAGE) or len(stage["rules"]) > 10
-                    or not all(_shape(rule, _RULE) for rule in stage["rules"])):
+        try:
+            modes = engine.numeric_modes(catalog, engine.subjects(state["subject"]))
+        except ValueError:
+            return False
+        if not 1 <= len(state["stages"]) <= len(modes):
+            return False
+        for stage, mode in zip(state["stages"], reversed(modes)):
+            curves = mode == "curve-v1"
+            if not _shape(stage, _STAGE) or len(stage["rules"]) > (20 if curves else 10):
                 return False
+            for rule in stage["rules"]:
+                if _shape(rule, _RULE):
+                    continue
+                if not curves or not _shape(rule, _CURVE) or rule["square"] != 1:
+                    return False
     elif (not _shape(state, _STREAM) or state["catalog"] not in ("v1", "v2")
           or any(type(r) is not str for k in ("rules", "floating") for r in state[k])):
         return False
@@ -214,9 +229,11 @@ def _canonical(action, args, profile, events):
             raise ValueError("expected ball, wood, marble or metal followed by floats or sinks")
         return f"{obj} {outcome}"
     if action == "catalog":
-        if not re.fullmatch("v[0-9]+", args[0]):
+        if not re.fullmatch("v[0-9]+", args[-1]):
             raise ValueError("expected a catalog version")
-        return "catalog " + args[0]
+        if len(args) == 2 and len(engine.subjects(args[0])) != 1:
+            raise ValueError("expected a single name for a catalog change")
+        return "catalog " + " ".join(args)
     if args:
         local = _reference(args[0], profile, events)
         if action == "correct":
@@ -240,12 +257,13 @@ class Snapshot:
     duplicate: bool = False
     number: int | None = None
     details: dict | None = None
+    omitted: int | None = None
 
 
 def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False) -> Snapshot:
     """The only profile entry point. Callers provide requests, never proofs."""
-    if (type(action) is not str or action not in COMMANDS or not isinstance(args, (tuple, list))
-            or len(args) not in (COMMANDS[action], EXTRA_ARITIES.get(action))
+    if (type(action) is not str or not isinstance(args, (tuple, list))
+            or (action, len(args)) not in ARITIES
             or any(type(arg) is not str for arg in args)):
         raise ValueError("unknown command or incorrect arguments")
     writing = action in WRITES
@@ -265,6 +283,7 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False)
         prior = None
         number = None
         query = None
+        followup = action == "ask" and len(args) == 1
         if writing:
             command = _canonical(action, args, profile, events)
             prior = next((e for e in events if e["op"] == op), None)
@@ -278,23 +297,25 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False)
                 if at is not None and at != f"{profile}:{len(events)}":
                     raise ValueError("stale or foreign snapshot")
                 commands.append(command)
-        elif action in ("ask", "history", "topics"):
+        elif action in ("ask", "history", "topics") and not followup:
             query = _question(*args) if args else "cube"
         elif args:
             number = _reference(args[0], profile, events)
 
         # One replay under the lock. Verify every receipt including those issued
         # by the other backend. Discard even a valid prefix if replay failed.
-        view = None
-        if action == "status":
-            view = 0
-        elif action in ("recall", "explain"):
-            view = number
+        # A follow-up uses the saved target. No caller-supplied input can
+        # redirect it, and the current state and audit come from one replay.
+        audit = followup or action in ("recall", "explain")
+        view = number if audit else (0 if action == "status" else None)
         preview = number if action == "simulate" else None
-        states = engine.run(commands, native=native, preview=preview, view=view, query=query)
-        # Initial proof, saved receipts, current proof, then any view or
-        # preview. For a new write the proposed event is the current proof.
-        has_details = preview is not None or view is not None
+        omitted = _reference(args[1], profile, events) if action == "probe" else None
+        probe = (number, omitted) if omitted is not None else None
+        states = engine.run(commands, native=native, preview=preview, view=view, query=query,
+                            audit=audit, probe=probe)
+        # Initial proof, saved receipts, current proof, then any read details.
+        # For a new write the proposed event is the current proof.
+        has_details = preview is not None or view is not None or probe is not None
         if len(states) != len(events) + 2 + int(has_details):
             raise ValueError("unexpected number of proofs")
         details = states.pop() if has_details else None
@@ -303,7 +324,7 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False)
                 raise ValueError(f"stored proof differs from replay at event {n}")
         state = states[-1]
         if not writing:
-            return Snapshot(profile, events, state, number=number, details=details)
+            return Snapshot(profile, events, state, number=number, details=details, omitted=omitted)
         if prior is not None:
             # A retried operation may have died between rename and directory sync.
             _sync_directory(directory)

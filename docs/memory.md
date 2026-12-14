@@ -1,13 +1,57 @@
 # CJ’s persistent memory
 
-A profile holds CJ’s stream observations and the numeric relationships you
-teach him. Each prediction keeps its original evidence. If you correct one
-example, CJ can explain which decisions changed and keep using unrelated ones.
+A profile holds CJ’s observations, predictions and actions. Each prediction
+keeps a record of the evidence CJ used. When a report changes, CJ can show
+what still supports the answer, whether the original rule held throughout
+the change and which actions still have permission to run.
 
 Run the examples from the repository root on Linux with Python 3.9+, a C11
 compiler, a POSIX shell and standard command-line utilities. The first command
 that needs Origin builds it automatically. Each walkthrough uses a fresh
 temporary directory. For long-term use, choose a permanent path.
+
+## Keep an answer after losing the rule
+
+Teach CJ the areas of three squares. Enable curved rules for `area` so CJ
+can consider both `y = x` and `y = x*x`. Save predictions for side lengths
+one and two. Then ask what would happen without the last measurement.
+
+```sh
+memory="$(mktemp -d)/squares.json"
+profile=$(./cj.sh "$memory" init | python3 -c 'import json, sys; print(json.load(sys.stdin)["profile"])')
+./cj.sh "$memory" catalog area v2 --op curves
+./cj.sh "$memory" teach area 0 0 --op zero
+./cj.sh "$memory" teach area 1 1 --op one
+./cj.sh "$memory" teach area 2 4 --op two
+./cj.sh "$memory" predict area 1 --op small
+./cj.sh "$memory" predict area 2 --op large
+./cj.sh "$memory" explain "$profile:5"
+./cj.sh "$memory" probe "$profile:6" "$profile:4"
+```
+
+Prediction 5 needs just event 3 to establish `area(1) = 1`. Its
+`support.lesson` lists events 2, 3 and 4 because all three are needed to
+identify the square rule. For prediction 6, the probe shows the actual
+`state.value` of 4 and a hypothetical `without.verdict` of `disputed`.
+Removing event 4 would leave two rules that disagree at 2. The profile
+still has six events.
+
+Now withdraw the measurement in the same shell.
+
+```sh
+./cj.sh "$memory" withdraw "$profile:4" --op remove
+./cj.sh "$memory" explain "$profile:5"
+./cj.sh "$memory" explain "$profile:6"
+./cj.sh "$memory" renew "$profile:5" --op recheck
+./cj.sh "$memory" act "$profile:8" --op record
+```
+
+Both predictions are stale. For prediction 5, `permissions.answer` is
+still true because both rules give 1 at side length one. Event 7 ended
+support for its lesson and for the answer to prediction 6. The
+`challenge` asks for a measurement at side length 2, where the rules
+predict 2 and 4. Renewal gives the first answer a fresh prediction ID,
+event 8. CJ can act on that ID but cannot learn a unique rule from it.
 
 ## Combine two named rules
 
@@ -41,7 +85,8 @@ and check both plans.
 ./cj.sh "$memory" predict cost 4 --op price
 ./cj.sh "$memory" plan "$profile:9" --op separate
 ./cj.sh "$memory" correct "$profile:2" 7 --op correction
-./cj.sh "$memory" explain "$profile:7"
+./cj.sh "$memory" ask "$profile:7"
+./cj.sh "$memory" ask "What about $profile:7?" --reply
 ./cj.sh "$memory" topics
 ./cj.sh "$memory" status
 ./cj.sh "$memory" execute "$profile:10" --op record
@@ -49,11 +94,14 @@ and check both plans.
 ./cj.sh "$memory" explain "$profile:13"
 ```
 
-The first explanation preserves the original `event.state.value` of 39. The
-current `state.value` is **57** because six orders now need 19 units. Plan 8
-and lesson 6 disappear from `status`. Plan 10 depends only on `cost`, so
-executing it still records 12 credits. The final explanation traces the new
-prediction through correction 11 to the original example at event 2.
+Both follow-ups revisit the six orders from event 7. The first preserves
+the original `event.state.value` of 39 and gives the current `answer` of
+**57** because six orders now need 19 units. The second flags the stale
+prediction and shows that the input to `cost` changed from 13 to 19.
+Neither saves a prediction. Plan 8 and lesson 6 disappear from `status`.
+Plan 10 depends only on `cost`, so executing it still records 12 credits.
+The final explanation traces the new prediction through correction 11 to
+the original example at event 2.
 
 ## Try a correction
 
@@ -94,7 +142,8 @@ event 2. The score stays at one and the lesson is now unavailable.
 
 ## Command reference
 
-Use `./cj.sh PATH COMMAND [ARGUMENTS]`. The default output is JSON. Use `ask` with `--reply` to print only the answer or the reason it was withheld.
+Use `./cj.sh PATH COMMAND [ARGUMENTS]`. The default output is JSON. Use
+`ask` with `--reply` to print only CJ’s short reply.
 `init` creates a profile at an unused path in an existing directory. To resume,
 run `status` with that path. Existing stream profiles accept numeric examples
 without conversion. A rejected request exits with a nonzero status and
@@ -114,8 +163,10 @@ or `history` when a command needs an ID. The form is `PROFILE:N`. Numbers in
 | `history` | All saved events, including withdrawn reports and stale decisions. |
 | `ask` | Ask whether the cube floats. The wording shown above is optional. |
 | `ask NAME X` | Calculate a value. Use `OUTER/INNER` to evaluate `INNER` first, then `OUTER`. |
-| `recall PREDICTION` | Retrieve the original event, current state for that question, freshness and usability. |
-| `explain PREDICTION` | Trace original evidence, withdrawals, relevant changes and the chain of lessons and predictions. |
+| `ask PROFILE:N` | Revisit a saved prediction using current evidence and include its full explanation. |
+| `recall PREDICTION` | Compare the saved answer with current evidence and check which permissions survived. |
+| `explain PREDICTION` | Include the recall fields and trace original evidence, relevant changes, lessons and renewals. |
+| `probe PREDICTION OBSERVATION` | Compare the current result with the result after omitting one active report relevant to that question. |
 | `simulate PREDICTION` | Preview a permitted result and projected tick count. |
 
 The fixed question forms `ask "What is cost(4)?"` and
@@ -125,6 +176,47 @@ The fixed question forms `ask "What is cost(4)?"` and
 For `ask`, the `answer` field contains an integer, `floats` or `sinks`. If CJ
 withholds an answer, the field is JSON `null` and `reply` explains why. For
 `status`, `topics` and `history`, the top-level `state` describes the cube.
+
+### Read a prediction across revisions
+
+Use `ask PROFILE:N` or the fixed wording `ask "What about PROFILE:N?"`.
+Supply the full ID of a prediction saved by `predict`, `apply` or `renew`.
+The ID fixes the question, including the order of the names and the input.
+To try a different input, use `ask NAME X`. A follow-up never appends an
+event or renews permission to act.
+
+The JSON fields `question`, `answer` and `reply` match a direct question
+asked now. The follow-up also returns all the fields from `explain`, such
+as the original `event`, its `lineage`, `freshness` and `permissions`. If
+the prediction is stale, `--reply` says so and gives the current answer or
+explains why CJ withheld it.
+
+Follow-ups, `recall` and `explain` distinguish the saved prediction
+(`event.state`) from the same question evaluated now (`state`). The
+following fields show what happened in between.
+
+| Field | Meaning |
+|---|---|
+| `permissions.answer` | Every relevant revision still justified the original answer, including each intermediate value. |
+| `permissions.lesson` | Each stage kept its original unique rule through the current revision. |
+| `permissions.act` | The original prediction is usable for an action now. This equals `usable`. |
+| `lost.answer`, `lost.lesson` | First event ID at which support failed, the prediction’s own ID if absent at creation, or `null` if uninterrupted. |
+| `support.answer`, `support.lesson` | A smallest set of active report IDs sufficient for the **current** answer or unique rules under the current catalogs. An empty list means that use is unsupported. |
+| `challenge` | A suggested numeric test with a `name`, an `input` and two possible `outputs`, or `null` when none is available. |
+
+The reports in `support` can change completely while an answer stays
+justified. Likewise, `state.learn` can become true even when the original
+prediction has lost `permissions.lesson`.
+
+Several equally small sets may work. To check whether one
+particular report is necessary, use `probe`. It returns the original
+`event`, the current `state`, the `omitted` ID and the hypothetical state
+in `without`. It leaves the journal, clock, score and permissions unchanged.
+
+For a challenge, CJ checks numeric stages in evaluation order and suggests
+the smallest input at the first stage where two surviving rules predict
+different reportable outputs. The suggestion records no evidence. Use
+`teach` with an observed result to test the rules.
 
 ### Append one event
 
@@ -139,8 +231,10 @@ using 1–64 ASCII letters, digits, dots, underscores or hyphens. Add
 | `correct OBSERVATION RESULT` | Replace one active report in a single event. Supply a new numeric Y for a named example or `floats` or `sinks` for a stream report. |
 | `withdraw OBSERVATION` | Retire one active example or stream report by ID. |
 | `catalog VERSION` | Switch the cube between rule sets `v1` and `v2`. |
+| `catalog NAME VERSION` | Switch one numeric relationship between `v1` and `v2`. |
 | `recover` | Start a new epoch. Retain the history and invalidate all earlier decisions. |
 | `predict [NAME X]` | Save a numeric or composed verdict, even if withheld. Omit both arguments for the cube. |
+| `renew PREDICTION` | Save a new prediction for the same question and input when `permissions.answer` remains true. |
 | `learn PREDICTION` | Save a lesson when exactly one rule survives at every stage. |
 | `apply LESSON [X]` | Recheck a lesson and save a fresh prediction. A numeric lesson accepts a new input and stays bound to its original names and order. |
 | `plan PREDICTION` | Save a plan for one action. |
@@ -160,9 +254,15 @@ identifies the event that replaced or withdrew it. A corrected dependency’s
 names. Inputs range from 0 to 999 and example outputs from 0 to 9999. Use
 decimal integers without leading zeros. A final answer may be negative.
 
-The `affine-v1` catalog considers rules of the form `y = m*x + b` with integer
-slopes from 0 to 9. The first active example fixes an intercept for each
-slope. CJ keeps the rules that match every active example for that name.
+Each name starts in `v1` (`affine-v1`), with rules of the form `y = m*x + b`.
+Switching to `v2` (`curve-v1`) also allows `y = x*x + m*x + b`. In both
+families, `m` is an integer from 0 to 9. The first active example fixes
+an intercept for each candidate. CJ keeps only rules that match every
+active example for that name. A curved rule includes `"square": 1`.
+
+For a composition, `state.catalog` lists the outer and inner catalogs in
+that order, for example `affine-v1/curve-v1` for `cost/area` when only
+`area` uses `v2`. Two default catalogs share the label `affine-v1`.
 `state.stages` lists each attempted step, its input and surviving rules.
 An unsupported intermediate step stops a calculation even if the outer
 rule always returns the same value.
@@ -173,18 +273,29 @@ both red and under 50 g. It agrees with density on the four samples and
 disagrees on the cube. `rules` lists survivors and `floating` lists those
 predicting that the cube floats.
 
-**Shared checks.** Agreement at one input permits an answer and an action.
-Several rules can agree at that input and leave the lesson unresolved.
+**Shared checks.** Agreement at one input permits an answer. A fresh
+prediction of that answer permits an action. Several rules can agree at
+that input and leave the lesson unresolved.
 CJ withholds an answer when a named step has no examples (`missing`), no rule fits
 (`conflict`), predictions disagree (`disputed`) or an intermediate result
 exceeds the next input’s bounds (`range`).
 
 Each question’s `generation` tracks the latest relevant change. Adding,
-correcting or withdrawing an example affects every question using its name,
-including either stage of a composition. Stream evidence and catalog changes
-affect the cube.
-Recovery affects all questions. Earlier decisions and their dependent plans
-and lessons stay stale even if the same answer returns.
+correcting or withdrawing a report makes previous predictions using that
+topic stale. For a composition, this includes changes to either name.
+Earlier plans and lessons tied to those predictions stay stale.
+
+Renewal checks the entire interval since the prediction. A change to an
+intermediate value breaks continuity even if the final value is unchanged.
+A relevant catalog switch always breaks continuity. Recovery does the same
+for all topics. Switching back or restoring lost evidence cannot restore
+permission. If CJ originally withheld the answer or lost it even briefly,
+use `predict` to evaluate it anew.
+
+`renew` leaves the old prediction and any plans or lessons untouched.
+The new prediction gets its own permissions based on current evidence.
+Use its ID to make a new plan or, if a unique rule now exists at every
+stage, save a new lesson. `explain` follows the renewal through `lineage`.
 
 Each action advances the shared clock by one tick. A numeric action records
 the computed value. A matching cube prediction adds one point to the score.
@@ -197,6 +308,21 @@ checks permissions, tracks dependencies and computes results. The
 [standalone demo](../examples/stream.ori) links to the same source and
 uses a temporary history. Every profile request runs on [Fabric](fabric.md)
 and as a native executable. Add `--native` to run the native target first.
+
+During replay, each event row has space in memory for a snapshot of the
+rules for the relation it changed. Axiom builds that snapshot on first
+use. The first numeric example establishes candidate rules. Each additional
+observation filters the previous snapshot, keeping the rules that match the
+new report. Corrections, withdrawals and catalog switches can bring rules
+back, so Axiom rebuilds the affected model from active evidence. A probe
+builds a temporary model with the selected report omitted.
+
+To answer a question at a given revision, Axiom looks up the latest
+applicable model for each stage and evaluates it at the requested input.
+Follow-ups, `recall` and `explain` use the same Origin audit to check
+continuity across relevant revisions. The snapshots last only for that
+replay. Each new host request still reads and verifies the journal from
+the beginning.
 
 The Python host [parses commands and presents results](../cj/cli.py).
 [The runner](../cj/engine.py) checks output formats and requires byte-for-byte

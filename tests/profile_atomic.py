@@ -216,6 +216,33 @@ class ProfileAtomic(unittest.TestCase):
         self.assertTrue(self.ok(*act)["duplicate"])
         self.assertEqual(self.ok("status"), committed)
 
+    def test_renewal_retry_after_an_intervening_withdrawal(self):
+        # A crash after rename can hide a successful renewal from its caller.
+        # Later retries must return that receipt, even after its answer is lost.
+        one = self.ok("teach", "cost", "1", "3", "--op", "one")["event"]["id"]
+        four = self.ok("teach", "cost", "4", "12", "--op", "four")["event"]["id"]
+        original = self.ok("predict", "cost", "1", "--op", "save")["event"]["id"]
+        at = self.ok("withdraw", four, "--op", "drop-four")["snapshot"]
+        renew = ("renew", original, "--op", "check", "--at", at)
+        interrupted = self.invoke(renew, fault="after")
+        self.assertEqual(interrupted.returncode, 71, interrupted.stderr)
+        self.assertEqual(interrupted.stdout, b"")
+        committed = self.ok("history")["events"][-1]
+        lost = self.ok("withdraw", one, "--op", "drop-one")["event"]["id"]
+        before = self.path.read_bytes()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for result in pool.map(lambda _: self.ok(*renew), range(4)):
+                self.assertTrue(result["duplicate"])
+                self.assertEqual(result["event"], committed)
+                self.assertEqual(result["event"]["state"]["value"], 3)
+                self.assertEqual(result["state"]["verdict"], "missing")
+        followup = self.ok("ask", committed["id"])
+        self.assertEqual(followup["lost"]["answer"], lost)
+        self.assertEqual(followup["lineage"], [original])
+        self.refused("renew", committed["id"], "--op", "again")
+        self.refused("act", committed["id"], "--op", "try")
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_directory_sync_failure_leaves_retryable_receipt(self):
         prediction = self.ready()
         act = ("act", prediction["event"]["id"], "--op", "trial", "--at", prediction["snapshot"])

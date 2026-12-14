@@ -33,6 +33,7 @@ REQUESTS = [
     ("catalog v2", "catalog v2"),
     ("recover", "recover"),
     ("recall @:3", None),
+    ("ask @:3", None),
     ("explain @:5", None),
     ("history", None),
     ("teach units 0 1", "teach units 0 1"),
@@ -43,6 +44,10 @@ REQUESTS = [
     ("learn @:14", "learn 14"),
     ("apply @:15 6", "apply 15 6"),
     ("correct @:13 7", "correct 13 7"),
+    ("predict units 0", "predict units 0"),
+    ("probe @:18 @:17", None),
+    ("renew @:18", "renew 18"),
+    ("catalog units v2", "catalog units v2"),
 ]
 
 
@@ -61,9 +66,12 @@ class ProfileContract(unittest.TestCase):
         resolve.assert_called_once()
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], journal)
-        self.assertEqual(run.call_args.kwargs.get("view"),
-                         {"status": 0, "recall": 3, "explain": 5}.get(argv[1]))
+        followup = argv[1] == "ask" and len(argv) == 3
+        view = 3 if followup else {"status": 0, "recall": 3, "explain": 5}.get(argv[1])
+        self.assertEqual(run.call_args.kwargs.get("view"), view)
         self.assertEqual(run.call_args.kwargs.get("preview"), 5 if argv[1] == "simulate" else None)
+        self.assertEqual(run.call_args.kwargs.get("probe"), (18, 17) if argv[1] == "probe" else None)
+        self.assertEqual(run.call_args.kwargs.get("audit", False), followup or argv[1] in ("recall", "explain"))
         self.assertEqual(commit.call_count, int(publish))
         after = path.read_bytes() if path.exists() else None
         self.assertEqual(before != after, publish)
@@ -116,7 +124,7 @@ class ProfileContract(unittest.TestCase):
 
     def test_every_command_requires_the_same_replay(self):
         exercised = {(req.split()[0], len(req.split()) - 1) for req, _ in REQUESTS}
-        self.assertEqual(set(store.COMMANDS.items()) | set(store.EXTRA_ARITIES.items()), exercised)
+        self.assertEqual(store.ARITIES, exercised)
         self.assertEqual(set(store.WRITES), {req.split()[0] for req, cmd in REQUESTS if cmd})
         self.assertEqual(set(store.READS), {name for name, _ in exercised} - set(store.WRITES) - {"init"})
         with tempfile.TemporaryDirectory() as tmp:

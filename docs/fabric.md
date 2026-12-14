@@ -203,3 +203,52 @@ the larger workload the reference interpreter took about 17 times the
 native median. Both produced the same 16,366 bytes. This is a baseline
 on one host. It does not measure rendering, a full world or a future
 accelerated backend. Regenerate the figures when compiler sources change.
+
+## Phase 1 journal replay
+
+The same four workshop observations can precede one prediction or 252.
+Axiom now indexes evidence changes and catalog switches during replay.
+Each subsequent question executes the most recent program for each
+subject. Building those versions has an initial cost.
+
+| History | Previous engine (`67d1c02`) | Indexed engine |
+|---|---:|---:|
+| Four observations and one composed prediction | 16,935 steps | 25,282 steps |
+| Four observations and 252 composed predictions | 10,830,768 steps | 3,070,916 steps |
+
+The five-event case costs 49% more guest steps. The full history uses
+72% fewer. These counts cover one Fabric replay per row, including output
+of every receipt. They exclude profile I/O, compilation, native verification
+and process startup. Both versions produced byte-identical receipts on
+these workloads. To reproduce the comparison in a checkout with history,
+run the following after `./origin.sh build`.
+
+```sh
+(
+    set -eu
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    git show 67d1c02:cj/axiom.ori | build/originc --fabric > "$work/before.fab"
+    build/originc --fabric < cj/axiom.ori > "$work/after.fab"
+    for n in 1 252; do
+        printf '%s\n' 'teach units 0 1' 'teach units 2 5' \
+            'teach cost 1 3' 'teach cost 4 12' > "$work/commands"
+        i=0
+        while [ "$i" -lt "$n" ]; do
+            echo 'predict cost/units 4' >> "$work/commands"
+            i=$((i+1))
+        done
+        for version in before after; do
+            echo "Prediction count $n, $version"
+            FABRIC_STATS=1 build/fabric "$work/$version.fab" --engine \
+                < "$work/commands" > "$work/$version.out"
+        done
+        cmp "$work/before.out" "$work/after.out"
+    done
+)
+```
+
+A separate [capacity test](../tests/reasoning_oracle.py) exercises a new
+operation. It renews 63 composed predictions after 126 evidence updates
+with 20 candidates surviving at each stage. Replaying and auditing this
+256-event journal used 25,840,882 of the default 100 million guest steps.

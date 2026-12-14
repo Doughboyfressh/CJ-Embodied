@@ -22,13 +22,19 @@ Read a profile
   ask NAME X                 Evaluate a named relationship
   ask OUTER/INNER X          Evaluate INNER first, then OUTER
   ask "What is cost(units(4))?" --reply
-  recall ID | explain ID | simulate ID
+  ask ID                     Recheck the saved question and explain the evidence
+  ask "What about PROFILE:N?" --reply
+  recall ID | explain ID     Check permissions, supporting evidence and any challenge
+  simulate ID                Preview an authorized action without taking it
+  probe ID EVIDENCE_ID       Recheck a prediction with one active report omitted
 
 Append an event
   observe OBJECT OUTCOME | withdraw ID | catalog VERSION | recover
+  catalog NAME VERSION       Choose v1 (affine) or v2 (also curves) for NAME
   teach NAME X Y             Record an example, such as teach pack 2 5
   correct ID RESULT          Replace one active result with Y, floats or sinks
   predict [NAME X]           Save the cube or a named prediction
+  renew ID                   Reissue a continuously supported prediction
   learn ID | apply ID [X]    Save a lesson or reuse it at an optional new input
   plan ID | execute ID | act ID
 
@@ -64,12 +70,15 @@ def parse(argv):
         text = " ".join(req.args)
         single = re.fullmatch(r"What is ([a-z]{1,8})\(([0-9]+)\)\?", text)
         pair = re.fullmatch(r"What is ([a-z]{1,8})\(([a-z]{1,8})\(([0-9]+)\)\)\?", text)
+        followup = re.fullmatch(r"What about (\S+)\?", text)
         if text == QUESTION:
             req.args = []
         elif single:
             req.args = list(single.groups())
         elif pair:
             req.args = [pair[1] + "/" + pair[2], pair[3]]
+        elif followup:
+            req.args = [followup[1]]
     return req
 
 
@@ -104,8 +113,8 @@ def explain(events, prediction, change_ids):
         if chain:
             dependency["source_chain"] = chain
         deps.append(dependency)
-    # Follow saved lessons back to their decisions. Origin has already checked
-    # every edge, including its type and strictly decreasing event number.
+    # Follow renewals and applied lessons back to the first prediction.
+    # Origin already checked each edge and its strictly decreasing event ID.
     lineage = []
     source = prediction
     while source["command"].split()[0] != "predict":
@@ -147,6 +156,34 @@ def numeric_reply(state):
     return dict(question=question, answer=answer, reply=" ".join([*steps, reply]))
 
 
+def question_reply(state):
+    if "subject" in state:
+        return numeric_reply(state)
+    answer = state["verdict"] if state["answer"] else None
+    if answer:
+        reply = f"The cube {answer}."
+    elif state["verdict"] == "disputed":
+        reply = "The surviving rules disagree about the cube."
+    else:
+        reply = "No rule in the catalog fits all active reports."
+    return dict(question=QUESTION, answer=answer, reply=reply)
+
+
+def plain_reply(result):
+    reply = result["reply"]
+    if result.get("freshness") != "stale":
+        return reply
+    # Plain text omits the structured audit. Surface staleness even if the
+    # final value happens to agree after a changed intermediate result.
+    notice = "The saved prediction is stale."
+    original = result["event"]["state"].get("stages", [])
+    current = result["state"].get("stages", [])
+    if len(original) == len(current) == 2 and original[1]["input"] != current[1]["input"]:
+        notice += (f' The input to {current[1]["name"]} changed from {original[1]["input"]}'
+                   f' to {current[1]["input"]}.')
+    return f"{notice} Now {reply[0].lower()}{reply[1:]}"
+
+
 def read_view(action, view):
     events, state = view.events, view.state
     if action == "history":
@@ -156,27 +193,30 @@ def read_view(action, view):
     if action == "status":
         return {name: [events[i - 1]["id"] for i in ids]
                 for name, ids in view.details.items()}
-    if action == "ask":
-        if "subject" in state:
-            return numeric_reply(state)
-        answer = state["verdict"] if state["answer"] else None
-        if answer:
-            reply = f"The cube {answer}."
-        elif state["verdict"] == "disputed":
-            reply = "The surviving rules disagree about the cube."
-        else:
-            reply = "No rule in the catalog fits all active reports."
-        return dict(question=QUESTION, answer=answer, reply=reply)
+    if action == "ask" and view.number is None:
+        return question_reply(state)
 
     event = events[view.number - 1]
+    if action == "probe":
+        return dict(event=event, omitted=events[view.omitted - 1]["id"], without=view.details)
     if action == "simulate":
         # A private preview is only returned if Origin authorized the action.
         prediction = view.details.get("value", view.details["verdict"])
         preview = dict(prediction=prediction, ticks=view.details["ticks"])
         return dict(event=event, preview=preview)
-    result = dict(event=event, freshness=view.details["freshness"], usable=view.details["usable"])
-    if action == "explain":
-        result.update(explain(events, event, view.details["changes"]))
+    # Origin audits the original permissions and selects supporting evidence
+    # for the current answer. Qualify both sets of references in this profile.
+    audit = view.details
+    result = dict(event=event, freshness=audit["freshness"], usable=audit["usable"],
+                  permissions=audit["permissions"], challenge=audit["challenge"],
+                  lost={key: events[n - 1]["id"] if n is not None else None
+                        for key, n in audit["lost"].items()},
+                  support={key: [events[n - 1]["id"] for n in ids]
+                           for key, ids in audit["support"].items()})
+    if action in ("explain", "ask"):
+        result.update(explain(events, event, audit["changes"]))
+    if action == "ask":
+        result.update(question_reply(state))
     return result
 
 
@@ -196,7 +236,7 @@ def main(argv=None):
     try:
         request = parse(argv)
         result = execute(request)
-        print(result["reply"] if request.reply else json.dumps(result, sort_keys=True, separators=(",", ":")))
+        print(plain_reply(result) if request.reply else json.dumps(result, sort_keys=True, separators=(",", ":")))
     except (OSError, ValueError) as error:
         print(f"cj: {error}", file=sys.stderr)
         return 1

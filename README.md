@@ -6,7 +6,7 @@
 
 *Terra, as we imagine it. All eight illustrations in this guide are generated concept art. The runnable project begins with the language underneath this world.*
 
-[Start here](#run-origin) · [Teach CJ](#teach-cj-two-rules) · [Stream experiment](#cj-at-the-stream) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
+[Start here](#run-origin) · [Teach CJ](#teach-cj-two-rules) · [Stream experiment](#cj-at-the-stream) · [What survives a correction?](#what-survives-a-correction) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
 
 ## Where we are
 
@@ -19,7 +19,7 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
 | **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Phase 1 in progress** | [Persistent profiles](docs/memory.md) hold stream observations and named calculations together. CJ can combine two rules, reuse a lesson on a new input and retire just the decisions affected by a correction. |
+| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can explain which observations support an answer, test what happens without one, and identify when he lost the evidence for a rule. |
 | **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
@@ -75,11 +75,28 @@ workshop="$(mktemp -d)/workshop.json"
 
 > units(4) gives 9. cost(9) gives 27.
 
-CJ inferred two rules from the examples. Neither example set contains the input used for its step. For each name, CJ tests rules of the form `y = m*x + b` with integer slopes from 0 to 9. One example can support an answer at that exact point while leaving ten rules possible. CJ will save a reusable lesson only when every step has one surviving rule.
+CJ inferred two rules from the examples. Neither example set contains the input used for its step. By default, CJ tests rules of the form `y = m*x + b` with integer slopes from 0 to 9. One example can support an answer at that exact point while leaving ten rules possible. CJ will save a reusable lesson only when every step has one surviving rule.
 
 **What happens when an example changes?** The [workshop walkthrough](docs/memory.md#combine-two-named-rules) reuses a lesson for six orders and then corrects the unit count. The estimate changes from 39 to 57 credits. CJ can still explain the original 39, blocks the outdated plan and keeps an independent cost calculation available.
 
 The [Origin source](cj/axiom.ori) handles both question types. A profile stores up to 256 events, with one set of identifiers, one clock and one writer. The command line accepts structured questions and fixed sentence forms. Open-ended conversation remains a goal.
+
+### What survives a correction?
+
+Suppose CJ learns that one unit costs 3 credits and four cost 12. He can predict that six will cost 18. Now withdraw the report for four units. The answer for one unit survives. The evidence for the general price rule disappears.
+
+| Saved prediction | What CJ can still explain | What CJ can do |
+|---|---|---|
+| `cost(1) = 3` | One active report establishes the price directly. | Renew this answer under a fresh ID. |
+| `cost(6) = 18` | The original calculation used both reports. The remaining rules disagree at six. | Withhold the answer until more evidence arrives. |
+| A plan based on either prediction | The withdrawal changed the evidence used when the plan was made. | Refuse to execute the old plan. |
+
+Use [the squares example](docs/memory.md#keep-an-answer-after-losing-the-rule) to try this with a harder question. With `catalog area v2`, CJ considers both straight lines and curves. The observations `area(0) = 0` and `area(1) = 1` fit both `x` and `x*x`. CJ suggests measuring at 2, where the two rules predict 2 and 4. The suggestion stays hypothetical until someone supplies an observation.
+
+- `ask "What about PROFILE:N?"` follows the saved prediction back to its original question and answers it using current evidence.
+- `explain PROFILE:N` identifies a smallest set of reports supporting the current answer and rule. It also shows when the original prediction first lost each kind of support.
+- `probe PROFILE:N PROFILE:M` evaluates that question without report M and leaves the profile unchanged.
+- `renew PROFILE:N --op KEY` issues a new prediction only if the answer held through every relevant change, including intermediate calculations. The old plans stay stale.
 
 ## CJ at the stream
 
@@ -125,7 +142,7 @@ The first reply says the cube floats. Catalog v2 adds a rule that only light red
 
 The [memory guide](docs/memory.md) shows how to follow the evidence, apply a saved lesson, preview an action and execute a plan once. The stream task uses four observable objects and scores trials against a fictional fixture. A numeric action records the calculated value without using it as new evidence.
 
-The program computes the experiment order. We supplied the rules and fictional observations. The next research challenge is to generate candidate explanations, choose measurements through the body and handle noise or a missing correct rule.
+The stream experiment chooses the test order from a hand-written catalog and fictional observations. Numeric questions derive candidate formulas within two predefined families. Inventing new families, choosing measurements through the body and handling noisy observations remain research goals.
 
 ![Inside a thought, a memory of the ball and a new observation of the cube branch into two predictions](docs/vision/thought.png)
 
@@ -181,14 +198,16 @@ Candidate approaches include neural perception, transformers for language, recur
 
 ### One history and one way to make a decision
 
-Continuum would provide working, episodic, semantic, procedural, causal, spatial, reflective and prospective views of the same history. A reusable skill would contain an executable Origin program, input types, tested scope, evidence, dependencies, exceptions, version and cost. Aliases must preserve the same identity. Proposed knowledge from external models must retain its source and pass independent tests.
+Axiom and Continuum describe two responsibilities of the same Phase 1 system. In [the running program](cj/axiom.ori), an evidence change creates a version of a subject’s surviving rules. Answering a question executes those rules. Recalling a prediction finds the versions that justified it and tests the changes since then. A correction can restore a previously rejected rule. A prediction or imagined outcome can never train its own replacement.
+
+Over time, Continuum would provide working, episodic, semantic, procedural, causal, spatial, reflective and prospective views of the same history. A reusable skill would contain an executable Origin program, input types, tested scope, evidence, dependencies, exceptions, version and cost. Aliases must preserve the same identity. Proposed knowledge from external models must retain its source and pass independent tests.
 
 1. **Snapshot** the relevant observations, rule catalog, body state and versions.
 2. **Decide** which answers or actions the surviving alternatives support. Include missing evidence and search limits.
 3. **Stage** a proposed change privately and check its cost and preconditions.
 4. **Commit** once after rechecking the dependencies. Record the consequences for the next decision.
 
-Answering one input, explaining an earlier decision, saving a current belief and promoting a general skill require different evidence. Corrections should withdraw dependent claims and keep earlier reasoning available for inspection. The same dependency records could let Fabric reuse unchanged work. A new rival rule must invalidate an old agreement even if no measurement changed.
+Each request still verifies the complete profile. Within that replay, Origin reuses unchanged programs and checks the affected step of a calculation when a report changes. A relevant catalog change or a recovery ends continuity even when a prediction happens to match again. The [replay measurements](docs/fabric.md#phase-1-journal-replay) show the cost for short and full histories.
 
 ### Imagination and self-improvement
 
@@ -297,7 +316,9 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] Exercise all current [profile commands](tests/profile_contract.py) through the same Origin checks and test [concurrent and interrupted writes](tests/profile_atomic.py).
 - [x] [Combine named rules](tests/affine_parity.py) and [test selective corrections across restarts](tests/profile_domains.py), including shared evidence, a withheld intermediate answer and reusable lessons.
 - [x] Reject a plan redirected to a different input that happens to produce the same answer. Keep unrelated plans executable after a correction.
-- [ ] Keep Phase 1 open for broader conversation and skill reuse. Bind references in follow-up questions to the original inputs and recheck the evidence before reuse.
+- [x] [Separate support for answers, lessons and actions](tests/profile_support.py). Bind follow-up questions and renewals to the original inputs across restarts.
+- [x] [Compare explanations with exhaustive rule and evidence checks](tests/reasoning_oracle.py). Test probes, restored evidence, mixed catalogs and repeated renewals at full capacity.
+- [ ] Stay in Phase 1. Test broader language and skill reuse against the same evidence, including unfamiliar rule families and longer chains of dependencies. Measure the cost of checking larger histories.
 
 ### How to keep the project honest
 

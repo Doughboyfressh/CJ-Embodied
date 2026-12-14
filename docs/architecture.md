@@ -10,16 +10,52 @@ and natively. The two executions must agree byte for byte.
 ## What is unified today
 
 1. The [command line](../cj/cli.py) translates a fixed question form or a structured command into a request. The [profile store](../cj/store.py) checks the profile ID, event IDs and operation key under a lock.
-2. Origin replays each event in order. A cube question filters a small set of physical hypotheses. A numeric question fits integer slopes and intercepts to named examples. A composed question evaluates the inner calculation first. The outer calculation can use the intermediate answer only when the inner step supports it.
-3. Both evaluators return the same decision header with the verdict, result and whether a unique explanation survives. Origin applies one permission check to predictions, lessons, plans, previews and actions. It uses the same dependency test when reporting why an answer went stale and when authorizing a saved plan.
+2. Origin replays events in order. The same update function narrows the surviving stream rules or numeric formulas for one subject. A composed question evaluates the inner calculation first. The outer calculation can use the intermediate answer only when the inner step supports it.
+3. Every question uses the same decision header with its verdict, result and whether a unique explanation survives. Origin checks the intended use against this decision. Answering one question needs agreement at that input. Generalization needs a unique rule at each step. Acting on a saved prediction also requires current evidence.
 4. The [runner](../cj/engine.py) checks the output against the requested subjects and inputs. The store verifies every previous receipt and publishes at most one new record. A retry returns the original receipt alongside current evidence for its question. The most recent event may concern something else.
 
-An observation belongs to one subject. A correction supplies a new value for
-that same observation and retires its predecessor in one commit. A composition
-depends on both names, including a step the program could not reach. A cube
-catalog change affects only the cube. A recovery event invalidates all earlier
-decisions. Even a matching answer needs a new prediction after a relevant
-change. Earlier decisions remain available for explanation.
+### Reasoning over the journal
+
+An observation belongs to one subject. In memory, its journal row has room
+for an executable version of that subject’s rules. A stream rule has an ID.
+A numeric rule has a tag and an intercept. The tag encodes the slope and
+whether the formula includes `x*x`. Axiom stores every surviving alternative
+in the receipt, including alternatives that disagree.
+
+A new observation filters the preceding version. A withdrawal, correction
+or change of catalog can restore a rejected candidate, so Axiom rebuilds
+that subject from active observations. A correction retires the previous
+observation and supplies its replacement in the same event. A probe runs
+the same calculation with one observation left out. Its result never
+enters the journal.
+
+When CJ recalls a prediction, Axiom looks up the versions in force when
+it was made. It then examines each relevant change in order. As long as
+the preceding steps still yield their original results, only the changed
+step needs to be checked. A change in an intermediate result breaks
+continuity even if the final answer stays the same. The first loss is
+permanent for that prediction. A switch of either relevant catalog or
+a recovery also breaks continuity.
+
+| Question | What the journal must establish |
+|---|---|
+| Can CJ still justify this saved answer? | Every step kept giving the same supported result through every relevant revision. |
+| Has the original lesson held throughout? | Every step kept exactly the same unique rule. |
+| Can the old plan run? | Its source is current and usable and the plan is unspent. |
+| What evidence would suffice today? | A smallest subset of active observations establishes the current answer or current rule under the current catalog. |
+
+For example, if an extra example confirms the same rule, the answer
+and rule can both survive while the plan expires. An explicit renewal can
+issue a fresh prediction for the same question. It cannot revive an old
+plan, alter the input or restore the authority of a stale lesson. The
+[profile tests](../tests/profile_support.py) check this boundary through
+the command line. The [independent oracle](../tests/reasoning_oracle.py)
+enumerates rival rules and subsets of reports on small cases.
+
+The durable profile contains the commands and their receipts. Each cold
+request rebuilds the in-memory versions and checks every saved receipt.
+The two backends share no mutable cache across requests. This bounds the
+trust placed in stored computations and leaves full replay as a cost.
 
 Each [profile](memory.md) holds up to 256 events. Actions either record a
 numeric answer or score a cube trial. Both advance a shared tick counter.
@@ -69,7 +105,7 @@ flowchart TD
     C -->|possible actions| H["Horizon"]
     H -->|forecasts| A["Axiom"]
     C -->|question and goal| A
-    M["Continuum"] -->|versioned evidence| A
+    M["Continuum"] <-->|versioned rules and evidence| A
     A -->|checked alternatives| D["CJ decision"]
     D -->|authorized action| S
     S -->|movement| T
