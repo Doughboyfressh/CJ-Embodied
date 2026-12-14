@@ -31,6 +31,10 @@ python3 tests/invention_wire.py
 python3 tests/invention_oracle.py
 python3 tests/invention_trials.py
 python3 tests/profile_invention.py
+python3 tests/strategy_wire.py
+python3 tests/strategy_limits.py
+python3 tests/strategy_trials.py
+python3 tests/profile_strategy.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

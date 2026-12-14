@@ -175,7 +175,9 @@ and at most eight tied alternatives. A selector describes decisions
 over inputs 0–999. A literal exception applies only at a recorded input.
 A measurement outside the sampled interval can still overturn a rule.
 CJ learns which tests to reuse and how to combine them. The available
-representations, search order, bounds and evaluator are human-designed.
+representations, order of rule families, bounds and evaluator are
+human-designed. When several candidates tie, CJ can
+[design a sequence of measurements](search.md) to separate them.
 
 ## Test the benefit of a learned operator
 

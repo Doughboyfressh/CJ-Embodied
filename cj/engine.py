@@ -24,6 +24,7 @@ INDUCTION_LIMIT = 8
 ROUTE_LIMIT = 8
 RUN_LIMIT = 3
 OPERATOR_LIMIT = 8
+PARTITION_LIMIT = 32
 EXCEPTION_LIMIT = 5
 RELATION_TABLES = frozenset((2, 4, 6, 8, 14))
 STEP_LIMIT = 8
@@ -487,7 +488,7 @@ def _check_continuity(original: dict, current: dict, lesson: bool = False) -> No
         raise ValueError("Inconsistent lesson continuity")
 
 
-def _audit(line: str, view: dict, number: int, original: dict, current: dict) -> dict:
+def _audit(line: str, view: dict, number: int, original: dict, current: dict, history: "_History") -> dict:
     # Permissions refer to the original receipt. Witnesses and the proposed
     # experiment refer to the current proof, even after a permanent loss.
     point, lesson, act, point_loss, lesson_loss, point_ids, lesson_ids, challenge = line.split("|")
@@ -512,8 +513,22 @@ def _audit(line: str, view: dict, number: int, original: dict, current: dict) ->
         raise ValueError("Inconsistent audit loss order")
     if permissions["answer"]:
         _check_continuity(original, current, permissions["lesson"])
-    return dict(permissions=permissions, lost=lost, support=support,
-                challenge=_challenge(challenge, current))
+    field, marker, program = challenge.partition(":search:")
+    trial = _challenge(field, current)
+    history.check_challenge(current, trial)
+    result = dict(permissions=permissions, lost=lost, support=support, challenge=trial)
+    for stage in current.get("stages", []):
+        here = trial and trial["name"] == stage["name"]
+        if len(stage.get("operators", ())) >= 3 and history.bindings[stage["name"]][2] == "invent2":
+            if here and marker:
+                result["strategy"] = history.read_strategy(stage, trial, program)
+                return result
+            history.check_questions(stage, {}, [])
+        if here and trial.get("kind") != "check":
+            break
+    if marker:
+        raise ValueError("Unexpected search strategy")
+    return result
 
 
 def _target(proof: dict) -> str:
@@ -989,6 +1004,138 @@ class _History:
                     or (challenge.get("kind") == "fill" and known and not 0 <= known[0] <= 9999)):
                 raise ValueError("Inconsistent induction challenge")
 
+    def _strategy_sources(self, stage: dict) -> list[list[int]]:
+        # A resolved task counts once, even if its lesson was saved more
+        # than once. No task can increase its own weight through a descendant.
+        name = stage["name"]
+        operators = stage["operators"]
+        sources = [[] for _ in operators]
+        for ref in self._first(name):
+            saved = self.proofs[ref]["stages"][0].get("operators")
+            if not saved or any(self.live[r] == name for r in self._ancestry([ref])):
+                continue
+            prior, = saved
+            for op, ids in zip(operators, sources):
+                # A test can transfer to new output roles. Literal rules
+                # and whole lessons need the exact recipe to match.
+                fields = ("tests", "table") if op["tests"] else ("tests", "branches", "exceptions")
+                if all(prior[key] == op[key] for key in fields):
+                    ids.append(ref)
+        return sources
+
+    def check_questions(self, stage: dict, questions: dict, leaves: list, stop: int = 1000) -> None:
+        # Verify only columns witnessed by receipts or the proposed tree.
+        # A known split can disprove an absent strategy or premature leaf.
+        # Hypothetical outcomes stay local and never enter the evidence.
+        missing = object()
+        seen = set()
+        inputs = {x for _, x in self.outputs} | questions.keys()
+        inputs.update(p["input"] for p in self.decisions.values() if "input" in p)
+        for x in sorted(inputs):
+            if x > stop:
+                break
+            forecasts = questions.get(x)
+            values = {}
+            roles = []
+            for i, op in enumerate(stage["operators"]):
+                _, ref = self._selection(op, x)
+                if forecasts:
+                    self._output(ref, x, forecasts[i], record=False)
+                # Operators can share the same underlying scalar lesson.
+                while True:
+                    source = self.proofs[ref]["stages"][0]
+                    if not (source.get("routes") or source.get("operators")):
+                        break
+                    ref = self._branch(ref, x)
+                roles.append(ref)
+                if forecasts and values.setdefault(ref, forecasts[i]) != forecasts[i]:
+                    raise ValueError("Inconsistent search outcomes")
+            column = [self._known(ref, x, values.get(ref, missing)) for ref in roles]
+            if any(y is not missing and (y is None or not 0 <= y <= 9999) for y in column):
+                if forecasts:
+                    raise ValueError("Unreportable search input")
+                continue
+            if missing in column or len(set(column)) == 1:
+                continue
+            signature = tuple(column.index(y) for y in column)
+            if forecasts and signature in seen:
+                raise ValueError("Repeated search partition")
+            if not forecasts and signature not in seen:
+                raise ValueError("Missing witnessed search partition")
+            seen.add(signature)
+            if x < stop and any(len({column[i - 1] for i in leaf}) > 1 for leaf in leaves):
+                raise ValueError("Unfinished search branch")
+
+    def read_strategy(self, stage: dict, trial: dict, program: str) -> dict:
+        """Validate the emitted decision tree, without solving the search again."""
+        cost, depth, count, flag, ids, encoded, bank = program.split(":")
+        n = len(stage["operators"])
+        sources = [_event_ids(group, 256) for group in ids.split("/")]
+        if sources != self._strategy_sources(stage):
+            raise ValueError("Invalid search experience")
+        # Three candidates admit four nontrivial partitions, four admit
+        # fourteen. Larger sets can reach the bounded search frontier.
+        partitions = _number(count, {3: 4, 4: 14}.get(n, PARTITION_LIMIT), 1)
+        truncated = bool(_number(flag, 1))
+        if truncated and partitions != PARTITION_LIMIT:
+            raise ValueError("Invalid search truncation")
+        observed = {self.inputs[k] for k, owner in self.active.items() if owner == stage["name"]}
+        # Every available partition has a witness. Truncation also needs a
+        # witness for the first excluded partition, which no node can use.
+        questions = {}
+        last = -1
+        for row in bank.split("/"):
+            argument, *tokens = row.split(",")
+            last = _number(argument, 999, last + 1)
+            outputs = [_number(token, 9999) for token in tokens]
+            if last in observed or len(outputs) != n or len(set(outputs)) < 2:
+                raise ValueError("Invalid partition witness")
+            questions[last] = outputs
+        if len(questions) != partitions + truncated:
+            raise ValueError("Inconsistent search partition count")
+        stop = last if truncated else 1000
+        records = iter(encoded.split("/"))
+        leaves = []
+
+        def visit(indices, path):
+            record = next(records, "").split(",")
+            if _number(record[0], (1 << n) - 1) != sum(1 << (i - 1) for i in indices):
+                raise ValueError("Invalid search candidates")
+            node = dict(candidates=indices)
+            if len(record) == 1:
+                leaves.append(indices)
+                return node, 0, 0
+            x = _number(record[1], 999)
+            if len(record) != len(indices) + 2 or x in path or x not in questions or x >= stop:
+                raise ValueError("Invalid search question")
+            groups = {}
+            for i, token in zip(indices, record[2:]):
+                y = _number(token, 9999)
+                if questions[x][i - 1] != y:
+                    raise ValueError("Search branch disagrees with partition witness")
+                groups.setdefault(y, []).append(i)
+            if len(groups) < 2:
+                raise ValueError("Search question cannot separate candidates")
+            total = sum(1 + len(sources[i - 1]) for i in indices)
+            height = 0
+            branches = []
+            for y, subset in groups.items():
+                child, work, levels = visit(subset, path | {x})
+                total += work
+                height = max(height, levels + 1)
+                branches.append(dict(output=y, next=child))
+            node.update(input=x, branches=branches)
+            return node, total, height
+
+        tree, total, height = visit(list(range(1, n + 1)), set())
+        if (next(records, None) is not None or tree.get("input") != trial["input"]
+                or [b["output"] for b in tree["branches"][:2]] != trial["outputs"]
+                or _number(cost, total) != total or _number(depth, n - 1) != height):
+            raise ValueError("Inconsistent search summary")
+        self.check_questions(stage, questions, leaves, stop)
+        return dict(name=stage["name"], sources=sources, cost=total, depth=height,
+                    partitions=partitions, truncated=truncated, tree=tree)
+
     def depends_on(self, refs: list[int], omitted: int) -> bool:
         return any(omitted in self.proofs[ref]["active"]
                    for ref in self._ancestry([ref for ref in refs if ref in self.live]))
@@ -1222,8 +1369,7 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
                 if details[field] != expected:
                     raise ValueError("Invalid profile authority")
         if audit:
-            details.update(_audit(audit_row, details, view, proofs[view], proofs[-1]))
-            history.check_challenge(proofs[-1], details["challenge"])
+            details.update(_audit(audit_row, details, view, proofs[view], proofs[-1], history))
             required = {n for n in proofs[-1]["active"]
                         if history.versions.get(history.active[n]) in (DISCOVERY, CYCLE)}
             for ids in details["support"].values():

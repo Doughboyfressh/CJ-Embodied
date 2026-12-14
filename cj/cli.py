@@ -28,6 +28,7 @@ Read a profile
   ask ID                     Recheck the saved question and explain the evidence
   ask "What about PROFILE:N?" --reply
   ask "Why did you predict PROFILE:N?" --reply
+  ask "How would you search for PROFILE:N?" --reply
   ask "What would change without PROFILE:M for PROFILE:N?" --reply
   ask "Why did you predict 2401 for z of 3?" --reply
   ask "What would change without scale of 1 for z of 3?" --reply
@@ -93,6 +94,7 @@ def parse(argv):
                                r"([a-z]{1,8}) of ([0-9]+)\?", text)
         followup = re.fullmatch(r"What about (\S+)\?", text)
         why = re.fullmatch(r"Why did you predict (\S+)\?", text)
+        search = re.fullmatch(r"How would you search for (\S+)\?", text)
         without = re.fullmatch(r"What would change without (\S+) for (\S+)\?", text)
         named_why = re.fullmatch(r"Why did you predict (-?[0-9]+) for ([a-z]{1,8}) of ([0-9]+)\?", text)
         named_without = re.fullmatch(r"What would change without ([a-z]{1,8}) of ([0-9]+) "
@@ -112,6 +114,9 @@ def parse(argv):
         elif why:
             req.intent = "why"
             req.args = [why[1]]
+        elif search:
+            req.intent = "search"
+            req.args = [search[1]]
         elif without:
             req.intent = "without"
             req.action = "probe"
@@ -441,10 +446,73 @@ def continuation(text):
     return text[0].lower() + text[1:]
 
 
-def plain_reply(result):
+def search_note(strategy, view=None):
+    # Render Origin's hypothetical branches in their recorded order. An
+    # ordinary follow-up needs just the first question and its next steps.
+    name = strategy["name"]
+    root = strategy["tree"]
+    lines = [f'Measure {name}({root["input"]}) first.']
+    if view is not None:
+        operators = next(s["operators"] for s in view.state["stages"] if s["name"] == name)
+
+    def label(number):
+        if view is None:
+            return str(number)
+        op = operators[number - 1]
+        role = "testing" if op["tests"] else "using"
+        refs = op["tests"] or op["branches"]
+        names = [view.events[n - 1]["state"]["subject"] for n in refs]
+        return f"{number} ({role} {joined(names)})"
+
+    def describe(node, level):
+        for branch in node["branches"]:
+            child = branch["next"]
+            candidates = child["candidates"]
+            if "input" in child:
+                outcome = f'measure {name}({child["input"]}) next'
+            elif len(candidates) == 1:
+                outcome = f"only alternative {label(candidates[0])} remains"
+            else:
+                outcome = f"alternatives {joined([label(i) for i in candidates])} still tie on these tests"
+            prefix = "  " * level + "- " if view is not None else ""
+            lines.append(f'{prefix}If {name}({node["input"]}) gives {branch["output"]}, {outcome}.')
+            if view is not None and "input" in child:
+                describe(child, level + 1)
+
+    if view is None:
+        describe(root, 0)
+        return " ".join(lines)
+
+    depth = strategy["depth"]
+    unit = "measurement" if depth == 1 else "measurements"
+    lines[0] += f' This search compares {len(root["candidates"])} alternatives in at most {depth} {unit}.'
+    lines.append("")
+    describe(root, 0)
+    lines.append("")
+    if strategy["truncated"]:
+        lines.append(f'CJ considered only the first {strategy["partitions"]} distinct ways to divide the alternatives.')
+    matches = []
+    for i, refs in enumerate(strategy["sources"], 1):
+        if refs:
+            names = [view.events[n - 1]["state"]["subject"] for n in refs]
+            kind = ("rule", "test", "combination of tests")[len(operators[i - 1]["tests"])]
+            matches.append(f"Alternative {i} uses the same {kind} as {joined(names)}.")
+    if matches:
+        lines.append("CJ gave extra weight to patterns from saved lessons when choosing questions. "
+                     + " ".join(matches))
+    else:
+        lines.append("CJ gave each alternative equal weight.")
+    lines.append("Check again after each real measurement. The search alone cannot authorize action or learning.")
+    return "\n".join(lines)
+
+
+def plain_reply(result, intent=None):
     reply = result["reply"]
     challenge = result.get("challenge")
-    if challenge and challenge.get("kind") == "fill":
+    if "strategy" in result:
+        if intent != "search":
+            reply += " " + search_note(result["strategy"])
+    elif challenge and challenge.get("kind") == "fill":
         stage = next(s for s in result["state"]["stages"] if s["name"] == challenge["name"])
         if "operators" in stage:
             reason = ("test the operator on another input" if stage["operators"][0]["tests"]
@@ -568,6 +636,10 @@ def read_view(action, view, intent=None):
                         for key, n in audit["lost"].items()},
                   support={key: [events[n - 1]["id"] for n in ids]
                            for key, ids in audit["support"].items()})
+    if "strategy" in audit:
+        strategy = audit["strategy"]
+        result["strategy"] = dict(strategy, sources=[
+            [events[n - 1]["id"] for n in refs] for refs in strategy["sources"]])
     if action in ("explain", "ask"):
         result.update(explain(events, event, audit["changes"]))
         proofs = (event["state"], state)
@@ -578,6 +650,11 @@ def read_view(action, view, intent=None):
                           current_ancestry=sources(events, state, recursive=True))
     if action == "ask":
         result.update(question_reply(state, events))
+        if intent == "search":
+            if "strategy" in audit:
+                result["reply"] = search_note(audit["strategy"], view)
+            else:
+                result["reply"] = "No search tree is available for this prediction. " + result["reply"]
         if intent == "why":
             if result["freshness"] == "stale":
                 then = question_reply(event["state"], events)
@@ -610,7 +687,8 @@ def main(argv=None):
     try:
         request = parse(argv)
         result = execute(request)
-        print(plain_reply(result) if request.reply else json.dumps(result, sort_keys=True, separators=(",", ":")))
+        print(plain_reply(result, request.intent) if request.reply
+              else json.dumps(result, sort_keys=True, separators=(",", ":")))
     except (OSError, ValueError) as error:
         print(f"cj: {error}", file=sys.stderr)
         return 1

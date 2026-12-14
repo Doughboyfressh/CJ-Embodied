@@ -148,6 +148,12 @@ We then [left out an entire combination of conditions](docs/invention.md#when-a-
 
 These are small numeric experiments. Each stage can use up to eight operations. Cycle lengths are limited to two, three or four. The [question forms](docs/memory.md#read-without-changing-the-profile) have a fixed grammar.
 
+### Can CJ design the search?
+
+When several learned rules fit, CJ can [build a decision tree of experiments](docs/search.md). He considers which questions would remain after each possible answer. In one example he asks about input 3. If the result is 13, he asks about 2 next. If it's 23, he asks about 5. Solving another task changes his first question to 5. Withdrawing its evidence restores the first tree. The target's evidence and permissions stay the same.
+
+In [150 synthetic tasks](tests/strategy_trials.py) with six possible switch points, CJ identified all 150 rules with three more measurements or fewer. Asking for the first disagreement solved 75 within that budget. [Prior experience can also mislead him](docs/search.md#when-memory-costs-more). CJ generates the tree within a fixed set of possible questions and a human-designed scoring rule.
+
 ## CJ at the stream
 
 ![CJ touching a red ball floating in a stream](docs/vision/stream.png)
@@ -373,6 +379,7 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] [Learn repeating patterns](tests/cycle_oracle.py) from measured values, choose a missing observation and transfer the pattern into discovery.
 - [x] [Choose skills and infer switching points](tests/induction_oracle.py), [challenge a simple rule](tests/induction_trials.py) and [retire its dependent plans](tests/profile_induction.py) when a new measurement overturns it.
 - [x] [Learn exceptions and combine selectors](tests/invention_oracle.py), [compare searches with and without a learned relationship](tests/invention_trials.py) and [verify the same evidence through restarts](tests/profile_invention.py).
+- [x] [Synthesize conditional searches](docs/search.md), [test the cost of misleading experience](tests/profile_strategy.py) and [check the limits of the search](tests/strategy_limits.py).
 - [ ] Stay in Phase 1. Test how CJ can select compatible skills by meaning and units, handle unfamiliar patterns beyond the current catalogs and resolve more questions without guessing. Track the cost of longer histories.
 
 ### How to keep the project honest

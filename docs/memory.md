@@ -185,6 +185,7 @@ After the [nested discovery](recursive.md) example, try these forms.
 | `"Why did you predict 2401 for z of 3?"` | Find one saved prediction matching the name, input and actual saved value. Explain the calculation then and its status now. |
 | `"What would change without scale of 1 for z of 3?"` | Find one saved prediction for z(3) and one active final measurement of scale(1), following any corrections. Compare the actual and hypothetical outcomes. |
 | `"Why did you predict PROFILE:N?"` | Explain the exact saved prediction. |
+| `"How would you search for PROFILE:N?"` | Show the [measurement tree](search.md) for the alternatives that remain today, including saved lessons that influenced the order. |
 | `"What would change without PROFILE:M for PROFILE:N?"` | Probe prediction N without report M. |
 
 Named lookups require exactly one match for each reference. Use IDs if
@@ -367,6 +368,20 @@ without the additional check. A retry with the original operation ID
 keeps that receipt. To apply the check to an older search, run
 `scope NAME invent` with a fresh operation ID. This freezes the
 currently available skills and retires plans tied to the previous scope.
+
+When three to eight operators tie and a question can separate them
+with all results reportable, `ask ID`, `explain ID` and `recall ID`
+include a `strategy` alongside the ordinary `challenge`. It names the
+stage, gives each alternative's supporting search examples in `sources`
+and reports weighted `cost`, maximum `depth`, `partitions` considered
+and whether the search was `truncated`. The `tree` uses one-based
+positions in the current stage's `operators`. Each branch pairs a
+hypothetical `output` with the `next` subtree. A leaf lists the remaining
+candidates, which may still tie.
+
+These are read-time suggestions. A later lesson can influence their
+order even when the target's scope is frozen. It cannot add a new
+candidate, supply an observation, or reinstate a lost permission.
 
 With `v4` (`cycle-v1`), CJ compares the direct formulas from `v2` with
 repeating sequences of length two, three and four. The readings supply

@@ -130,6 +130,31 @@ still follows every dependency, including earlier tests and rejected
 alternatives. The [paired trials](../tests/invention_trials.py) compare
 freezing the search immediately before and after a lesson is saved.
 
+### Designing a sequence of experiments
+
+When three to eight operators remain in a guarded search, Axiom can
+[synthesize a tree of questions](search.md). Every candidate has an
+initial weight of one. A matched operator saved on a different task
+adds weight once per live subject. Axiom excludes the target and
+tasks that depend on it. These references help choose questions
+without changing the frozen pool of candidate programs.
+
+The planner groups legal inputs by the partition they induce on the
+candidates. When all leaves are parallel affine functions in range,
+only changes of branch can alter that partition. Axiom follows the
+references to find region boundaries, literal exceptions and their
+successors. Otherwise it scans the input domain. In either case it
+keeps the lowest input for each of the first 32 distinct partitions.
+
+Dynamic programming solves each reachable subset of candidates once.
+Every branch strictly shrinks its subset. The lowest weighted path
+cost wins, with ties broken by maximum depth and then input. The audit
+includes a witness for each admitted partition and the first omitted
+one if the limit was reached. The host checks the proposed tree against
+these witnesses, earlier receipts and current lesson IDs. Only Axiom
+chooses questions. Both targets must return the identical audit.
+Replaying a profile reconstructs the tree from current evidence.
+
 ### Revising a decision
 
 A new observation can force a longer program or a different search

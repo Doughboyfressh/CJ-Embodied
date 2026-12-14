@@ -1281,12 +1281,361 @@ fn tryFill(log: List, seen: List, name: Int, tag: Int, param: Int, x: Int) -> Bo
     return true;
 }
 
+// A solved task can teach the order of future experiments. A transferred
+// test may have entirely new output roles. Whole lessons and literal
+// exceptions are comparable only with the same recipe. Readiness is a
+// property of the evidence and never transfers.
+fn sameSearch(tag: Int, param: Int, prior: Int, saved: Int) -> Bool {
+    if tag % 66049 != 0 {
+        return tag % 66049 == prior % 66049 && param / 2 % 16 == saved / 2 % 16;
+    }
+    if tag != prior { return false; }
+    return !literalRule(tag) || param / 32 == saved / 32;
+}
+
+// Give every candidate one vote. Each distinct live subject with the
+// same learned decision can add one more. Repeated saves, retired
+// lessons and any task relying on this target cannot teach it a bias.
+// Record which lessons contributed so a reader can audit every weight.
+fn searchExamples(log: List, result: List, stage: Int, weights: List) -> List {
+    let examples: List = list();
+    let name: Int = get(result, stage);
+    let n: Int = get(result, stage + 2);
+    while size(weights) < n { push(weights, 1); }
+    let id: Int = 1;
+    while id <= logSize(log) {
+        let row: Int = slot(id);
+        if get(log, row) == 11 && get(log, row + 77) == 0 && get(log, row + 6) >= 16974593 {
+            let j: Int = 0;
+            while j < size(examples) && outerOf(log, get(examples, j)) != outerOf(log, id) {
+                j = j + 2;
+            }
+            if j == size(examples) && !dependsOn(log, id, name) {
+                let mask: Int = 0;
+                let i: Int = 0;
+                while i < n {
+                    let pos: Int = stage + 3 + 2 * i;
+                    if sameSearch(get(result, pos), get(result, pos + 1),
+                                  get(log, row + 6), get(log, row + 7)) {
+                        mask = mask + powerOfTwo(i);
+                        set(weights, i, get(weights, i) + 1);
+                    }
+                    i = i + 1;
+                }
+                push(examples, id);
+                push(examples, mask);
+            }
+        }
+        id = id + 1;
+    }
+    return examples;
+}
+
+// Skip entire intervals when the proof guarantees a constant grouping.
+// With parallel affine leaves in range everywhere, outputs are equal
+// precisely when the selected offsets match. A switch may change only
+// at a cut, a literal exception or its successor. Follow both output and
+// test references so this remains true for nested decisions. A different
+// slope, partial program or other leaf requests the full scan.
+fn changePoints(log: List, tag: Int, param: Int, points: List, seen: List) -> Bool {
+    if tag < 0 { return false; }
+    if tag < 66049 {
+        if tag > 9 || param < 0 || tag * 999 + param > 9999 { return false; }
+        if get(points, 0) == -1 { set(points, 0, tag); }
+        return tag == get(points, 0);
+    }
+    if tag < 16974593 {
+        if !settled(param) { return false; }
+        let cuts: Int = param / 8;
+        if tag / 257 % 257 != 0 { set(points, cuts / 1000000000 + 1, 1); }
+        if tag % 257 != 0 { set(points, cuts % 1000 + 1, 1); }
+    } else {
+        if literalRule(tag) {
+            let exceptions: Int = param / 32;
+            while exceptions > 0 {
+                let x: Int = exceptions % 1001 - 1;
+                if x > 0 { set(points, x, 1); }
+                if x < 999 { set(points, x + 1, 1); }
+                exceptions = exceptions / 1001;
+            }
+        }
+    }
+    while tag != 0 {
+        let id: Int = tag % 257;
+        if id != 0 && get(seen, id) == 0 {
+            set(seen, id, 1);
+            let row: Int = slot(id);
+            if !changePoints(log, get(log, row + 6), get(log, row + 7), points, seen) {
+                return false;
+            }
+        }
+        tag = tag / 257;
+    }
+    return true;
+}
+
+fn questionInputs(log: List, result: List, stage: Int) -> List {
+    let points: List = list();
+    let seen: List = list();
+    push(points, -1); // common slope; input zero is always visited
+    while size(points) < 1000 { push(points, 0); }
+    while size(seen) <= logSize(log) { push(seen, 0); }
+    let i: Int = stage + 3;
+    let end: Int = i + get(result, stage + 2) * 2;
+    while i < end {
+        if !changePoints(log, get(result, i), get(result, i + 1), points, seen) { return list(); }
+        i = i + 2;
+    }
+    return points;
+}
+
+// Two questions are interchangeable for identification when they
+// divide the candidates into the same groups, even at different output
+// scales. Encode each answer by the first candidate giving that value.
+// Retain the earliest representative, its actual values and one mask
+// per candidate describing the others that would give the same reply.
+// Layout per question: input, partition key, n values, n masks.
+fn questionBank(log: List, result: List, stage: Int, meta: List) -> List {
+    let inputs: List = questionInputs(log, result, stage);
+    let bank: List = list();
+    let n: Int = get(result, stage + 2);
+    let width: Int = 2 + 2 * n;
+    let values: List = list();
+    let groups: List = list();
+    while size(values) < n { push(values, 0); push(groups, 0); }
+    push(meta, 0);  // reached a new partition beyond the limit
+    push(meta, -1); // earliest disagreement if no complete column exists
+    let x: Int = 0;
+    while x <= 999 {
+        let key: Int = 0;
+        let complete: Bool = true;
+        let a: Int = -1;
+        let b: Int = -1;
+        let i: Int = 0;
+        while i < n {
+            let pos: Int = stage + 3 + i * 2;
+            let ref: Int = branch(log, get(result, pos), get(result, pos + 1), x);
+            let y: Int = lessonValue(log, ref, x);
+            if y < 0 || y > 9999 {
+                complete = false;
+            } else {
+                if a < 0 { a = y; }
+                if a != y { b = y; }
+            }
+            if y == 2000000 {
+                // A failed internal step disqualifies the old fallback too.
+                b = -1;
+                i = n;
+            } else {
+                set(values, i, y);
+                let j: Int = 0;
+                while get(values, j) != y { j = j + 1; }
+                key = key * 8 + j;
+                if i == j { set(groups, j, 0); }
+                set(groups, j, get(groups, j) + powerOfTwo(i));
+                i = i + 1;
+            }
+        }
+        if b >= 0 && get(meta, 1) < 0 { set(meta, 1, x); }
+        if complete && key > 0 {
+            let col: Int = 0;
+            while col < size(bank) && get(bank, col + 1) != key { col = col + width; }
+            if col == size(bank) {
+                if col == 32 * width {
+                    // Witness truncation without searching this column.
+                    set(meta, 0, 1);
+                    push(meta, x);
+                    i = 0;
+                    while i < n { push(meta, get(values, i)); i = i + 1; }
+                    return bank;
+                }
+                push(bank, x);
+                push(bank, key);
+                i = 0;
+                while i < n { push(bank, get(values, i)); i = i + 1; }
+                i = 0;
+                while i < n {
+                    let j: Int = 0;
+                    while get(values, j) != get(values, i) { j = j + 1; }
+                    push(bank, get(groups, j));
+                    i = i + 1;
+                }
+            }
+        }
+        x = x + 1;
+        while x < size(inputs) && get(inputs, x) == 0 { x = x + 1; }
+    }
+    return bank;
+}
+
+// Synthesize one question program per reachable subset of candidates.
+// Its cost is the total weighted number of measurements over all paths.
+// Any real split leaves strictly smaller subsets. Identical survivors
+// share a leaf and stay tied. Memo entries hold cost, depth and column.
+fn solveSearch(bank: List, weights: List, memo: List, mask: Int) -> Int {
+    let dest: Int = 3 * mask;
+    if get(memo, dest) >= 0 { return get(memo, dest); }
+    let n: Int = size(weights);
+    let mass: Int = 0;
+    let i: Int = 0;
+    let members: Int = mask;
+    let count: Int = 0;
+    while members != 0 {
+        if members % 2 == 1 {
+            mass = mass + get(weights, i);
+            count = count + 1;
+        }
+        members = members / 2;
+        i = i + 1;
+    }
+    let col: Int = 0;
+    let best: Int = -1;
+    let cost: Int = 0;
+    let depth: Int = 0;
+    while count > 1 && col < size(bank) && depth != 1 {
+        let remaining: Int = mask;
+        let bit: Int = 1;
+        let pos: Int = col + 2 + n;
+        let total: Int = mass;
+        let height: Int = 1;
+        while remaining > 0 {
+            if remaining / bit % 2 == 1 {
+                let part: Int = shared(remaining, get(bank, pos));
+                if part == mask {
+                    height = 0;
+                } else {
+                    total = total + solveSearch(bank, weights, memo, part);
+                    let path: Int = get(memo, 3 * part + 1) + 1;
+                    if path > height { height = path; }
+                }
+                remaining = remaining - part;
+            }
+            bit = bit * 2;
+            pos = pos + 1;
+        }
+        // Columns are in input order, so exact ties keep the lowest x.
+        if height > 0 && (best < 0 || total < cost || (total == cost && height < depth)) {
+            best = col;
+            cost = total;
+            depth = height;
+        }
+        col = col + 2 + 2 * n;
+    }
+    set(memo, dest + 1, depth);
+    set(memo, dest + 2, best);
+    return set(memo, dest, cost);
+}
+
+// Preorder tree. The output at each surviving candidate defines which
+// subtree to follow. Emit child groups in order of first occurrence.
+fn writeSearch(bank: List, n: Int, memo: List, mask: Int) -> Int {
+    write(str(mask));
+    let col: Int = get(memo, 3 * mask + 2);
+    if col == -1 { return 0; }
+    write(cat(",", str(get(bank, col))));
+    let i: Int = 0;
+    let bit: Int = 1;
+    while i < n {
+        if mask / bit % 2 == 1 { write(cat(",", str(get(bank, col + 2 + i)))); }
+        i = i + 1;
+        bit = bit * 2;
+    }
+    let remaining: Int = mask;
+    bit = 1;
+    i = col + 2 + n;
+    while remaining > 0 {
+        if remaining / bit % 2 == 1 {
+            let part: Int = shared(remaining, get(bank, i));
+            write("/");
+            writeSearch(bank, n, memo, part);
+            remaining = remaining - part;
+        }
+        bit = bit * 2;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Search advice is derived from the current proof at read time. It
+// cannot insert a report or grant permission to any surviving operator.
+fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
+    let meta: List = list();
+    let bank: List = questionBank(log, result, stage, meta);
+    if size(bank) == 0 {
+        // Keep the original challenge when only some outputs are legal.
+        return get(meta, 1) >= 0 && distinguishRoutes(log, result, stage, end, get(meta, 1));
+    }
+    let weights: List = list();
+    let examples: List = searchExamples(log, result, stage, weights);
+    let n: Int = size(weights);
+    let mask: Int = powerOfTwo(n) - 1;
+    let memo: List = list();
+    while size(memo) < 3 * (mask + 1) { push(memo, -1); }
+    let cost: Int = solveSearch(bank, weights, memo, mask);
+    let col: Int = get(memo, 3 * mask + 2);
+    let a: Int = get(bank, col + 2);
+    let i: Int = col + 3;
+    while get(bank, i) == a { i = i + 1; }
+    write(nameText(get(result, stage)));
+    write(cat(":", str(get(bank, col))));
+    write(cat(":", str(a)));
+    write(cat(":", str(get(bank, i))));
+    write(cat(":search:", str(cost)));
+    write(cat(":", str(get(memo, 3 * mask + 1))));
+    write(cat(":", str(size(bank) / (2 + 2 * n))));
+    write(cat(":", str(get(meta, 0))));
+    write(":");
+    let bit: Int = 1;
+    while bit <= mask {
+        if bit > 1 { write("/"); }
+        let sep: Text = "";
+        i = 0;
+        while i < size(examples) {
+            if get(examples, i + 1) / bit % 2 == 1 {
+                write(cat(sep, str(get(examples, i))));
+                sep = ",";
+            }
+            i = i + 2;
+        }
+        bit = bit * 2;
+    }
+    write(":");
+    writeSearch(bank, n, memo, mask);
+    // Make the claimed question count and any unresolved leaf
+    // checkable without asking the reader to run the search again.
+    write(":");
+    i = 0;
+    while i < size(bank) {
+        if i > 0 { write("/"); }
+        write(str(get(bank, i)));
+        let j: Int = i + 2;
+        while j < i + 2 + n {
+            write(cat(",", str(get(bank, j))));
+            j = j + 1;
+        }
+        i = i + 2 + 2 * n;
+    }
+    if get(meta, 0) == 1 {
+        write(cat("/", str(get(meta, 2))));
+        i = 3;
+        while i < size(meta) {
+            write(cat(",", str(get(meta, i))));
+            i = i + 1;
+        }
+    }
+    return true;
+}
+
 // An unmeasured point between two measurements might be an exception.
 // Start with holes in the interval, then seek adjacent corroboration.
 fn operatorTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
     let tag: Int = get(result, stage + 3);
     let param: Int = get(result, stage + 4);
     let x: Int = 0;
+    if get(result, stage + 2) >= 3 {
+        let binding: Int = bindingAt(log, get(result, stage), logSize(log));
+        if get(log, slot(binding) + 72) == 3 { return searchTrial(log, result, stage, end); }
+    }
     if end > stage + 5 {
         while x <= 999 {
             if distinguishRoutes(log, result, stage, end, x) { return true; }
