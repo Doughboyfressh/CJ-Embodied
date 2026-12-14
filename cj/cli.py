@@ -22,15 +22,23 @@ Read a profile
   ask NAME X                 Evaluate a named relationship
   ask OUTER/INNER X          Evaluate INNER first, then OUTER
   ask "What is cost(units(4))?" --reply
+  ask "What is cost of units of 4?" --reply
   ask ID                     Recheck the saved question and explain the evidence
   ask "What about PROFILE:N?" --reply
+  ask "Why did you predict PROFILE:N?" --reply
+  ask "What would change without PROFILE:M for PROFILE:N?" --reply
+  ask "Why did you predict 2401 for z of 3?" --reply
+  ask "What would change without scale of 1 for z of 3?" --reply
   recall ID | explain ID     Check permissions, supporting evidence and any challenge
   simulate ID                Preview an authorized action without taking it
   probe ID EVIDENCE_ID       Recheck a prediction with one active report omitted
 
 Append an event
   observe OBJECT OUTCOME | withdraw ID | catalog VERSION | recover
-  catalog NAME VERSION       Choose v1 (affine), v2 (also curves) or v3 (discovery)
+  catalog NAME VERSION       Choose v1 (affine), v2 (curves), v3 (discovery) or v4 (cycles)
+  scope NAME saved           Pin the current saved lessons for v3 discovery
+  scope NAME ID ID [ID [ID]] Pin two to four lessons in increasing ID order
+  scope NAME auto            Return to automatic discovery with primitive lessons
   teach NAME X Y             Record an example, such as teach pack 2 5
   trace NAME X Y             Record an observed first step for a v3 relationship
   correct ID RESULT          Replace one active result with Y, floats or sinks
@@ -66,21 +74,47 @@ def parse(argv):
             if len(values) != 1:
                 parser.error(f"specify --{name} only once")
             setattr(req, name, values[0])
+    req.intent = None
+    req.lookup = None
     if req.action == "ask":
         # Translate only these fixed forms. All arguments still go through
         # the normal subject, input, evidence and permission checks.
         text = " ".join(req.args)
         single = re.fullmatch(r"What is ([a-z]{1,8})\(([0-9]+)\)\?", text)
         pair = re.fullmatch(r"What is ([a-z]{1,8})\(([a-z]{1,8})\(([0-9]+)\)\)\?", text)
+        of = re.fullmatch(r"What is ([a-z]{1,8}) of (?:([a-z]{1,8}) of )?([0-9]+)\?", text)
         followup = re.fullmatch(r"What about (\S+)\?", text)
+        why = re.fullmatch(r"Why did you predict (\S+)\?", text)
+        without = re.fullmatch(r"What would change without (\S+) for (\S+)\?", text)
+        named_why = re.fullmatch(r"Why did you predict (-?[0-9]+) for ([a-z]{1,8}) of ([0-9]+)\?", text)
+        named_without = re.fullmatch(r"What would change without ([a-z]{1,8}) of ([0-9]+) "
+                                     r"for ([a-z]{1,8}) of ([0-9]+)\?", text)
         if text == QUESTION:
             req.args = []
         elif single:
             req.args = list(single.groups())
         elif pair:
             req.args = [pair[1] + "/" + pair[2], pair[3]]
+        elif of:
+            req.args = [of[1] + "/" + of[2] if of[2] else of[1], of[3]]
         elif followup:
             req.args = [followup[1]]
+        elif why:
+            req.intent = "why"
+            req.args = [why[1]]
+        elif without:
+            req.intent = "without"
+            req.action = "probe"
+            req.args = [without[2], without[1]]
+        elif named_why:
+            req.intent = "why"
+            req.args = [named_why[2], named_why[3]]
+            req.lookup = (named_why[1],)
+        elif named_without:
+            req.intent = "without"
+            req.action = "probe"
+            req.args = [named_without[3], named_without[4]]
+            req.lookup = (named_without[1], named_without[2])
     return req
 
 
@@ -125,17 +159,30 @@ def explain(events, prediction, change_ids):
     return dict(dependencies=deps, changes=changes, revisions=revisions, lineage=lineage)
 
 
-def sources(events, state):
+def sources(events, state, *, recursive=False):
     # Follow the exact lesson IDs Origin considered, including lessons whose
     # pairings were ruled out. Use evidence from the corresponding receipt.
-    scope = {n for stage in state.get("stages", []) for n in stage.get("scope", [])}
-    result = []
-    for n in sorted(scope):
+    pending = [n for stage in state.get("stages", []) for n in stage.get("scope", [])]
+    result = {}
+    while pending:
+        n = pending.pop()
+        if n in result:
+            continue
         lesson = events[n - 1]
         proof = lesson["state"]
-        result.append(dict(id=lesson["id"], name=proof["subject"],
-                           evidence=[events[i - 1]["id"] for i in proof["active"]]))
-    return result
+        result[n] = dict(id=lesson["id"], name=proof["subject"],
+                         evidence=[events[i - 1]["id"] for i in proof["active"]])
+        if recursive:
+            # A scoped lesson always has exactly one named stage. Keep its
+            # selected steps in execution order and include all alternatives.
+            stage = proof["stages"][0]
+            scope = stage.get("scope", [])
+            pair = selected_pair(stage)
+            order = [pair["first"], pair["second"]] if pair else []
+            result[n].update(scope=[events[i - 1]["id"] for i in scope],
+                             steps=[events[i - 1]["id"] for i in order])
+            pending.extend(scope)
+    return [result[n] for n in sorted(result)]
 
 
 def topics(events, cube):
@@ -156,6 +203,49 @@ def selected_pair(stage):
     return None
 
 
+def joined(items):
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def cycle_note(stage, argument):
+    # Label the phase of a single complete rule. The predicted value is
+    # always taken from Origin's receipt, including for nested lessons.
+    rules = stage["rules"]
+    if len(rules) != 1 or "cycle" not in rules[0]:
+        return ""
+    pattern = rules[0]["cycle"]
+    if None in pattern:
+        return ""
+    return (f' The cycle for {stage["name"]} is {pattern}. '
+            f'Input {argument} is at phase {argument % len(pattern)}, counting from 0.')
+
+
+def nested_reply(events, stage, pair):
+    # Walk only selected lessons, in execution order. Use this query's
+    # recorded leaf values, never the old inputs from the lessons themselves.
+    path = pair["path"]
+    inputs = [stage["input"], *path]
+    lines = []
+
+    def describe(name, order, index):
+        first, second = (events[order[key] - 1]["state"] for key in ("first", "second"))
+        lines.append(f'{name}({inputs[index]}) uses {first["subject"]} then {second["subject"]}.')
+        for lesson in (first, second):
+            if index == len(path):
+                break  # A failed intermediate prevents every remaining step.
+            selected = selected_pair(lesson["stages"][0])
+            if selected:
+                index = describe(lesson["subject"], selected, index)
+            else:
+                lines.append(f'{lesson["subject"]}({inputs[index]}) gives {path[index]}.'
+                             + cycle_note(lesson["stages"][0], inputs[index]))
+                index += 1
+        return index
+
+    describe(stage["name"], pair, 0)
+    return " ".join(lines)
+
+
 def numeric_reply(state, events):
     question = f'{state["subject"]} {state["input"]}'
     answer = state["value"] if state["answer"] else None
@@ -170,10 +260,18 @@ def numeric_reply(state, events):
         reply = f'{name}({stage["input"]}) gives {answer}.'
         if not state["act"]:
             reply += " Several explanations agree on this answer. CJ cannot act or save a lesson yet."
+    elif state["verdict"] == "expired":
+        names = [events[n - 1]["state"]["subject"] for n in stage["expired"]]
+        if len(names) == 1:
+            reply = f"The saved lesson for {names[0]} has expired."
+        else:
+            reply = f"The saved lessons for {joined(names)} have expired."
+        reply += f" CJ needs a new scope to answer {name}."
     else:
         reply = {
             "missing": f"There are no active examples for {name}.",
             "conflict": f"No rule fits all active examples for {name}.",
+            "partial": f"A possible cycle for {name} is incomplete. CJ needs more observations to answer.",
             "disputed": f'The surviving rules for {name} disagree at {stage["input"]}.',
             "range": f"The result of {name} falls outside the next input range of 0 to 999.",
             "limit": (f"The search for {name} exceeds the limit of {engine.DISCOVERY_LIMIT} "
@@ -182,17 +280,23 @@ def numeric_reply(state, events):
         if state["verdict"] == "missing" and "scope" in stage:
             reply = f"There are no active observations of the final result for {name}."
         if state["verdict"] == "range" and any(p["value"] is None for p in stage.get("pairs", [])):
-            reply = f"A first step for {name} falls outside the next input range of 0 to 999."
+            step = "An intermediate result" if any("path" in p for p in stage["pairs"]) else "A first step"
+            reply = f"{step} for {name} falls outside the next input range of 0 to 999."
     # Surface the discovered order only when the stage has one explanation.
     # All values come from the receipt, including the first step.
     for part in stages:
+        reply += cycle_note(part, part["input"])
         pair = selected_pair(part)
-        if pair:
-            first = events[pair["first"] - 1]["state"]["subject"]
-            second = events[pair["second"] - 1]["state"]["subject"]
-            reply += f' For {part["name"]}, {first}({part["input"]}) gives {pair["intermediate"]}.'
+        if pair and "path" in pair:
+            reply += " " + nested_reply(events, part, pair)
+        elif pair:
+            first = events[pair["first"] - 1]["state"]["stages"][0]
+            second = events[pair["second"] - 1]["state"]["stages"][0]
+            reply += f' For {part["name"]}, {first["name"]}({part["input"]}) gives {pair["intermediate"]}.'
+            reply += cycle_note(first, part["input"])
             if pair["value"] is not None:
-                reply += f' Then {second}({pair["intermediate"]}) gives {pair["value"]}.'
+                reply += f' Then {second["name"]}({pair["intermediate"]}) gives {pair["value"]}.'
+                reply += cycle_note(second, pair["intermediate"])
     return dict(question=question, answer=answer, reply=" ".join([*steps, reply]))
 
 
@@ -209,10 +313,16 @@ def question_reply(state, events):
     return dict(question=QUESTION, answer=answer, reply=reply)
 
 
+def continuation(text):
+    return text[0].lower() + text[1:]
+
+
 def plain_reply(result):
     reply = result["reply"]
     challenge = result.get("challenge")
-    if challenge and engine.DISCOVERY in result["state"]["catalog"]:
+    if challenge and challenge.get("kind") == "fill":
+        reply += f' To fill a missing phase, observe {challenge["name"]}({challenge["input"]}).'
+    elif challenge and any(mode in result["state"]["catalog"] for mode in (engine.DISCOVERY, engine.CYCLE)):
         step = "first step" if challenge.get("kind") == "first" else "final result"
         a, b = challenge["outputs"]
         reply += (f' To test the alternatives, observe the {step} of '
@@ -230,13 +340,49 @@ def plain_reply(result):
     for old, new in zip(original, current):
         before, after = selected_pair(old), selected_pair(new)
         if (before and after and old["input"] == new["input"]
+                and before["intermediate"] is not None and after["intermediate"] is not None
                 and before["intermediate"] != after["intermediate"]):
             notice += (f' The first step of {new["name"]}({new["input"]}) changed from '
                        f'{before["intermediate"]} to {after["intermediate"]}.')
-    return f"{notice} Now {reply[0].lower()}{reply[1:]}"
+    return f"{notice} Now {continuation(reply)}"
 
 
-def read_view(action, view):
+def comparison(view):
+    # Both branches are part of one verified probe. Keep the actual proof
+    # in state and the hypothetical proof in without, as for a direct probe.
+    actual = question_reply(view.state, view.events)
+    branch = question_reply(view.details, view.events)
+    source = view.events[view.omitted - 1]["state"]
+    report = f"report {view.omitted}"
+    if "subject" in source:
+        report += f' for {source["subject"]}({source["input"]})'
+    reply = f'With the current evidence, {continuation(actual["reply"])} '
+    if actual["reply"] == branch["reply"]:
+        outcome = "still withhold an answer" if branch["answer"] is None else "give the same answer"
+        reply += f"Without {report}, CJ would {outcome}."
+    else:
+        reply += f'In a replay without {report}, {continuation(branch["reply"])}'
+    if (actual["answer"] == branch["answer"] and view.state["act"] == view.details["act"]
+            and view.state["learn"] != view.details["learn"]):
+        permission = "could" if view.details["learn"] else "could no longer"
+        reply += f" CJ {permission} save a lesson in that case."
+    return dict(question=actual["question"], actual_answer=actual["answer"],
+                answer=branch["answer"], reply=reply)
+
+
+def report_text(report):
+    # A correction supplies the replacement result. The original observation
+    # still tells us what was measured, including whether it was a trace.
+    source = report["source_chain"][-1] if "source_chain" in report else report
+    fields = source["command"].split()
+    value = report["command"].split()[-1]
+    if fields[0] in ("teach", "trace"):
+        prefix = "the first step of " if fields[0] == "trace" else ""
+        return f"{prefix}{fields[1]}({fields[2]}) = {value}"
+    return f"the {fields[0]} {value}"
+
+
+def read_view(action, view, intent=None):
     events, state = view.events, view.state
     if action == "history":
         return dict(events=events)
@@ -250,7 +396,11 @@ def read_view(action, view):
 
     event = events[view.number - 1]
     if action == "probe":
-        return dict(event=event, omitted=events[view.omitted - 1]["id"], without=view.details)
+        omitted = events[view.omitted - 1]["id"]
+        result = dict(event=event, omitted=omitted, without=view.details)
+        if intent == "without":
+            result.update(comparison(view))
+        return result
     if action == "simulate":
         # A private preview is only returned if Origin authorized the action.
         prediction = view.details.get("value", view.details["verdict"])
@@ -267,22 +417,39 @@ def read_view(action, view):
                            for key, ids in audit["support"].items()})
     if action in ("explain", "ask"):
         result.update(explain(events, event, audit["changes"]))
-        if any(engine.DISCOVERY in s["catalog"] for s in (event["state"], state)):
+        proofs = (event["state"], state)
+        if any(engine.DISCOVERY in s["catalog"] for s in proofs):
             result.update(sources=sources(events, event["state"]), current_sources=sources(events, state))
+        if any("binding" in stage for proof in proofs for stage in proof.get("stages", [])):
+            result.update(ancestry=sources(events, event["state"], recursive=True),
+                          current_ancestry=sources(events, state, recursive=True))
     if action == "ask":
         result.update(question_reply(state, events))
+        if intent == "why":
+            if result["freshness"] == "stale":
+                then = question_reply(event["state"], events)
+                if then["reply"] != result["reply"]:
+                    result["reply"] += f' At prediction time, {continuation(then["reply"])}'
+            evidence = [report_text(report) for report in result["dependencies"]]
+            if evidence:
+                result["reply"] += f" The observations showed that {joined(evidence)}."
+            else:
+                result["reply"] += " CJ had no direct observations for the saved prediction."
     return result
 
 
 def execute(req):
-    view = store.resolve(req.path, req.action, req.args, op=req.op, at=req.at, native=req.native)
+    options = dict(op=req.op, at=req.at, native=req.native)
+    if req.lookup is not None:
+        options["lookup"] = req.lookup
+    view = store.resolve(req.path, req.action, req.args, **options)
     revision = len(view.events)
     result = dict(profile=view.profile, revision=revision, snapshot=f"{view.profile}:{revision}",
                   state=view.state)
     if view.receipt is not None:
         result.update(event=view.receipt, duplicate=view.duplicate)
     elif req.action != "init":
-        result.update(read_view(req.action, view))
+        result.update(read_view(req.action, view, req.intent))
     return result
 
 

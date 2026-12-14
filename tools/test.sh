@@ -19,6 +19,10 @@ python3 tests/reasoning_oracle.py
 python3 tests/discovery_wire.py
 python3 tests/discovery_oracle.py
 python3 tests/profile_discovery.py
+python3 tests/recursive_wire.py
+python3 tests/recursive_oracle.py
+python3 tests/cycle_oracle.py
+python3 tests/profile_recursive.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

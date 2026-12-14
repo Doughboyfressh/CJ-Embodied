@@ -162,18 +162,21 @@ rules. Only an independent measurement can confirm them.
 
 ## Boundaries of the search
 
-Only current, saved `v1` and `v2` lessons for a single numeric name can
-supply steps. Repeated lessons for one name count once. A discovery lesson
-can be applied later, but cannot feed another discovery search. With four
+The default search uses current, saved `v1`, `v2` and `v4` lessons for a
+single numeric name. Repeated lessons for one name count once. Use
+[`scope NAME saved`](recursive.md) to include previous discoveries and
+pin the exact set of available lesson IDs. With four
 eligible names CJ can test 12 ordered pairs. A fifth triggers `limit` and
 CJ withholds the answer. Use a dedicated profile for skills whose inputs
 and outputs make sense together. CJ has no model of physical units.
 
-A change in the eligible names makes earlier decisions involving `v3`
-stale, even if a fresh answer would agree. Use `predict` to start again
+A change in the eligible names makes earlier decisions using automatic
+discovery stale, even if a fresh answer would agree. A pinned search
+requires all its saved sources to remain current, including indirect
+dependencies. An expired source blocks the search until you select a
+new scope. Use `predict` to start again
 after such a change. Changes to the observations behind a source lesson
-retire it until you save a new lesson. Existing `v1` and `v2` relationships
-keep their original behavior.
+retire it until you save a new lesson. Other relationships keep their original behavior.
 
 A trace asserts that the process has a first step, ruling out every direct
 formula. Both trace numbers must be in 0–999. Use `correct` or `withdraw`

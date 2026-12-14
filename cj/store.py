@@ -21,16 +21,19 @@ MAX_BYTES = 1 << 20
 OP_ID = re.compile(r"[a-zA-Z0-9._-]{1,64}")
 _INPUT = re.compile(r"0|[1-9][0-9]{0,2}")
 _OUTPUT = re.compile(r"0|[1-9][0-9]{0,3}")
+_COMMAND = re.compile(r"[a-z]+(?: [a-z0-9/]+){0,3}")
+_SCOPE = re.compile(r"scope [a-z]{1,8} (?:saved|auto|[1-9][0-9]{0,2}(?: [1-9][0-9]{0,2}){1,3})")
 
 # Arity is part of the public interface. Never pass a raw CLI string to Origin.
 READS = {"status": 0, "history": 0, "topics": 0, "ask": 0,
          "recall": 1, "explain": 1, "simulate": 1, "probe": 2}
-WRITES = {"observe": 2, "teach": 3, "trace": 3, "withdraw": 1, "correct": 2,
+WRITES = {"observe": 2, "teach": 3, "trace": 3, "scope": 2, "withdraw": 1, "correct": 2,
           "predict": 0, "renew": 1, "catalog": 1, "recover": 0,
           "plan": 1, "act": 1, "learn": 1, "apply": 1, "execute": 1}
 COMMANDS = {"init": 0, **READS, **WRITES}
 EXTRA_ARITIES = {"ask": 2, "predict": 2, "apply": 2, "catalog": 2}
-ARITIES = frozenset({*COMMANDS.items(), *EXTRA_ARITIES.items(), ("ask", 1)})
+ARITIES = frozenset({*COMMANDS.items(), *EXTRA_ARITIES.items(), ("ask", 1),
+                     *(("scope", n + 1) for n in range(2, engine.DISCOVERY_LIMIT + 1))})
 
 _COMMON = {
     "catalog": str, "generation": int, "epoch": int, "verdict": str,
@@ -42,10 +45,15 @@ _NUMERIC = {**_COMMON, "subject": str, "input": int, "value": int, "stages": lis
 _WITHHELD = {**_NUMERIC, "value": type(None)}
 _STAGE = {"name": str, "input": int, "rules": list}
 _DISCOVERY = {**_STAGE, "scope": list, "pairs": list}
+_PINNED = {**_DISCOVERY, "binding": int, "expired": list}
 _PAIR = {"first": int, "second": int, "intermediate": int, "value": int}
 _OUT_OF_RANGE = {**_PAIR, "value": type(None)}
+_PATH = {**_PAIR, "path": list}
+_PARTIAL_PATH = {**_PATH, "value": type(None)}
+_PARTIAL_FIRST = {**_PARTIAL_PATH, "intermediate": type(None)}
 _RULE = {"slope": int, "intercept": int}
 _CURVE = {**_RULE, "square": int}
+_CYCLE = {"cycle": list}
 
 
 def _shape(record, fields):
@@ -53,28 +61,55 @@ def _shape(record, fields):
     return type(record) is dict and {k: type(v) for k, v in record.items()} == fields
 
 
+def _valid_pair(pair, pinned):
+    if _shape(pair, _PAIR) or _shape(pair, _OUT_OF_RANGE):
+        return True
+    # A nested recipe can stop inside the first lesson, before the
+    # intermediate at the boundary between lessons is available.
+    if not pinned or not any(_shape(pair, fields) for fields in (_PATH, _PARTIAL_PATH, _PARTIAL_FIRST)):
+        return False
+    return 1 <= len(pair["path"]) <= engine.STEP_LIMIT and all(type(n) is int for n in pair["path"])
+
+
+def _valid_rule(rule, mode):
+    if _shape(rule, _RULE):
+        return True
+    if _shape(rule, _CURVE):
+        return mode != "affine-v1" and rule["square"] == 1
+    if mode != engine.CYCLE or not _shape(rule, _CYCLE):
+        return False
+    slots = rule["cycle"]
+    return (2 <= len(slots) <= 4 and any(value is not None for value in slots)
+            and all(value is None or (type(value) is int and 0 <= value <= 9999) for value in slots))
+
+
 def _valid_stage(stage, mode):
     # A discovery receipt keeps lesson references and attempted intermediate
     # values. Origin will verify their meaning on replay, including any
     # candidate that failed to produce a legal input to the second lesson.
     if mode == engine.DISCOVERY:
-        if not _shape(stage, _DISCOVERY) or not all(type(n) is int for n in stage["scope"]):
+        pinned = _shape(stage, _PINNED)
+        if not pinned and not _shape(stage, _DISCOVERY):
+            return False
+        if not all(type(n) is int for n in stage["scope"]):
             return False
         count = len(stage["scope"])
-        if count > engine.DISCOVERY_LIMIT:
-            return count == engine.DISCOVERY_LIMIT + 1 and not stage["rules"] and not stage["pairs"]
-        if len(stage["pairs"]) > count * (count - 1):
-            return False
-        for pair in stage["pairs"]:
-            if not (_shape(pair, _PAIR) or _shape(pair, _OUT_OF_RANGE)):
+        if pinned:
+            if not 2 <= count <= engine.DISCOVERY_LIMIT:
                 return False
+            if not all(type(n) is int for n in stage["expired"]):
+                return False
+            if stage["expired"] and (stage["rules"] or stage["pairs"]):
+                return False
+        elif count > engine.DISCOVERY_LIMIT:
+            return count == engine.DISCOVERY_LIMIT + 1 and not stage["rules"] and not stage["pairs"]
+        if (len(stage["pairs"]) > count * (count - 1)
+                or not all(_valid_pair(p, pinned) for p in stage["pairs"])):
+            return False
     elif not _shape(stage, _STAGE):
         return False
-    curves = mode in ("curve-v1", engine.DISCOVERY)
-    if len(stage["rules"]) > (20 if curves else 10):
-        return False
-    return all(_shape(rule, _RULE) or (curves and _shape(rule, _CURVE) and rule["square"] == 1)
-               for rule in stage["rules"])
+    limit = 23 if mode == engine.CYCLE else 10 if mode == "affine-v1" else 20
+    return len(stage["rules"]) <= limit and all(_valid_rule(rule, mode) for rule in stage["rules"])
 
 
 def _valid_proof(state):
@@ -119,8 +154,10 @@ def _validate(doc: dict) -> None:
             raise ValueError("Invalid or duplicate operation ID.")
         seen.add(op)
         command = event["command"]
-        if (type(command) is not str or len(command) > 32
-                or not re.fullmatch(r"[a-z]+(?: [a-z0-9/]+){0,3}", command)):
+        if type(command) is not str or len(command) > 32:
+            raise ValueError("Invalid journal command.")
+        pattern = _SCOPE if command.startswith("scope ") else _COMMAND
+        if not pattern.fullmatch(command):
             raise ValueError("Invalid journal command.")
         if not _valid_proof(event["state"]):
             raise ValueError("Invalid decision proof.")
@@ -236,7 +273,69 @@ def _question(subject: str, x: str) -> str:
     return f"{subject} {_input(x)}"
 
 
+def _unique(matches, description):
+    if not matches:
+        raise ValueError(f"No matching {description}.")
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous {description}. Use PROFILE:N references.")
+    return matches[0]
+
+
+def _named_references(action, args, lookup, events):
+    # Resolve names under the same lock as the read. These are only proposed
+    # references until replay verifies the complete journal and the request.
+    name, x = args
+    if "/" in name:
+        raise ValueError("expected a single prediction name")
+    _question(name, x)
+    if action == "ask" and not re.fullmatch(r"0|-?[1-9][0-9]{0,6}", lookup[0]):
+        raise ValueError("expected an integer prediction without leading zeros")
+    matches = []
+    for event in events:
+        state = event["state"]
+        if (state.get("subject") == name and str(state["input"]) == x
+                and event["command"].startswith(("predict ", "apply ", "renew "))
+                and (action == "probe" or (state["answer"] and str(state["value"]) == lookup[0]))):
+            matches.append(event["id"])
+    description = f"saved prediction for {name}({x})"
+    if action == "ask":
+        description += f" with result {lookup[0]}"
+    prediction = _unique(matches, description)
+    if action == "ask":
+        return [prediction]
+
+    # Origin's latest receipt for the measured name supplies the live IDs.
+    # Follow only corrections descended from a matching final observation.
+    # A trace, even a corrected trace at the same input, is a different fact.
+    target = _question(*lookup)
+    if "/" in target:
+        raise ValueError("expected a single observation name")
+    measurements = set()
+    active = []
+    for n, event in enumerate(events, 1):
+        if event["state"].get("subject") == lookup[0]:
+            active = event["state"]["active"]
+        command = event["command"]
+        if command.startswith(f"teach {target} ") or (
+                command.startswith("correct ") and int(command.split()[1]) in measurements):
+            measurements.add(n)
+    reports = [events[n - 1]["id"] for n in active if n in measurements]
+    return [prediction, _unique(reports, f"active observation of {lookup[0]}({lookup[1]})")]
+
+
 def _canonical(action, args, profile, events):
+    if action == "scope":
+        name, *members = args
+        if len(engine.subjects(name)) != 1:
+            raise ValueError("expected a single name for a scope change")
+        if len(members) == 1:
+            if members[0] not in ("saved", "auto"):
+                raise ValueError("expected saved, auto or two to four lesson IDs")
+            return f"scope {name} {members[0]}"
+        ids = [_reference(member, profile, events) for member in members]
+        if ids != sorted(set(ids)):
+            raise ValueError("expected distinct lesson IDs in increasing order")
+        return f"scope {name} " + " ".join(map(str, ids))
     if action in ("teach", "trace"):
         name, x, y = args
         if action == "trace" and ("/" in name or not _INPUT.fullmatch(y)):
@@ -283,12 +382,16 @@ class Snapshot:
     omitted: int | None = None
 
 
-def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False) -> Snapshot:
+def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False, lookup=None) -> Snapshot:
     """The only profile entry point. Callers provide requests, never proofs."""
     if (type(action) is not str or not isinstance(args, (tuple, list))
             or (action, len(args)) not in ARITIES
             or any(type(arg) is not str for arg in args)):
         raise ValueError("unknown command or incorrect arguments")
+    if lookup is not None and (type(lookup) is not tuple or len(args) != 2
+                               or (action, len(lookup)) not in (("ask", 1), ("probe", 2))
+                               or any(type(arg) is not str for arg in lookup)):
+        raise ValueError("invalid named question")
     writing = action in WRITES
     if writing:
         if not isinstance(op, str) or not OP_ID.fullmatch(op):
@@ -302,6 +405,8 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False)
     with _locked(path, writing) as directory:
         doc = _decode(_read(directory, path.name))
         profile, events = doc["profile"], doc["events"]
+        if lookup is not None:
+            args = _named_references(action, args, lookup, events)
         commands = [event["command"] for event in events]
         prior = None
         number = None

@@ -226,6 +226,34 @@ class ProfileAtomic(unittest.TestCase):
         self.assertEqual(self.ok("status")["plans"], [])
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_interrupted_rebind_blocks_a_plan_even_if_the_number_survives(self):
+        for name, factor in (("a", "2"), ("b", "3")):
+            self.ok("teach", name, "0", "0", "--op", name + "0")
+            self.ok("teach", name, "1", factor, "--op", name + "1")
+            point = self.ok("predict", name, "1", "--op", name)["event"]["id"]
+            self.ok("learn", point, "--op", name + "-learn")
+        self.ok("catalog", "z", "v3", "--op", "discovery")
+        self.ok("scope", "z", "saved", "--op", "pin")
+        self.ok("teach", "z", "1", "6", "--op", "end")
+        self.ok("trace", "z", "1", "2", "--op", "mid")
+        point = self.ok("predict", "z", "7", "--op", "seven")["event"]["id"]
+        plan = self.ok("plan", point, "--op", "pending")
+        rebind = ("scope", "z", "saved", "--op", "rebind", "--at", plan["snapshot"])
+        self.assertEqual(self.invoke(rebind, fault="after").returncode, 71)
+        # The new binding is durable even though the original writer never
+        # received its ID. Repeating the request cannot authorize a new plan.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            receipts = list(pool.map(lambda _: self.ok(*rebind), range(4)))
+        self.assertTrue(all(r["duplicate"] and r == receipts[0] for r in receipts))
+        self.assertEqual(receipts[0]["revision"], plan["revision"] + 1)
+        self.refused("execute", plan["event"]["id"], "--op", "late")
+        self.refused("renew", point, "--op", "refresh")
+        current = self.ok("ask", "Why did you predict 42 for z of 7?")
+        self.assertEqual(current["lost"]["answer"], receipts[0]["event"]["id"])
+        self.assertEqual(current["answer"], 42)
+        self.assertFalse(current["usable"])
+        self.assertEqual(current["state"]["ticks"], 0)
+
     def test_same_value_cannot_disguise_a_redirected_plan(self):
         self.ok("teach", "flat", "0", "7", "--op", "a")
         self.ok("teach", "flat", "1", "7", "--op", "b")

@@ -104,15 +104,21 @@ fn outcome(id: Int, result: Bool) -> Text {
 // or just outer(x) if inner is zero. Referencing events inherit the question.
 // Kinds 0..3 stream observations, 4 withdrawal, 5 prediction, 6 text recall,
 // 7 cube catalog, 8 recovery, 9 plan, 10 action, 11 lesson, 12 execution,
-// 13 numeric observation, 14 named catalog, 15 observed first step. IDs are one-based positions.
+// 13 numeric observation, 14 named catalog, 15 observed first step,
+// 16 discovery scope. IDs are one-based positions.
 // Slots 6..71 cache a model (header, 20 formulas and 12 ordered pairs).
 // Slots 72..74 memoize prediction continuity. Slots 75..77 index the last
 // evidence change, last catalog change and retirement event. Slot 78
 // links to the current lesson scope, with up to five IDs at 79..83 (the
-// fifth signals overflow). Lesson rows use 84 for current membership and
-// 6..7 for immutable parameters. Slot 85 keys the model to its scope.
+// fifth signals overflow). A scope event keeps its pinned IDs at 79..82.
+// Slot 84 marks the primitive representative. 85 keys cached models.
+// 86 tracks binding or retirement events since the first binding, 87
+// the first scalar lesson. Lessons store the executable node at 6..7,
+// leaf count at 8, ambient dependency at 9, source IDs at 10..13 and
+// flattened steps at 14..29, a one-input cache at 30..31 and retirement
+// date at 77. The journal order is a topological ordering.
 // These derived slots are rebuilt from events, never trusted from disk.
-fn rowWidth() -> Int { return 86; }
+fn rowWidth() -> Int { return 88; }
 fn slot(id: Int) -> Int { return rowWidth() * (id - 1); }
 fn logSize(log: List) -> Int { return size(log) / rowWidth(); }
 
@@ -127,7 +133,7 @@ fn lastCatalog(log: List, revision: Int) -> Int {
 }
 
 fn evidenceKind(kind: Int) -> Bool {
-    return kind <= 4 || kind == 7 || kind == 8 || kind == 13 || kind == 14 || kind == 15;
+    return kind <= 4 || kind == 7 || kind == 8 || kind == 13 || kind == 14 || kind == 15 || kind == 16;
 }
 
 // A retirement affects today's evidence, never a stored historical model.
@@ -142,7 +148,7 @@ fn appendEvent(log: List, kind: Int, data: Int, outer: Int, inner: Int, x: Int) 
     let change: Int = lastChange(log, id - 1);
     let policy: Int = lastCatalog(log, id - 1);
     if evidenceKind(kind) { change = id; }
-    if kind == 7 || kind == 14 { policy = id; }
+    if kind == 7 || kind == 14 || kind == 16 { policy = id; }
     push(log, kind);
     push(log, data);
     push(log, outer);
@@ -255,8 +261,7 @@ fn relevant(name: Int, outer: Int, inner: Int) -> Bool {
     return name == outer || (inner != 0 && name == inner);
 }
 
-// Lesson scope is historical evidence too. Only authorized, single-stage
-// primitive lessons enter it. A discovery can never support itself.
+// Ambient discovery uses current single-name primitive lessons.
 fn scopeRevision(log: List, revision: Int) -> Int {
     if revision == 0 { return 0; }
     return get(log, slot(revision) + 78);
@@ -287,23 +292,216 @@ fn scopeAt(log: List, revision: Int, omit: Int) -> List {
     return ids;
 }
 
-fn lessonTag(log: List, id: Int) -> Int { return get(log, slot(id) + 6); }
-fn lessonOffset(log: List, id: Int) -> Int { return get(log, slot(id) + 7); }
+// A binding references earlier lessons in journal order. Each lesson
+// depends on every source considered, including rejected alternatives.
+// The graph points strictly backwards. Visit each ancestor at most once,
+// even if two procedures share most of their evidence.
+fn dependsOn(log: List, id: Int, name: Int) -> Bool {
+    if outerOf(log, id) == name { return true; }
+    if get(log, slot(id) + 10) == 0 { return false; }
+    let seen: List = list();
+    while size(seen) <= id { push(seen, 0); }
+    set(seen, id, 1);
+    while id > 0 {
+        if get(seen, id) == 1 {
+            if outerOf(log, id) == name { return true; }
+            let pos: Int = slot(id) + 10;
+            let end: Int = pos + 4;
+            while pos < end && get(log, pos) != 0 {
+                set(seen, get(log, pos), 1);
+                pos = pos + 1;
+            }
+        }
+        id = id - 1;
+    }
+    return false;
+}
+
+fn policyAt(log: List, name: Int, revision: Int) -> Int {
+    let i: Int = lastCatalog(log, revision);
+    while i > 0 {
+        if outerOf(log, i) == name { return i; }
+        i = lastCatalog(log, i - 1);
+    }
+    return 0;
+}
+
+fn bindingAt(log: List, name: Int, revision: Int) -> Int {
+    if revision == 0 || get(log, slot(revision) + 86) == 0 { return 0; }
+    let policy: Int = policyAt(log, name, revision);
+    if policy != 0 && event(log, policy) == 16 && detail(log, policy) > 0 { return policy; }
+    return 0;
+}
+
+fn scopeFor(log: List, binding: Int, revision: Int, omit: Int) -> List {
+    if binding == 0 { return scopeAt(log, revision, omit); }
+    let ids: List = list();
+    while size(ids) < detail(log, binding) {
+        push(ids, get(log, slot(binding) + 79 + size(ids)));
+    }
+    return ids;
+}
+
+fn expiredIds(log: List, ids: List, revision: Int, omit: Int) -> List {
+    let expired: List = list();
+    let i: Int = 0;
+    while i < size(ids) {
+        let id: Int = get(ids, i);
+        let end: Int = get(log, slot(id) + 77);
+        if (end > 0 && end <= revision) || (omit != 0 && dependsOn(log, id, outerOf(log, omit))) {
+            push(expired, id);
+        }
+        i = i + 1;
+    }
+    return expired;
+}
+
+// Bind the set of possible sources, never the order of execution. A
+// frozen search must remain complete. Reject ambiguous names, cycles
+// and any set whose longest ordered pair exceeds eight primitive steps.
+fn selectScope(log: List, data: Text) -> Int {
+    let space: Int = separator(data, 32);
+    if space == len(data) { fail("Expected a discovery scope."); }
+    let name: Int = nameId(slice(data, 0, space));
+    if catalogFor(log, name) != 3 { fail("Scope requires a discovery subject."); }
+    let args: Text = slice(data, space + 1, len(data));
+    if args == "auto" {
+        if bindingAt(log, name, logSize(log)) == 0 { fail("Scope is already automatic."); }
+        return appendEvent(log, 16, 0, name, 0, 0);
+    }
+    let saved: Bool = args == "saved";
+    let ids: List = list();
+    let id: Int = 0;
+    let more: Bool = true;
+    while more {
+        let prior: Int = id;
+        if saved {
+            id = id + 1;
+            more = id < logSize(log);
+        } else {
+            space = separator(args, 32);
+            id = reference(log, slice(args, 0, space));
+            if id <= prior { fail("Expected increasing lesson IDs."); }
+            more = space < len(args);
+            if more { args = slice(args, space + 1, len(args)); }
+        }
+        if event(log, id) == 11 && get(log, slot(id) + 8) > 0 &&
+           get(log, slot(id) + 77) == 0 && outerOf(log, id) != name {
+            let i: Int = 0;
+            while i < size(ids) && outerOf(log, get(ids, i)) != outerOf(log, id) { i = i + 1; }
+            if i < size(ids) {
+                if !saved { fail("Expected distinct lesson names."); }
+            } else {
+                if size(ids) == 4 { fail("Scope exceeds four names."); }
+                if dependsOn(log, id, name) { fail("A discovery cannot depend on itself."); }
+                let j: Int = 0;
+                while j < size(ids) {
+                    if get(log, slot(id) + 8) + get(log, slot(get(ids, j)) + 8) > 8 {
+                        fail("A candidate exceeds eight steps.");
+                    }
+                    j = j + 1;
+                }
+                push(ids, id);
+            }
+        } else {
+            if !saved { fail("Expected a current scalar lesson for a different name."); }
+        }
+    }
+    if size(ids) < 2 { fail("Expected at least two eligible lessons."); }
+    let binding: Int = appendEvent(log, 16, size(ids), name, 0, 0);
+    let i: Int = 0;
+    while i < size(ids) {
+        set(log, slot(binding) + 79 + i, get(ids, i));
+        i = i + 1;
+    }
+    return binding;
+}
+
+// The tree remains the proof. Cache its leaves once in execution order
+// so fitting repeated observations never walks ancestry or allocates.
+fn cacheSteps(log: List, id: Int) -> Int {
+    let base: Int = slot(id);
+    let tag: Int = get(log, base + 6);
+    let param: Int = get(log, base + 7);
+    let dest: Int = base + 14;
+    if tag >= 0 {
+        set(log, dest, tag);
+        return set(log, dest + 1, param);
+    }
+    let side: Int = 0;
+    while side < 2 {
+        let src: Int = slot(-tag);
+        if side == 1 { src = slot(param); }
+        let end: Int = src + 14 + 2 * get(log, src + 8);
+        src = src + 14;
+        while src < end {
+            set(log, dest, get(log, src));
+            src = src + 1;
+            dest = dest + 1;
+        }
+        side = side + 1;
+    }
+    return 0;
+}
+
+// Fitting, prediction, experiments and receipts use exactly the same
+// sequence. Test each input before evaluating its leaf. A final output
+// may exceed 999, but 2000000 is outside all possible leaf outputs.
+fn runLesson(log: List, id: Int, x: Int, emit: Bool) -> Int {
+    let pos: Int = slot(id);
+    let end: Int = pos + 14 + 2 * get(log, pos + 8);
+    pos = pos + 14;
+    while pos < end {
+        if x < 0 || x > 999 { return 2000000; }
+        x = evaluate(get(log, pos), get(log, pos + 1), x);
+        if emit { write(","); write(str(x)); }
+        pos = pos + 2;
+    }
+    return x;
+}
+
 fn lessonValue(log: List, id: Int, x: Int) -> Int {
-    return evaluate(lessonTag(log, id), lessonOffset(log, id), x);
+    // Cache just a value of this immutable function. Reusing it never
+    // carries the old permissions, which are checked at the call site.
+    if x < 0 || x > 999 { return 2000000; }
+    let pos: Int = slot(id) + 30;
+    if get(log, pos) == x + 1 { return get(log, pos + 1); }
+    let value: Int = runLesson(log, id, x, false);
+    set(log, pos, x + 1);
+    set(log, pos + 1, value);
+    return value;
+}
+
+fn writePair(log: List, first: Int, second: Int, x: Int) -> Int {
+    let mid: Int = lessonValue(log, first, x);
+    write(str(first));
+    write(",");
+    write(str(second));
+    write(",");
+    if mid != 2000000 { write(str(mid)); }
+    write(",");
+    if mid >= 0 && mid <= 999 {
+        let y: Int = lessonValue(log, second, mid);
+        if y != 2000000 { write(str(y)); }
+    }
+    if get(log, slot(first) + 8) + get(log, slot(second) + 8) > 2 {
+        runLesson(log, first, x, true);
+        if mid >= 0 && mid <= 999 { runLesson(log, second, mid, true); }
+    }
+    return 0;
 }
 
 // Keep one representative per name until its evidence changes. The live
 // flag is only for building the next scope. Past scopes and the parameters
 // captured on lesson rows remain immutable, even after withdrawal.
-fn indexLessons(log: List, id: Int) -> Int {
+fn indexPrimitives(log: List, id: Int) -> Int {
     let prev: Int = scopeRevision(log, id - 1);
     let start: Int = slot(id);
     set(log, start + 78, prev);
     let kind: Int = event(log, id);
     let name: Int = outerOf(log, id);
     let learn: Bool = kind == 11 && name != 0 && innerOf(log, id) == 0 && catalogFor(log, name) != 3;
-    if !learn && (prev == 0 || !evidenceKind(kind) || (name == 0 && kind != 8)) { return 0; }
+    if kind == 16 || (!learn && (prev == 0 || !evidenceKind(kind) || (name == 0 && kind != 8))) { return 0; }
     let changed: Bool = false;
     let i: Int = 1;
     let count: Int = 0;
@@ -322,11 +520,6 @@ fn indexLessons(log: List, id: Int) -> Int {
         i = i + 1;
     }
     if learn {
-        // usePrediction already checked uniqueness and current authority.
-        let model: Int = slot(versionAt(log, name, id)) + 6;
-        if get(log, model) != 1 || get(log, model + 1) != 1 { fail("Missing lesson model."); }
-        set(log, start + 6, get(log, model + 2));
-        set(log, start + 7, get(log, model + 3));
         set(log, start + 84, 1);
         if count < 5 { set(log, start + 79 + count, id); }
         changed = true;
@@ -335,13 +528,109 @@ fn indexLessons(log: List, id: Int) -> Int {
     return 0;
 }
 
-fn searches(log: List, revision: Int, outer: Int, inner: Int) -> Bool {
-    return outer != 0 && (catalogAt(log, outer, revision) == 3 ||
-        (inner != 0 && catalogAt(log, inner, revision) == 3));
+// Store the unique executable rule and its proof dependencies separately.
+// An unused rival is still part of the reason a lesson was unique.
+fn captureLesson(log: List, id: Int, name: Int) -> Int {
+    let start: Int = slot(id);
+    let model: Int = slot(versionAt(log, name, id)) + 6;
+    if get(log, model) != 1 || get(log, model + 1) != 1 { fail("Missing lesson model."); }
+    let tag: Int = get(log, model + 2);
+    let param: Int = get(log, model + 3);
+    set(log, start + 6, tag);
+    set(log, start + 7, param);
+    let length: Int = 1;
+    if tag < 0 { length = get(log, slot(-tag) + 8) + get(log, slot(param) + 8); }
+    set(log, start + 8, length);
+    cacheSteps(log, id);
+    if catalogFor(log, name) == 3 {
+        let binding: Int = bindingAt(log, name, id);
+        let ids: List = scopeFor(log, binding, id, 0);
+        if binding == 0 { set(log, start + 9, 1); }
+        let i: Int = 0;
+        while i < size(ids) {
+            set(log, start + 10 + i, get(ids, i));
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+// Expire each lesson exactly once, in creation order. All dependencies
+// are older, so one forward pass suffices at any depth, including when
+// several branches share an ancestor. Keep dates for historical replay.
+fn indexLessons(log: List, id: Int) -> Int {
+    let start: Int = slot(id);
+    let kind: Int = event(log, id);
+    let name: Int = outerOf(log, id);
+    let stamp: Int = 0;
+    let first: Int = 0;
+    if id > 1 {
+        stamp = get(log, slot(id - 1) + 86);
+        first = get(log, slot(id - 1) + 87);
+    }
+    if kind == 16 { stamp = id; }
+    set(log, start + 86, stamp);
+    if kind == 11 && name != 0 && innerOf(log, id) == 0 {
+        if first == 0 { first = id; }
+        // The current lesson has not yet entered the ambient scope.
+        set(log, start + 78, scopeRevision(log, id - 1));
+        captureLesson(log, id, name);
+    }
+    set(log, start + 87, first);
+    indexPrimitives(log, id);
+    let ambient: Bool = scopeRevision(log, id) == id;
+    if first == 0 || (!ambient && (!evidenceKind(kind) || (name == 0 && kind != 8))) { return 0; }
+    let i: Int = first;
+    while i < id {
+        let row: Int = slot(i);
+        if event(log, i) == 11 && get(log, row + 8) > 0 && get(log, row + 77) == 0 {
+            let lost: Bool = kind == 8 || (kind != 11 && outerOf(log, i) == name) ||
+                (ambient && get(log, row + 9) == 1);
+            let pos: Int = row + 10;
+            while !lost && pos < row + 14 && get(log, pos) != 0 {
+                lost = get(log, slot(get(log, pos)) + 77) == id;
+                pos = pos + 1;
+            }
+            if lost {
+                set(log, row + 77, id);
+                if stamp != 0 { set(log, start + 86, id); }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A pinned search ignores new unrelated lessons. A change to any
+// pinned source invalidates the cached model at the exact event of loss.
+fn scopeKey(log: List, name: Int, revision: Int) -> Int {
+    let binding: Int = bindingAt(log, name, revision);
+    if binding == 0 { return scopeRevision(log, revision); }
+    let key: Int = binding;
+    let pos: Int = slot(binding) + 79;
+    let end: Int = pos + detail(log, binding);
+    while pos < end {
+        let loss: Int = get(log, slot(get(log, pos)) + 77);
+        if loss > key && loss <= revision { key = loss; }
+        pos = pos + 1;
+    }
+    return key;
+}
+
+fn scopeFloor(log: List, revision: Int, outer: Int, inner: Int) -> Int {
+    if outer == 0 { return 0; }
+    let floor: Int = 0;
+    if catalogAt(log, outer, revision) == 3 { floor = scopeKey(log, outer, revision); }
+    if inner != 0 && catalogAt(log, inner, revision) == 3 {
+        let key: Int = scopeKey(log, inner, revision);
+        if key > floor { floor = key; }
+    }
+    return floor;
 }
 
 fn scopeBarrier(log: List, id: Int, outer: Int, inner: Int) -> Bool {
-    return scopeRevision(log, id) == id && searches(log, id, outer, inner);
+    if scopeRevision(log, id) != id && get(log, slot(id) + 86) != id { return false; }
+    return scopeFloor(log, id, outer, inner) == id;
 }
 
 // Each question depends on all reports for the relations it reads. A
@@ -355,8 +644,8 @@ fn changesEvidence(log: List, i: Int, outer: Int, inner: Int) -> Bool {
 fn generation(log: List, outer: Int, inner: Int) -> Int {
     let n: Int = logSize(log);
     let floor: Int = 0;
-    if scopeRevision(log, n) != 0 && searches(log, n, outer, inner) {
-        floor = scopeRevision(log, n);
+    if scopeRevision(log, n) != 0 || (n > 0 && get(log, slot(n) + 86) != 0) {
+        floor = scopeFloor(log, n, outer, inner);
     }
     let i: Int = lastChange(log, n);
     while i > floor {
@@ -371,15 +660,14 @@ fn catalogFor(log: List, name: Int) -> Int {
 }
 
 fn catalogAt(log: List, name: Int, revision: Int) -> Int {
-    let i: Int = lastCatalog(log, revision);
-    while i > 0 {
-        if outerOf(log, i) == name { return detail(log, i); }
-        i = lastCatalog(log, i - 1);
-    }
-    return 1;
+    let i: Int = policyAt(log, name, revision);
+    if i == 0 { return 1; }
+    if event(log, i) == 16 { return 3; }
+    return detail(log, i);
 }
 
 fn numericMode(version: Int) -> Text {
+    if version == 4 { return "cycle-v1"; }
     if version == 3 { return "discovery-v1"; }
     if version == 2 { return "curve-v1"; }
     return "affine-v1";
@@ -416,9 +704,58 @@ fn decision(rules: List, rows: List, cube: Int) -> Int {
     return 2;
 }
 
-// A candidate is an executable pair (tag, intercept). The units digit
-// of tag is m in 0..9. The tens digit is q, zero in v1 and 0 or 1 in v2.
+// A cycle learns arbitrary values, not the shape of a wave. Each slot is
+// one base-10001 digit: zero for unknown, 1..10000 for readings 0..9999.
+// Four digits fit in a signed Int. Thus a learned cycle is the same size
+// as any other candidate, with no pointer to mutable observations.
+fn place(i: Int) -> Int {
+    if i == 0 { return 1; }
+    if i == 1 { return 10001; }
+    if i == 2 { return 100020001; }
+    return 1000300030001;
+}
+
+fn phase(pattern: Int, i: Int) -> Int {
+    return pattern / place(i) % 10001 - 1;
+}
+
+fn gap(tag: Int, pattern: Int) -> Int {
+    let i: Int = 0;
+    while i < tag - 18 {
+        if phase(pattern, i) < 0 { return i; }
+        i = i + 1;
+    }
+    return 4;
+}
+
+// Once all phases are known, the constant rule already explains a flat
+// pattern, and two copies of a length-two pattern have only one identity.
+fn redundant(tag: Int, pattern: Int) -> Bool {
+    let a: Int = phase(pattern, 0);
+    let b: Int = phase(pattern, 1);
+    if tag == 20 { return a == b; }
+    if tag == 21 { return a == b && a == phase(pattern, 2); }
+    return a == phase(pattern, 2) && b == phase(pattern, 3);
+}
+
+fn fillTrial(result: List, stage: Int, end: Int) -> Bool {
+    let i: Int = end - 2;
+    let best: Int = 4;
+    while i > stage + 2 && get(result, i) >= 20 {
+        let missing: Int = gap(get(result, i), get(result, i + 1));
+        if missing < best { best = missing; }
+        i = i - 2;
+    }
+    if best == 4 { return false; }
+    write(nameText(get(result, stage)));
+    write(cat(":", str(best)));
+    write(":fill");
+    return true;
+}
+
+// Tags 0..19 encode q*x*x + m*x + b. Tags 20..22 encode cycles.
 fn evaluate(tag: Int, intercept: Int, x: Int) -> Int {
+    if tag >= 20 { return phase(intercept, x % (tag - 18)); }
     return (tag / 10 * x + tag % 10) * x + intercept;
 }
 
@@ -442,6 +779,7 @@ fn runStage(log: List, model: List, name: Int, x: Int, result: List) -> Int {
             let mid: Int = lessonValue(log, -tag, x);
             if mid < 0 || mid > 999 { code = 5; } else {
                 value = lessonValue(log, intercept, mid);
+                if value == 2000000 { code = 5; }
             }
         } else {
             value = evaluate(tag, intercept, x);
@@ -449,7 +787,7 @@ fn runStage(log: List, model: List, name: Int, x: Int, result: List) -> Int {
         if i == 2 {
             set(result, 1, value);
         } else {
-            if code != 5 && get(result, 1) != value { code = 2; }
+            if code != 5 && code != 8 && get(result, 1) != value { code = 2; }
         }
         i = i + 2;
     }
@@ -471,28 +809,43 @@ fn writeStages(log: List, result: List, omit: Int) -> Int {
         let sep: Text = "";
         while i < end && get(result, i) >= 0 {
             write(sep);
-            write(str(get(result, i)));
-            write(",");
-            write(str(get(result, i + 1)));
+            let tag: Int = get(result, i);
+            let param: Int = get(result, i + 1);
+            write(str(tag));
+            if tag < 20 {
+                write(",");
+                write(str(param));
+            } else {
+                let index: Int = 0;
+                while index < tag - 18 {
+                    let y: Int = phase(param, index);
+                    write(",");
+                    if y >= 0 { write(str(y)); }
+                    index = index + 1;
+                }
+            }
             i = i + 2;
             sep = "/";
         }
         if catalogFor(log, name) == 3 {
             write(":");
-            writeIds(scopeAt(log, logSize(log), omit));
+            let binding: Int = bindingAt(log, name, logSize(log));
+            let ids: List = scopeFor(log, binding, logSize(log), omit);
+            writeIds(ids);
             write(":");
             sep = "";
             while i < end {
                 let first: Int = -get(result, i);
                 let second: Int = get(result, i + 1);
-                let mid: Int = lessonValue(log, first, x);
                 write(sep);
-                write(cat(str(first), ","));
-                write(cat(str(second), ","));
-                write(cat(str(mid), ","));
-                if mid >= 0 && mid <= 999 { write(str(lessonValue(log, second, mid))); }
+                writePair(log, first, second, x);
                 i = i + 2;
                 sep = "/";
+            }
+            if binding != 0 {
+                write(cat(":", str(binding)));
+                write(":");
+                writeIds(expiredIds(log, ids, logSize(log), omit));
             }
         }
     }
@@ -550,6 +903,7 @@ fn separate(log: List, result: List, stage: Int) -> Bool {
                     if first < 0 { first = mid; }
                     if other < 0 && mid != first { other = mid; }
                     y = lessonValue(log, param, mid);
+                    if y == 2000000 { valid = false; }
                 }
             }
             if y >= 0 && y <= 9999 {
@@ -587,10 +941,13 @@ fn challenge(log: List, result: List) -> Int {
     while stage < size(result) {
         let first: Int = stage + 3;
         let end: Int = first + 2 * get(result, stage + 2);
-        let discovery: Bool = catalogFor(log, get(result, stage)) == 3;
-        if discovery && separate(log, result, stage) { return 0; }
+        let version: Int = catalogFor(log, get(result, stage));
+        if version == 4 && fillTrial(result, stage, end) { return 0; }
+        // Cycles may decrease. Search the common domain just as for
+        // procedures, which themselves can now contain cycle lessons.
+        if version >= 3 && separate(log, result, stage) { return 0; }
         stage = end;
-        if !discovery && end - first >= 4 {
+        if version < 3 && end - first >= 4 {
             let x: Int = firstTrial(result, first, end);
             while x <= 999 {
                 let a: Int = -1;
@@ -655,6 +1012,15 @@ fn numericSeed(log: List, id: Int, version: Int, scope: List) -> List {
         push(model, y - evaluate(tag, 0, x));
         tag = tag + 1;
     }
+    if version == 4 {
+        set(model, 0, 8);
+        set(model, 1, 23);
+        while tag < 23 {
+            push(model, tag);
+            push(model, (y + 1) * place(x % (tag - 18)));
+            tag = tag + 1;
+        }
+    }
     let a: Int = 0;
     while a < size(scope) {
         let b: Int = 0;
@@ -694,14 +1060,28 @@ fn refine(rows: List, log: List, prior: List, id: Int, version: Int) -> List {
         let rule: Int = get(prior, i);
         let keep: Bool = false;
         i = i + 1;
+        let param: Int = 0;
         if kind < 4 {
             keep = floats(rule, rows, kind) == (y == 1);
         } else {
-            keep = fits(log, rule, get(prior, i), kind, x, y);
+            param = get(prior, i);
+            if rule < 20 {
+                keep = fits(log, rule, param, kind, x, y);
+            } else {
+                let index: Int = x % (rule - 18);
+                let known: Int = phase(param, index);
+                if known < 0 { param = param + (y + 1) * place(index); }
+                keep = known < 0 || known == y;
+                if keep {
+                    if gap(rule, param) != 4 { set(model, 0, 8); } else {
+                        keep = !redundant(rule, param);
+                    }
+                }
+            }
         }
         if keep {
             push(model, rule);
-            if kind >= 4 { push(model, get(prior, i)); }
+            if kind >= 4 { push(model, param); }
             set(model, 1, get(model, 1) + 1);
         }
         if kind >= 4 { i = i + 1; }
@@ -715,7 +1095,12 @@ fn refine(rows: List, log: List, prior: List, id: Int, version: Int) -> List {
 fn rebuild(rows: List, log: List, name: Int, version: Int, revision: Int, omit: Int) -> List {
     let model: List = initialModel(name, version);
     if version == 3 {
-        let scope: List = scopeAt(log, revision, omit);
+        let binding: Int = bindingAt(log, name, revision);
+        let scope: List = scopeFor(log, binding, revision, omit);
+        if binding != 0 && size(expiredIds(log, scope, revision, omit)) > 0 {
+            set(model, 0, 7);
+            return model;
+        }
         if size(scope) > 4 { set(model, 0, 6); return model; }
         // A trace can precede the first endpoint. Find an anchor before
         // checking all the reports, including any earlier first steps.
@@ -770,7 +1155,7 @@ fn modelAt(rows: List, log: List, name: Int, revision: Int, omit: Int) -> List {
     if id == 0 { return initialModel(name, 1); }
     let version: Int = catalogAt(log, name, revision);
     let key: Int = 0;
-    if version == 3 { key = scopeRevision(log, revision); }
+    if version == 3 { key = scopeKey(log, name, revision); }
     if omit != 0 && (version == 3 || name == outerOf(log, omit)) {
         return rebuild(rows, log, name, version, revision, omit);
     }
@@ -785,7 +1170,7 @@ fn modelAt(rows: List, log: List, name: Int, revision: Int, omit: Int) -> List {
             let code: Int = get(log, slot(prev) + 6);
             // A missing discovery model may already have traces. A search
             // over budget must stay withheld until its scope changes.
-            if code != 0 && (version != 3 || (code != 4 && code != 6)) {
+            if code != 0 && (version != 3 || (code != 4 && code != 6 && code != 7)) {
                 model = refine(rows, log, copyModel(log, name, slot(prev) + 6), id, version);
             }
         }
@@ -871,6 +1256,8 @@ fn verdict(code: Int) -> Text {
     if code == 4 { return "missing"; }
     if code == 5 { return "range"; }
     if code == 6 { return "limit"; }
+    if code == 7 { return "expired"; }
+    if code == 8 { return "partial"; }
     fail("Unknown decision.");
     return "";
 }
@@ -1018,9 +1405,9 @@ fn cubeWitness(rows: List, log: List, cube: Int, lesson: Bool) -> List {
 fn markStage(log: List, marked: List, result: List, stage: Int, lesson: Bool) -> Int {
     let name: Int = get(result, stage);
     let x: Int = get(result, stage + 1);
-    // For v3 keep the full supporting observations. A direct observation
-    // alone cannot rule out a rival that follows a different procedure.
-    if catalogFor(log, name) == 3 {
+    // Discovery and cycles retain all observations. A direct observation
+    // cannot establish a full pattern or rule out a rival procedure.
+    if catalogFor(log, name) >= 3 {
         let n: Int = 1;
         while n <= logSize(log) {
             if outerOf(log, n) == name && active(log, n) { set(marked, n, 1); }
@@ -1120,7 +1507,7 @@ fn continuity(rows: List, log: List, cube: Int, id: Int) -> List {
     while i <= logSize(log) && point == 0 {
         if changesEvidence(log, i, outer, inner) {
             let kind: Int = event(log, i);
-            if kind == 7 || kind == 8 || kind == 14 || scopeBarrier(log, i, outer, inner) {
+            if kind == 7 || kind == 8 || kind == 14 || kind == 16 || scopeBarrier(log, i, outer, inner) {
                 point = i;
             } else {
                 // Each evidence revision changes exactly one relation.
@@ -1335,6 +1722,7 @@ fn replayLine(rows: List, log: List, cube: Int, line: Text, engine: Bool) -> Int
         return predict(log, rows, cube, outerOf(log, prior), innerOf(log, prior), inputOf(log, prior));
     }
     if engine && (op == "teach" || op == "trace") { return teach(log, data, op == "trace"); }
+    if engine && op == "scope" { return selectScope(log, data); }
     if engine && op == "correct" { return correct(log, data); }
     if engine && op == "predict" {
         let q: List = question(data);
@@ -1358,6 +1746,7 @@ fn replayLine(rows: List, log: List, cube: Int, line: Text, engine: Bool) -> Int
         if data == "v1" { version = 1; }
         if data == "v2" { version = 2; }
         if name != 0 && data == "v3" { version = 3; }
+        if name != 0 && data == "v4" { version = 4; }
         if name != 0 && catalogFor(log, name) == 3 && version != 3 {
             let i: Int = 1;
             while i <= logSize(log) {
@@ -1406,14 +1795,19 @@ fn replayLine(rows: List, log: List, cube: Int, line: Text, engine: Bool) -> Int
 fn usesSource(rows: List, log: List, cube: Int, source: Int, name: Int) -> Bool {
     let outer: Int = outerOf(log, source);
     if outer == 0 || name == 0 { return false; }
-    let scope: List = scopeAt(log, logSize(log), 0);
-    let i: Int = 0;
-    while i < size(scope) && outerOf(log, get(scope, i)) != name { i = i + 1; }
-    if i == size(scope) { return false; }
     let result: List = decide(rows, log, cube, outer, innerOf(log, source), inputOf(log, source));
     let stage: Int = 4;
     while stage < size(result) {
-        if catalogFor(log, get(result, stage)) == 3 { return true; }
+        let subject: Int = get(result, stage);
+        if catalogFor(log, subject) == 3 {
+            let ids: List = scopeFor(log, bindingAt(log, subject, logSize(log)), logSize(log), 0);
+            let i: Int = 0;
+            while i < size(ids) {
+                let id: Int = get(ids, i);
+                if get(log, slot(id) + 77) == 0 && dependsOn(log, id, name) { return true; }
+                i = i + 1;
+            }
+        }
         stage = stage + 3 + 2 * get(result, stage + 2);
     }
     return false;

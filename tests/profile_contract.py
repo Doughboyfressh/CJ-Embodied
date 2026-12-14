@@ -50,6 +50,19 @@ REQUESTS = [
     ("catalog units v2", "catalog units v2"),
     ("catalog units v3", "catalog units v3"),
     ("trace units 0 1", "trace units 0 1"),
+    *[(req, cmd) for m, name in enumerate("abcd", 1) for req, cmd in (
+        (f"teach {name} 0 0", f"teach {name} 0 0"),
+        (f"teach {name} 1 {m}", f"teach {name} 1 {m}"),
+        (f"predict {name} 1", f"predict {name} 1"),
+        (f"learn @:{21 + 4*m}", f"learn {21 + 4*m}"),
+    )],
+    ("scope units saved", "scope units saved"),
+    ("scope units @:26 @:30", "scope units 26 30"),
+    ("scope units @:26 @:30 @:34", "scope units 26 30 34"),
+    ("scope units @:26 @:30 @:34 @:38", "scope units 26 30 34 38"),
+    ("scope units auto", "scope units auto"),
+    ("catalog lamp v4", "catalog lamp v4"),
+    ("teach lamp 0 8", "teach lamp 0 8"),
 ]
 
 

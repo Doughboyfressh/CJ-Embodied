@@ -174,6 +174,22 @@ or `history` when a command needs an ID. The form is `PROFILE:N`. Numbers in
 The fixed question forms `ask "What is cost(4)?"` and
 `ask "What is cost(units(4))?"` resolve to the same requests as
 `ask cost 4` and `ask cost/units 4`. You can substitute other names and inputs.
+The same questions can use “What is cost of 4?” and “What is cost of units of 4?”
+
+After the [nested discovery](recursive.md) example, try these forms.
+
+| Question following `ask` | What CJ checks |
+|---|---|
+| `"Why did you predict 2401 for z of 3?"` | Find one saved prediction matching the name, input and actual saved value. Explain the calculation then and its status now. |
+| `"What would change without scale of 1 for z of 3?"` | Find one saved prediction for z(3) and one active final measurement of scale(1), following any corrections. Compare the actual and hypothetical outcomes. |
+| `"Why did you predict PROFILE:N?"` | Explain the exact saved prediction. |
+| `"What would change without PROFILE:M for PROFILE:N?"` | Probe prediction N without report M. |
+
+Named lookups require exactly one match for each reference. Use IDs if
+there are multiple records. A hypothetical question returns the actual
+`state` and `actual_answer` alongside `without` and its hypothetical
+`answer`. The lookup and replay happen under one lock. These questions
+cannot change a profile.
 
 For `ask`, the `answer` field contains an integer, `floats` or `sinks`. If CJ
 withholds an answer, the field is JSON `null` and `reply` explains why. For
@@ -203,9 +219,10 @@ following fields show what happened in between.
 | `permissions.lesson` | Each stage kept its original unique rule through the current revision. |
 | `permissions.act` | The original prediction is usable for an action now. This equals `usable`. |
 | `lost.answer`, `lost.lesson` | First event ID at which support failed, the prediction’s own ID if absent at creation, or `null` if uninterrupted. |
-| `support.answer`, `support.lesson` | Reports supporting the **current** answer or unique rules. Stream and ordinary numeric stages give a smallest set. Discovery stages include all active target reports for a fixed set of source lessons. An empty list means that use is unsupported. |
+| `support.answer`, `support.lesson` | Reports supporting the **current** answer or unique rules. Stream, affine and curve stages give a smallest set. Discovery and cycle stages retain all active target reports. An empty list means that use is unsupported. |
 | `sources`, `current_sources` | For discovery, `explain` and saved `ask` show the original and current lessons considered and their evidence IDs, including alternatives that failed. |
-| `challenge` | A suggested numeric test with a `name`, an `input` and two possible `outputs`, or `null` when none is available. |
+| `ancestry`, `current_ancestry` | For pinned discovery, follow the original and current lessons through all earlier dependencies. Each entry lists its evidence, the alternatives considered and the chosen steps. |
+| `challenge` | A suggested numeric test with a `name` and an `input`, or `null` when none is available. Separating tests include two possible `outputs`. A missing cycle position has `kind` set to `fill`. |
 
 The reports in `support` can change completely while an answer stays
 justified. Likewise, `state.learn` can become true even when the original
@@ -222,7 +239,8 @@ supports. The probe leaves the journal, clock, score and permissions unchanged.
 For a challenge, CJ checks numeric stages in evaluation order and suggests
 the smallest input at the first stage where two surviving rules predict
 different reportable outputs. At a discovery stage, every surviving
-procedure must also have a valid first step at that input. If no such
+procedure must also have valid intermediate inputs. For an incomplete
+cycle, CJ asks for the smallest input with an unobserved position. If no such
 final measurement separates the candidates, CJ can suggest a first-step
 measurement instead. A suggestion records no evidence. Record the actual
 result with `teach`, or with `trace` when `challenge.kind` is `first`.
@@ -241,7 +259,10 @@ using 1–64 ASCII letters, digits, dots, underscores or hyphens. Add
 | `correct OBSERVATION RESULT` | Replace one active report in a single event. Supply a new numeric Y for a named example or trace or `floats` or `sinks` for a stream report. |
 | `withdraw OBSERVATION` | Retire one active example, trace or stream report by ID. |
 | `catalog VERSION` | Switch the cube between rule sets `v1` and `v2`. |
-| `catalog NAME VERSION` | Choose `v1`, `v2` or `v3` for one numeric name. Withdraw active traces before leaving `v3`. |
+| `catalog NAME VERSION` | Choose `v1`, `v2`, `v3` or `v4` for one numeric name. Withdraw active traces before leaving `v3`. |
+| `scope NAME saved` | Pin the current set of two to four eligible lessons, including previous discoveries, for a `v3` target. |
+| `scope NAME ID ID [ID [ID]]` | Choose two to four specific current single-name lessons by increasing, profile-qualified IDs. Each needs a different name. CJ searches both orders. |
+| `scope NAME auto` | Release the pin and resume automatic discovery from current primitive lessons. |
 | `recover` | Start a new epoch. Retain the history and invalidate all earlier decisions. |
 | `predict [NAME X]` | Save a numeric or composed verdict, even if withheld. Omit both arguments for the cube. |
 | `renew PREDICTION` | Save a new prediction for the same question and input when `permissions.answer` remains true. |
@@ -271,10 +292,19 @@ an intercept for each candidate. CJ keeps only rules that match every
 active example for that name. A curved rule includes `"square": 1`.
 
 With `v3` (`discovery-v1`), CJ tests the same direct formulas alongside
-ordered pairs of saved lessons. Each step must come from a different
-current, single-name `v1` or `v2` lesson. One representative per name
-counts, in order of saving. A fifth name causes `limit` and withholds
-the answer. No discovered procedure can supply a step in another search.
+ordered pairs of saved lessons. Automatic discovery takes the earliest
+current single-name lesson for each `v1`, `v2` or `v4` name. A fifth name
+causes `limit` and withholds the answer.
+
+[Pin a set of lessons](recursive.md) to include a discovery as a step.
+The `binding` identifies the scope event. Nested pairs include a `path`
+of primitive results in execution order. Each candidate can expand to
+eight primitive steps per discovery stage. CJ rejects circular dependencies
+and oversized sets. A lost source, including a rejected alternative,
+blocks that scope with `expired` until you choose a new one. The stage
+lists the affected immediate IDs in `expired`. Later lessons cannot
+silently take their place. Changing the catalog clears the binding.
+Recovery leaves the binding in place and invalidates its sources.
 
 Each discovery stage lists the lesson IDs in `scope` and surviving
 procedures in `pairs`. Each pair records `first`, `second`, `intermediate`
@@ -282,6 +312,13 @@ and `value`. If the intermediate falls outside 0–999, the final value
 is `null`. A trace rules out direct formulas and requires the first step
 to match. A final observation is still required. Use a profile whose
 relationships can sensibly be combined. CJ cannot check units.
+
+With `v4` (`cycle-v1`), CJ compares the direct formulas from `v2` with
+repeating sequences of length two, three and four. The readings supply
+each sequence's values. If any surviving sequence still has an unknown
+position, `partial` withholds the answer, even for a previously measured
+input. Use `teach` to fill the position. Once learned, a cycle is an
+ordinary numeric step eligible for discovery.
 
 For a composition, `state.catalog` lists the outer and inner catalogs in
 that order, for example `affine-v1/curve-v1` for `cost/area` when only
@@ -314,8 +351,9 @@ Earlier plans and lessons tied to those predictions stay stale.
 Renewal checks the entire interval since the prediction. A change to an
 intermediate value breaks continuity even if the final value is unchanged.
 A previously identified procedure must retain the same two lessons in
-the same order. Changing the set of eligible lessons breaks continuity
-for every question that uses discovery, including compositions. A relevant
+the same order. Changing the available primitive lessons breaks continuity
+for automatic discovery. A pinned search depends on the chosen IDs and
+their own dependencies. Every rebinding breaks continuity. A relevant
 catalog switch also breaks continuity. Recovery does the same for all topics.
 Switching back or restoring lost evidence cannot restore permission.
 If CJ originally withheld the answer or lost it even briefly, use `predict` to evaluate it anew.

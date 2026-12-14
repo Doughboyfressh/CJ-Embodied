@@ -211,16 +211,17 @@ Axiom indexes evidence changes, catalog switches and eligible lessons during rep
 Each subsequent question executes the most recent program for each
 subject. Building those versions has an initial cost.
 
-| History | Original (`67d1c02`) | Indexed (`68eb594`) | With discovery support |
-|---|---:|---:|---:|
-| Four observations and one composed prediction | 16,935 | 25,282 | 29,589 |
-| Four observations and 252 composed predictions | 10,830,768 | 3,070,916 | 3,517,736 |
+| History | Original (`67d1c02`) | Indexed (`68eb594`) | Discovery (`1b31a33`) | Nested discovery and cycles |
+|---|---:|---:|---:|---:|
+| Four observations and one composed prediction | 16,935 | 25,282 | 29,589 | 31,573 |
+| Four observations and 252 composed predictions | 10,830,768 | 3,070,916 | 3,517,736 | 3,603,052 |
 
-Even when discovery is off, the larger journal rows and extra checks
-increase the full replay cost by about 15% over `68eb594`. The same
-history still costs about 68% fewer guest steps than on `67d1c02`. These counts cover one Fabric replay per row, including output
+The new checks increased guest steps by 6.7% on the short example and
+2.4% on the full journal compared with `1b31a33`. The full journal still
+costs about 67% fewer guest steps than on `67d1c02`.
+These counts cover one Fabric replay per row, including output
 of every receipt. They exclude profile I/O, compilation, native verification
-and process startup. All three versions produced byte-identical receipts on
+and process startup. All four versions produced byte-identical receipts on
 these workloads. To reproduce the comparison in a checkout with history,
 run the following after `./origin.sh build`.
 
@@ -231,6 +232,7 @@ run the following after `./origin.sh build`.
     trap 'rm -rf "$work"' EXIT
     git show 67d1c02:cj/axiom.ori | build/originc --fabric > "$work/before.fab"
     git show 68eb594:cj/axiom.ori | build/originc --fabric > "$work/indexed.fab"
+    git show 1b31a33:cj/axiom.ori | build/originc --fabric > "$work/discovery.fab"
     build/originc --fabric < cj/axiom.ori > "$work/after.fab"
     for n in 1 252; do
         printf '%s\n' 'teach units 0 1' 'teach units 2 5' \
@@ -240,24 +242,33 @@ run the following after `./origin.sh build`.
             echo 'predict cost/units 4' >> "$work/commands"
             i=$((i+1))
         done
-        for version in before indexed after; do
+        for version in before indexed discovery after; do
             echo "Prediction count $n, $version"
             FABRIC_STATS=1 build/fabric "$work/$version.fab" --engine \
                 < "$work/commands" > "$work/$version.out"
         done
         cmp "$work/before.out" "$work/indexed.out"
+        cmp "$work/before.out" "$work/discovery.out"
         cmp "$work/before.out" "$work/after.out"
     done
 )
 ```
 
-Two capacity tests replay and audit 256 events under the default
-100 million guest steps. Both renew saved predictions after many updates.
+Three capacity tests replay and audit 256 events under the default
+100 million guest steps. Each renews saved predictions after many updates.
 
 | Test | Predictions renewed | Updates | Candidates per stage | Guest steps |
 |---|---:|---:|---:|---:|
-| [Two curve stages](../tests/reasoning_oracle.py) | 63 | 126 | 20 | 29,791,630 |
-| [Two discovery stages](../tests/discovery_oracle.py) | 46 | 144 | 32 | 45,719,733 |
+| [Two curve stages](../tests/reasoning_oracle.py) | 63 | 126 | 20 | 32,200,738 |
+| [Two discovery stages](../tests/discovery_oracle.py) | 46 | 144 | 32 | 46,590,221 |
+| [Two nested stages](../tests/recursive_oracle.py) | 32 | 140 | 12 eight-step procedures | 32,813,861 |
+
+A [separate test](../tests/recursive_oracle.py) changes the last of 105
+measurements 104 times, repeatedly losing and restoring 12 eight-step
+procedures. A first implementation traversed the full lesson tree on every
+comparison and needed 135,856,621 steps with a higher test budget. Expanding
+each lesson once and reusing the last evaluation of each immutable lesson
+reduced the same replay to 51,796,568 steps with identical receipts.
 
 These measurements describe the specified histories. Other combinations
 of evidence, omissions and queries can cost more.

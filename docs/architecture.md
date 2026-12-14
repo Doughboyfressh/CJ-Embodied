@@ -18,17 +18,36 @@ and natively. The two executions must agree byte for byte.
 
 An observation belongs to one subject. In memory, its journal row has room
 for an executable version of that subject’s rules. A stream rule has an ID.
-A numeric candidate occupies two integers. For a direct formula these
-encode its shape, slope and intercept. For a procedure they are the
-negated first lesson ID and the second lesson ID. Axiom runs both kinds
-of candidate from the same list and records every surviving alternative
-in the receipt, including alternatives that disagree.
+A numeric candidate occupies two integers. For a direct formula they
+encode its shape, slope and intercept. For a cycle they hold the period
+tag and up to four observed values. For a procedure they are the negated
+first lesson ID and the second lesson ID. The receipt records every
+surviving alternative, including alternatives that disagree.
 
-Each saved primitive lesson captures its authorized formula. An index
-tracks the earliest current lesson for each distinct numeric name. Its
-revision and the revision of the target observations together identify a
-discovery model. A saved discovery or a composed lesson can be applied,
-but cannot reenter that index. This keeps the search acyclic.
+Automatic discovery indexes the earliest current primitive lesson for
+each numeric name. Its revision and the revision of the target observations
+together identify a discovery model. [Pinned discovery](recursive.md)
+binds two to four current scalar lessons, which can include other
+discoveries. Every source must predate its binding. Axiom also checks
+that the proposed sources do not depend on the target name.
+
+There are two different questions about a saved procedure.
+
+- **How did it run?** The winning pair determines the ordered execution
+  path. During replay, Axiom expands it to at most eight primitive
+  operations and checks every intermediate input. Each immutable lesson
+  can reuse its last computed value. This cache never grants permissions.
+- **Why was it accepted?** Every considered lesson is a dependency, even
+  one whose order failed. One chronological pass propagates a lost
+  observation through shared ancestors and records the first retirement
+  date of each affected lesson. An expired pinned set cannot shrink to
+  make a different answer look certain.
+
+A cycle candidate groups observations by input modulo its period. A
+disagreement eliminates that period. An unknown position prompts a
+measurement. A complete repeating pattern that duplicates a constant
+or shorter cycle adds no independent alternative. Cycle values can
+decrease, so separating experiments scan the common input domain.
 
 A discovery starts from the first active final measurement. It tests all
 20 direct formulas and both orders of each pair of eligible lessons.
@@ -60,7 +79,7 @@ use the lesson IDs and retirement dates in effect at the requested revision.
 | Can CJ still justify this saved answer? | Every step kept giving the same supported result through every relevant revision. |
 | Has the original lesson held throughout? | Every step kept exactly the same unique rule. |
 | Can the old plan run? | Its source is current and usable and the plan is unspent. |
-| What evidence would suffice today? | Stream and ordinary numeric stages give a smallest supporting set. Discovery stages retain all target observations and identify the source lessons separately. |
+| What evidence would suffice today? | Stream and ordinary numeric stages give a smallest supporting set. Discovery and cycle stages retain all target observations. Discovery identifies the source lessons separately. |
 
 For example, if an extra example confirms the same rule, the answer
 and rule can both survive while the plan expires. An explicit renewal can
@@ -71,6 +90,8 @@ the command line. The [independent oracle](../tests/reasoning_oracle.py)
 enumerates rival rules and subsets of reports on small cases. The
 [discovery tests](../tests/discovery_oracle.py) independently enumerate
 ordered pairs and check revisions, omitted evidence and competing tests.
+Separate checks cover [recursive procedures](../tests/recursive_oracle.py)
+and [cycle identification](../tests/cycle_oracle.py).
 
 The durable profile contains the commands and their receipts. Each cold
 request rebuilds the in-memory versions and checks every saved receipt.
