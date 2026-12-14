@@ -110,15 +110,18 @@ fn outcome(id: Int, result: Bool) -> Text {
 // Slots 72..74 memoize prediction continuity. Slots 75..77 index the last
 // evidence change, last catalog change and retirement event. Slot 78
 // links to the current lesson scope, with up to five IDs at 79..83 (the
-// fifth signals overflow). Slot 72 of a scope records induction mode.
+// fifth signals overflow). Slot 72 of a scope selects pairs (0), regions
+// (1) or operator invention (2).
 // Slot 84 marks the primitive representative. 85 keys cached models.
 // 86 tracks binding or retirement events since the first binding, 87
 // the first scalar lesson. Lessons store the executable node at 6..7,
 // leaf count at 8, ambient dependency at 9, worst-case cost at 32,
 // flattened steps at 14..29, a one-input cache at 30..31 and retirement
-// date at 77. The journal order is a topological ordering.
+// date at 77. A learned selector has its bitset at 33..52.
+// The journal order is a topological ordering.
 // Slots 88..95 hold pinned or learned source IDs. For observations,
-// slot 90 links ordered inputs and 91..92 cache a matching lesson mask.
+// slot 90 links ordered inputs. Slots 91..93 cache a binding ID, the
+// mask of matching lessons and the corresponding selector signals.
 // Row one reserves 88..89 for the head and processed prefix of this index.
 // These derived slots are rebuilt from events, never trusted from disk.
 fn rowWidth() -> Int { return 96; }
@@ -382,7 +385,10 @@ fn selectScope(log: List, data: Text) -> Int {
         if bindingAt(log, name, logSize(log)) == 0 { fail("Scope is already automatic."); }
         return appendEvent(log, 16, 0, name, 0, 0);
     }
-    let infer: Bool = args == "induce";
+    let invent: Bool = args == "invent";
+    let infer: Bool = args == "induce" || invent;
+    let largest: Int = 0;
+    let predicates: Int = 0;
     if infer && hasTrace(log, name) { fail("Withdraw traces before induction."); }
     let saved: Bool = args == "saved" || infer;
     let ids: List = list();
@@ -409,7 +415,10 @@ fn selectScope(log: List, data: Text) -> Int {
             } else {
                 if infer {
                     if size(ids) == 8 { fail("Induction exceeds eight names."); }
-                    if get(log, slot(id) + 32) >= 8 { fail("Induced branch exceeds eight steps."); }
+                    let cost: Int = get(log, slot(id) + 32);
+                    if cost > largest { largest = cost; }
+                    if invent && predicates < 2 && hasSelector(log, id) { predicates = predicates + 1; }
+                    if largest + predicates >= 8 { fail("Induced branch exceeds eight steps."); }
                 } else {
                     if size(ids) == 4 { fail("Scope exceeds four names."); }
                 }
@@ -430,6 +439,7 @@ fn selectScope(log: List, data: Text) -> Int {
     if size(ids) < 2 { fail("Expected at least two eligible lessons."); }
     let binding: Int = appendEvent(log, 16, size(ids), name, 0, 0);
     if infer { set(log, slot(binding) + 72, 1); }
+    if invent { set(log, slot(binding) + 72, 2); }
     let i: Int = 0;
     while i < size(ids) {
         set(log, slot(binding) + 88 + i, get(ids, i));
@@ -489,6 +499,144 @@ fn writeRoute(log: List, tag: Int, param: Int, x: Int) -> Int {
     return 0;
 }
 
+// A selector is a second use for a learned scalar. A prior conditional
+// signals departure from its first lesson. An invented operator signals
+// its alternate branch, irrespective of what either branch computes.
+// Three base-257 digits suffice for routes. Four identify an operator:
+// default, alternate, first test, second test. The low five parameter
+// bits hold a truth table and readiness. Higher digits encode exceptions
+// as x+1 in base 1001, so even a literal exception at zero survives.
+fn inventing(log: List, binding: Int) -> Bool {
+    return binding != 0 && get(log, slot(binding) + 72) == 2;
+}
+
+fn hasSelector(log: List, id: Int) -> Bool {
+    let tag: Int = get(log, slot(id) + 6);
+    if tag >= 16974593 { return tag / 66049 % 257 != 0; }
+    return tag >= 66049 && tag / 257 % 257 != 0;
+}
+
+fn powerOfTwo(n: Int) -> Int {
+    let bit: Int = 1;
+    if n >= 32 { bit = 4294967296; n = n - 32; }
+    if n >= 16 { bit = bit * 65536; n = n - 16; }
+    if n >= 8 { bit = bit * 256; n = n - 8; }
+    if n >= 4 { bit = bit * 16; n = n - 4; }
+    if n >= 2 { bit = bit * 4; n = n - 2; }
+    if n == 1 { bit = bit * 2; }
+    return bit;
+}
+
+fn selector(log: List, id: Int, x: Int) -> Int {
+    let row: Int = slot(id);
+    let tag: Int = get(log, row + 6);
+    if tag >= 16974593 {
+        return get(log, row + 33 + x / 50) / powerOfTwo(x % 50) % 2;
+    }
+    if choices(tag, get(log, row + 7), x) / 257 != tag / 66049 { return 1; }
+    return 0;
+}
+
+fn signal(log: List, tag: Int, param: Int, x: Int) -> Int {
+    let p: Int = tag / 257 % 257;
+    if p == 0 {
+        let points: Int = param / 32;
+        while points > 0 {
+            if points % 1001 == x + 1 { return 1; }
+            points = points / 1001;
+        }
+        return 0;
+    }
+    let cell: Int = selector(log, p, x);
+    if tag % 257 != 0 { cell = 2 * cell + selector(log, tag % 257, x); }
+    return param / 2 / powerOfTwo(cell) % 2;
+}
+
+fn branch(log: List, tag: Int, param: Int, x: Int) -> Int {
+    if signal(log, tag, param, x) == 1 { return tag / 66049 % 257; }
+    return tag / 16974593;
+}
+
+// A later search can ask about a prior decision without executing its
+// output functions. Compile only the predicate, never predicted values,
+// permissions or fabricated examples. Twenty 50-bit words cover 0..999.
+fn compileSelector(log: List, row: Int, tag: Int, param: Int) -> Int {
+    let start: Int = row + 33;
+    if tag % 66049 == 0 {
+        let points: Int = param / 32;
+        while points > 0 {
+            let x: Int = points % 1001 - 1;
+            let pos: Int = start + x / 50;
+            set(log, pos, get(log, pos) + powerOfTwo(x % 50));
+            points = points / 1001;
+        }
+        return 0;
+    }
+    // Identical tests and table imply the same predicate, even with
+    // different branch programs. Only the immutable bits are shared.
+    let prev: Int = row - rowWidth();
+    while prev >= 0 {
+        if get(log, prev) == 11 && get(log, prev + 6) >= 16974593 &&
+           get(log, prev + 6) % 66049 == tag % 66049 && get(log, prev + 7) == param {
+            let i: Int = 0;
+            while i < 20 {
+                set(log, start + i, get(log, prev + 33 + i));
+                i = i + 1;
+            }
+            return 0;
+        }
+        prev = prev - rowWidth();
+    }
+    let x: Int = 0;
+    while x < 1000 {
+        let word: Int = 0;
+        let bit: Int = 1;
+        let end: Int = x + 50;
+        while x < end {
+            word = word + signal(log, tag, param, x) * bit;
+            bit = 2 * bit;
+            x = x + 1;
+        }
+        set(log, start, word);
+        start = start + 1;
+    }
+    return 0;
+}
+
+fn alternatives(log: List, tag: Int, param: Int, x: Int) -> Int {
+    if tag >= 16974593 { return branch(log, tag, param, x) * 257; }
+    return choices(tag, param, x);
+}
+
+fn identified(tag: Int, param: Int) -> Bool {
+    if tag >= 16974593 { return param % 2 == 1; }
+    return settled(param);
+}
+
+fn writeOperator(log: List, tag: Int, param: Int, x: Int) -> Int {
+    write(str(tag / 16974593));
+    if tag / 66049 % 257 != 0 { write(cat(",", str(tag / 66049 % 257))); }
+    write(".");
+    if tag / 257 % 257 != 0 { write(str(tag / 257 % 257)); }
+    if tag % 257 != 0 { write(cat(",", str(tag % 257))); }
+    write(cat(".", str(param / 2 % 16)));
+    write(".");
+    let points: Int = param / 32;
+    let sep: Text = "";
+    while points > 0 {
+        write(cat(sep, str(points % 1001 - 1)));
+        points = points / 1001;
+        sep = ",";
+    }
+    let id: Int = branch(log, tag, param, x);
+    write(cat(".", str(param % 2)));
+    write(cat(".", str(id)));
+    write(".");
+    let y: Int = lessonValue(log, id, x);
+    if y != 2000000 { write(str(y)); }
+    return 0;
+}
+
 // The tree remains the proof. Cache its leaves once in execution order
 // so fitting repeated observations never walks ancestry or allocates.
 fn cacheSteps(log: List, id: Int) -> Int {
@@ -498,6 +646,9 @@ fn cacheSteps(log: List, id: Int) -> Int {
     let dest: Int = base + 14;
     if tag >= 0 {
         set(log, dest, tag);
+        // Preserve the immutable selector table through nested pairs.
+        // The original node at 6..7 retains the full proof of its rule.
+        if tag >= 16974593 { param = base + 33; }
         return set(log, dest + 1, param);
     }
     let side: Int = 0;
@@ -528,8 +679,17 @@ fn runLesson(log: List, id: Int, x: Int, emit: Bool) -> Int {
         let tag: Int = get(log, pos);
         let param: Int = get(log, pos + 1);
         if tag >= 66049 {
-            // A learned conditional always has exact, supported cuts.
-            x = lessonValue(log, choices(tag, param, x) / 257, x);
+            let ref: Int = 0;
+            if tag >= 16974593 {
+                ref = tag / 16974593;
+                let word: Int = get(log, param + x / 50);
+                if word != 0 && word / powerOfTwo(x % 50) % 2 == 1 {
+                    ref = tag / 66049 % 257;
+                }
+            } else {
+                ref = choices(tag, param, x) / 257;
+            }
+            x = lessonValue(log, ref, x);
         } else {
             x = evaluate(tag, param, x);
         }
@@ -626,7 +786,19 @@ fn captureLesson(log: List, id: Int, name: Int) -> Int {
         length = get(log, slot(-tag) + 8) + get(log, slot(param) + 8);
         cost = get(log, slot(-tag) + 32) + get(log, slot(param) + 32);
     }
-    if tag >= 66049 {
+    if tag >= 16974593 {
+        let first: Int = tag / 16974593;
+        let second: Int = tag / 66049 % 257;
+        cost = get(log, slot(first) + 32);
+        if second != 0 && get(log, slot(second) + 32) > cost {
+            cost = get(log, slot(second) + 32);
+        }
+        cost = cost + 1;
+        if tag / 257 % 257 != 0 { cost = cost + 1; }
+        if tag % 257 != 0 { cost = cost + 1; }
+        compileSelector(log, start, tag, param);
+    }
+    if tag >= 66049 && tag < 16974593 {
         let route: Int = tag;
         while route > 0 {
             let part: Int = route % 257;
@@ -882,8 +1054,8 @@ fn runStage(log: List, model: List, name: Int, x: Int, result: List) -> Int {
             }
         } else {
             if tag >= 66049 {
-                if !settled(intercept) { set(result, 2, 0); }
-                let options: Int = choices(tag, intercept, x);
+                if !identified(tag, intercept) { set(result, 2, 0); }
+                let options: Int = alternatives(log, tag, intercept, x);
                 value = lessonValue(log, options / 257, x);
                 if value == 2000000 { code = 5; }
                 if options % 257 > 0 {
@@ -959,9 +1131,15 @@ fn writeStages(log: List, result: List, omit: Int) -> Int {
                 writeIds(expiredIds(log, ids, logSize(log), omit));
                 if inducing(log, binding) {
                     write(":");
+                    let invent: Bool = inventing(log, binding);
+                    if invent { write(":"); }
                     while i < end {
                         write(sep);
-                        writeRoute(log, get(result, i), get(result, i + 1), x);
+                        if invent {
+                            writeOperator(log, get(result, i), get(result, i + 1), x);
+                        } else {
+                            writeRoute(log, get(result, i), get(result, i + 1), x);
+                        }
                         i = i + 2;
                         sep = "/";
                     }
@@ -1061,7 +1239,7 @@ fn distinguishRoutes(log: List, result: List, stage: Int, end: Int, x: Int) -> B
     let b: Int = -1;
     let i: Int = stage + 3;
     while i < end {
-        let options: Int = choices(get(result, i), get(result, i + 1), x);
+        let options: Int = alternatives(log, get(result, i), get(result, i + 1), x);
         let id: Int = options / 257;
         while id > 0 {
             let y: Int = lessonValue(log, id, x);
@@ -1081,6 +1259,60 @@ fn distinguishRoutes(log: List, result: List, stage: Int, end: Int, x: Int) -> B
     write(cat(":", str(a)));
     write(cat(":", str(b)));
     return true;
+}
+
+fn tryFill(log: List, seen: List, name: Int, tag: Int, param: Int, x: Int) -> Bool {
+    if x < 0 || x > 999 || get(seen, x) == 1 { return false; }
+    let y: Int = lessonValue(log, branch(log, tag, param, x), x);
+    if y < 0 || y > 9999 { return false; }
+    write(nameText(name));
+    write(cat(":", str(x)));
+    write(":fill");
+    return true;
+}
+
+// An unmeasured point between two measurements might be an exception.
+// Start with holes in the interval, then seek adjacent corroboration.
+fn operatorTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
+    let tag: Int = get(result, stage + 3);
+    let param: Int = get(result, stage + 4);
+    let x: Int = 0;
+    if end > stage + 5 {
+        while x <= 999 {
+            if distinguishRoutes(log, result, stage, end, x) { return true; }
+            x = x + 1;
+        }
+        return false;
+    }
+    if param % 2 == 1 { return false; }
+    let name: Int = get(result, stage);
+    let seen: List = list();
+    while size(seen) < 1000 { push(seen, 0); }
+    let lo: Int = 1000;
+    let hi: Int = -1;
+    let id: Int = 1;
+    while id <= logSize(log) {
+        if outerOf(log, id) == name && active(log, id) {
+            x = inputOf(log, id);
+            if x < lo { lo = x; }
+            if x > hi { hi = x; }
+            set(seen, x, 1);
+        }
+        id = id + 1;
+    }
+    x = lo + 1;
+    while x < hi {
+        if tryFill(log, seen, name, tag, param, x) { return true; }
+        x = x + 1;
+    }
+    if tryFill(log, seen, name, tag, param, hi + 1) { return true; }
+    if tryFill(log, seen, name, tag, param, lo - 1) { return true; }
+    x = 0;
+    while x <= 999 {
+        if (x < lo || x > hi) && tryFill(log, seen, name, tag, param, x) { return true; }
+        x = x + 1;
+    }
+    return false;
 }
 
 fn routeTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
@@ -1227,7 +1459,11 @@ fn challenge(log: List, result: List) -> Int {
         // procedures, which themselves can now contain cycle lessons.
         if version >= 3 {
             if first < end && get(result, first) >= 66049 {
-                if routeTrial(log, result, stage, end) { return 0; }
+                if get(result, first) >= 16974593 {
+                    if operatorTrial(log, result, stage, end) { return 0; }
+                } else {
+                    if routeTrial(log, result, stage, end) { return 0; }
+                }
             } else {
                 if separate(log, result, stage) { return 0; }
             }
@@ -1265,7 +1501,7 @@ fn challenge(log: List, result: List) -> Int {
         let count: Int = get(result, stage + 2);
         if count == 1 {
             let tag: Int = get(result, stage + 3);
-            if tag >= 66049 && tag % 66049 == 0 && settled(get(result, stage + 4)) {
+            if tag >= 66049 && tag < 16974593 && tag % 66049 == 0 && settled(get(result, stage + 4)) {
                 if testInterior(log, get(result, stage), tag / 66049) { return 0; }
             }
         }
@@ -1392,7 +1628,7 @@ fn refine(rows: List, log: List, prior: List, id: Int, version: Int) -> List {
 // A scope can ask for a program that changes its choice of skill with
 // the input. It pins the available vocabulary, never the actual choices.
 fn inducing(log: List, binding: Int) -> Bool {
-    return binding != 0 && get(log, slot(binding) + 72) == 1;
+    return binding != 0 && get(log, slot(binding) + 72) != 0;
 }
 
 // Order observations once per replay, including later-retired reports.
@@ -1430,14 +1666,23 @@ fn matches(log: List, id: Int, binding: Int, ids: List) -> Int {
     let y: Int = detail(log, id);
     let mask: Int = 0;
     let bit: Int = 1;
+    let invent: Bool = inventing(log, binding);
+    let signature: Int = 0;
+    let test: Int = 1;
     let i: Int = 0;
     while i < size(ids) {
-        if lessonValue(log, get(ids, i), x) == y { mask = mask + bit; }
+        let lesson: Int = get(ids, i);
+        if lessonValue(log, lesson, x) == y { mask = mask + bit; }
+        if invent && hasSelector(log, lesson) {
+            signature = signature + selector(log, lesson, x) * test;
+            test = test * 2;
+        }
         bit = bit * 2;
         i = i + 1;
     }
     set(log, pos, binding);
     set(log, pos + 1, mask);
+    set(log, pos + 2, signature);
     return mask;
 }
 
@@ -1470,12 +1715,235 @@ fn withheld(code: Int) -> List {
     return model;
 }
 
+// Intersect sets of possible branch lessons. An empty intersection
+// disproves a partition without having to try each ordered pair.
+fn shared(a: Int, b: Int) -> Int {
+    if a == b || b == 255 { return a; }
+    if a == 255 { return b; }
+    let both: Int = 0;
+    let bit: Int = 1;
+    while a > 0 && b > 0 {
+        if a % 2 == 1 && b % 2 == 1 { both = both + bit; }
+        a = a / 2;
+        b = b / 2;
+        bit = bit * 2;
+    }
+    return both;
+}
+
+// Append one candidate per choice of compatible output lessons. Caller
+// supplies disjoint masks. No skill matches everything once branching
+// is needed. Exceeding the tie limit disqualifies the whole family.
+fn emitOperators(model: List, ids: List, left: Int, right: Int, tests: Int, param: Int) -> Int {
+    let i: Int = 0;
+    while left > 0 {
+        if left % 2 == 1 {
+            let a: Int = get(ids, i);
+            let j: Int = 0;
+            let rest: Int = right;
+            while rest > 0 {
+                if rest % 2 == 1 {
+                    if get(model, 1) == 8 { return set(model, 0, 6); }
+                    push(model, (a * 257 + get(ids, j)) * 66049 + tests);
+                    push(model, param);
+                    set(model, 1, get(model, 1) + 1);
+                }
+                rest = rest / 2;
+                j = j + 1;
+            }
+        }
+        left = left / 2;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Grow a decision one observed combination at a time. Row 00 supplies
+// the default role, so exchanging the roles cannot duplicate a rule.
+// Each additional row can join either role whose remaining lessons
+// explain it. No constants or projections can survive here: they would
+// have fit in the preceding whole-lesson or single-selector search.
+fn assignRows(model: List, ids: List, tests: Int, cells: List,
+              row: Int, left: Int, right: Int, table: Int) -> Int {
+    if row == 0 { return emitOperators(model, ids, left, right, tests, table * 2 + 1); }
+    let mask: Int = get(cells, row);
+    let matched: Int = shared(left, mask);
+    if matched != 0 {
+        assignRows(model, ids, tests, cells, row - 1, matched, right, table);
+    }
+    if get(model, 0) == 6 { return 0; }
+    matched = shared(right, mask);
+    if matched != 0 {
+        assignRows(model, ids, tests, cells, row - 1, left, matched, table + powerOfTwo(row));
+    }
+    return 0;
+}
+
+// Divide observations by the decisions of one or two older programs.
+// A partial table cannot speak for an unseen combination of test bits.
+fn partition(model: List, ids: List, masks: List, signals: List,
+             p: Int, q: Int, first: Int, second: Int, n: Int) -> Int {
+    let cells: List = list();
+    let count: Int = 2;
+    if q != 0 { count = 4; }
+    while size(cells) < count { push(cells, -1); }
+    let open: Int = count;
+    let i: Int = 0;
+    while i < size(masks) {
+        let bits: Int = get(signals, i);
+        let k: Int = bits / first % 2;
+        if q != 0 { k = k * 2 + bits / second % 2; }
+        let old: Int = get(cells, k);
+        let fit: Int = get(masks, i);
+        if old == -1 {
+            open = open - 1;
+        } else {
+            fit = shared(old, fit);
+            if fit == 0 { return 0; }
+        }
+        set(cells, k, fit);
+        i = i + 1;
+    }
+    if open != 0 { return 0; }
+    if q != 0 {
+        return assignRows(model, ids, p * 257 + q, cells, 3, get(cells, 0), 255, 0);
+    }
+    let param: Int = 4;
+    if n >= 3 { param = 5; }
+    return emitOperators(model, ids, get(cells, 0), get(cells, 1), p * 257, param);
+}
+
+// If the current vocabulary cannot express the switch, let the errors
+// of each potential default define a new predicate. Every exception
+// must be explained by the same alternate skill. Keep the sparsest fits.
+fn residuals(ids: List, xs: List, masks: List, dense: Bool) -> List {
+    let n: Int = size(xs);
+    let best: Int = n;
+    let model: List = withheld(1);
+    let a: Int = 0;
+    let bit: Int = 1;
+    while a < size(ids) {
+        let i: Int = n;
+        let left: Int = 255;
+        let points: Int = 0;
+        let misses: Int = 0;
+        while i > 0 && left != 0 && misses <= best {
+            i = i - 1;
+            let mask: Int = get(masks, i);
+            if mask / bit % 2 == 0 {
+                left = shared(left, mask);
+                misses = misses + 1;
+                if misses <= 5 { points = points * 1001 + get(xs, i) + 1; }
+            }
+        }
+        if left != 0 && misses < n && misses <= best {
+            if misses < best {
+                model = withheld(1);
+                best = misses;
+            }
+            if misses <= 5 {
+                let ready: Int = 0;
+                if dense && n - misses >= 2 { ready = 1; }
+                emitOperators(model, ids, bit, left, 0, points * 32 + ready);
+            }
+        }
+        a = a + 1;
+        bit = bit * 2;
+    }
+    if best == n { return withheld(3); }
+    if best > 5 || get(model, 0) == 6 { return withheld(6); }
+    return model;
+}
+
+fn invent(log: List, ids: List, xs: List, masks: List, signatures: List) -> List {
+    let n: Int = size(xs);
+    let dense: Bool = get(xs, n - 1) - get(xs, 0) + 1 == n;
+    let model: List = withheld(1);
+    let i: Int = 0;
+    let common: Int = 255;
+    while i < n && common != 0 {
+        common = shared(common, get(masks, i));
+        i = i + 1;
+    }
+    if common != 0 {
+        let ready: Int = 0;
+        if dense && n >= 2 { ready = 1; }
+        i = 0;
+        while common > 0 {
+            if common % 2 == 1 {
+                push(model, get(ids, i) * 16974593);
+                push(model, ready);
+                set(model, 1, get(model, 1) + 1);
+            }
+            common = common / 2;
+            i = i + 1;
+        }
+        return model;
+    }
+    let tests: List = list();
+    i = 0;
+    while i < size(ids) {
+        if hasSelector(log, get(ids, i)) { push(tests, get(ids, i)); }
+        i = i + 1;
+    }
+    if size(tests) > 0 {
+        // Inputs indistinguishable to every available predicate must
+        // always use the same output lesson. Merge their constraints
+        // once. If a group cannot agree, no choice of tests can help.
+        let groups: List = list();
+        let signals: List = list();
+        let fits: List = list();
+        let capacity: Int = powerOfTwo(size(tests));
+        while size(groups) < capacity { push(groups, -1); }
+        i = 0;
+        while i < n {
+            let bits: Int = get(signatures, i);
+            let prior: Int = get(groups, bits);
+            let mask: Int = get(masks, i);
+            if prior == -1 {
+                set(groups, bits, size(signals));
+                push(signals, bits);
+                push(fits, mask);
+            } else {
+                mask = shared(get(fits, prior), mask);
+                if mask == 0 { return residuals(ids, xs, masks, dense); }
+                set(fits, prior, mask);
+            }
+            i = i + 1;
+        }
+        // Try an intact prior predicate before discovering a relation.
+        let arity: Int = 1;
+        while arity <= 2 && (arity == 1 || size(signals) >= 4) {
+            i = 0;
+            while i < size(tests) {
+                if arity == 1 {
+                    partition(model, ids, fits, signals, get(tests, i), 0, powerOfTwo(i), 0, n);
+                } else {
+                    let j: Int = i + 1;
+                    while j < size(tests) && get(model, 0) != 6 {
+                        partition(model, ids, fits, signals, get(tests, i), get(tests, j),
+                                  powerOfTwo(i), powerOfTwo(j), n);
+                        j = j + 1;
+                    }
+                }
+                if get(model, 0) == 6 { return withheld(6); }
+                i = i + 1;
+            }
+            if get(model, 1) > 0 { return model; }
+            arity = arity + 1;
+        }
+    }
+    return residuals(ids, xs, masks, dense);
+}
+
 // Find all minimum-run explanations without enumerating every labeling
 // of the data or guessing cut positions. For each skill the longest
 // fitting prefix and suffix give the full range of possible outer runs.
 fn induce(log: List, binding: Int, ids: List, name: Int, revision: Int, omit: Int) -> List {
     let xs: List = list();
     let masks: List = list();
+    let signatures: List = list();
+    let search: Bool = inventing(log, binding);
     let id: Int = orderedHead(log);
     let last: Int = -1;
     let y: Int = -1;
@@ -1489,6 +1957,7 @@ fn induce(log: List, binding: Int, ids: List, name: Int, revision: Int, omit: In
                 if mask == 0 { return withheld(3); }
                 push(xs, x);
                 push(masks, mask);
+                if search { push(signatures, get(log, slot(id) + 93)); }
                 last = x;
                 y = detail(log, id);
             }
@@ -1497,6 +1966,7 @@ fn induce(log: List, binding: Int, ids: List, name: Int, revision: Int, omit: In
     }
     let n: Int = size(xs);
     if n == 0 { return withheld(4); }
+    if search { return invent(log, ids, xs, masks, signatures); }
     let model: List = withheld(1);
     let prefix: List = list();
     let suffix: List = list();
@@ -1769,7 +2239,7 @@ fn actionable(log: List, result: List, outer: Int) -> Bool {
     while stage < size(result) {
         let count: Int = get(result, stage + 2);
         if count != 1 && catalogFor(log, get(result, stage)) == 3 { return false; }
-        if count == 1 && get(result, stage + 3) >= 66049 && !settled(get(result, stage + 4)) {
+        if count == 1 && get(result, stage + 3) >= 66049 && !identified(get(result, stage + 3), get(result, stage + 4)) {
             return false;
         }
         stage = stage + 3 + 2 * count;
@@ -2025,7 +2495,7 @@ fn continuity(rows: List, log: List, cube: Int, id: Int) -> List {
                 // different or ambiguous path cannot renew it by coincidence.
                 if stage != 0 && get(original, stage + 2) == 1 {
                     let tag: Int = get(original, stage + 3);
-                    if tag < 0 || (tag >= 66049 && settled(get(original, stage + 4))) {
+                    if tag < 0 || (tag >= 66049 && identified(tag, get(original, stage + 4))) {
                         if !sameRule(original, stage, now) { point = i; }
                     }
                 }

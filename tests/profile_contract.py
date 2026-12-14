@@ -65,6 +65,7 @@ REQUESTS = [
     ("teach lamp 0 8", "teach lamp 0 8"),
     ("catalog z v3", "catalog z v3"),
     ("scope z induce", "scope z induce"),
+    ("scope z invent", "scope z invent"),
 ]
 
 

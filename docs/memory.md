@@ -180,6 +180,7 @@ After the [nested discovery](recursive.md) example, try these forms.
 
 | Question following `ask` | What CJ checks |
 |---|---|
+| `"Which operator explains r of 5?"` | Show the saved tests, the relationship between them and the branch used for the current [operator search](invention.md). |
 | `"Which lessons explain z of 6?"` | Evaluate the current rule and describe the choices and boundaries in the [hidden switch experiment](induction.md). |
 | `"Why did you predict 2401 for z of 3?"` | Find one saved prediction matching the name, input and actual saved value. Explain the calculation then and its status now. |
 | `"What would change without scale of 1 for z of 3?"` | Find one saved prediction for z(3) and one active final measurement of scale(1), following any corrections. Compare the actual and hypothetical outcomes. |
@@ -268,6 +269,7 @@ using 1–64 ASCII letters, digits, dots, underscores or hyphens. Add
 | `withdraw OBSERVATION` | Retire one active example, trace or stream report by ID. |
 | `catalog VERSION` | Switch the cube between rule sets `v1` and `v2`. |
 | `catalog NAME VERSION` | Choose `v1`, `v2`, `v3` or `v4` for one numeric name. Withdraw active traces before leaving `v3`. |
+| `scope NAME invent` | Freeze two to eight current lessons for a `v3` target. Learn exceptions or reuse earlier decisions as tests. Withdraw active traces first. |
 | `scope NAME induce` | Freeze two to eight current lessons for a `v3` target and [discover where to switch skills](induction.md). Withdraw active traces first. |
 | `scope NAME saved` | Pin the current set of two to four eligible lessons, including previous discoveries, for a `v3` target. |
 | `scope NAME ID ID [ID [ID]]` | Choose two to four specific current single-name lessons by increasing, profile-qualified IDs. Each needs a different name. CJ searches both orders. |
@@ -334,6 +336,29 @@ requires one program, exact cuts and no thin region. More than three
 regions or eight tied programs gives `limit`. Only final measurements
 are accepted. Use `scope NAME auto` to resume the default search.
 
+In [`invent` mode](invention.md), each candidate in `operators` records
+the following fields. `rules` and `pairs` are empty. A first-step trace
+is incompatible with this mode.
+
+| Field | Meaning |
+|---|---|
+| `branches` | Local lesson IDs for the default and optional alternate outputs. |
+| `tests` | Zero, one or two earlier lesson IDs supplying yes-or-no decisions. A switch means the source chose a different lesson from its first. |
+| `table` | With two tests, read bits 0 to 3 for 00, 01, 10 and 11. One selects the alternate. A transfer uses 2 and a rule with no tests uses 0. |
+| `exceptions` | Sorted input values where a literal rule chooses the alternate. At most five inputs. |
+| `ready` | This candidate has enough evidence. Learning and acting also require uniqueness. |
+| `selected`, `output` | The selected lesson ID and its result at the query. An invalid internal step gives `null`. |
+
+Before learning a default or literal exception rule, CJ requires two
+distinct default observations and every integer input between the
+lowest and highest reports. A `fill` request seeks a missing measurement.
+A transferred test needs both outcomes and at least three distinct
+inputs. A two-test rule needs all four combinations. More than eight
+tied candidates or a minimum of more than five literal exceptions gives
+`limit`. If no branch pair covers the measurements, CJ reports `conflict`.
+In `ancestry`, operator `steps` list branches followed by tests. A
+lesson can appear in both roles.
+
 With `v4` (`cycle-v1`), CJ compares the direct formulas from `v2` with
 repeating sequences of length two, three and four. The readings supply
 each sequence's values. If any surviving sequence still has an unknown
@@ -373,7 +398,9 @@ Renewal checks the entire interval since the prediction. A change to an
 intermediate value breaks continuity even if the final value is unchanged.
 A previously identified pair must retain both lessons in order.
 A settled conditional must retain its chosen lessons, exact cuts and
-support in every region. Changing the available primitive lessons breaks continuity
+support in every region. An identified operator must keep the same
+branches, tests, table and exceptions and stay ready. Changing the
+available primitive lessons breaks continuity
 for automatic discovery. A pinned search depends on the chosen IDs and
 their own dependencies. Every rebinding breaks continuity. A relevant
 catalog switch also breaks continuity. Recovery does the same for all topics.
@@ -400,8 +427,8 @@ and as a native executable. Add `--native` to run the native target first.
 During replay, each event row has space in memory for a snapshot of the
 rules for the relation it changed. Axiom builds that snapshot on first
 use. For ordinary calculations a new example filters the previous
-snapshot. For conditional discovery a new example can require a different
-program. Axiom reuses comparisons between lessons and previous reports
+snapshot. For a conditional or operator search a new example can require a
+different program. Axiom reuses comparisons between lessons and previous reports
 and searches again for the shortest fit. Corrections, withdrawals,
 catalog switches and changes to eligible lessons can bring rules back,
 so Axiom rebuilds the affected model from active evidence. A probe

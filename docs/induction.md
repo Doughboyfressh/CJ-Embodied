@@ -107,6 +107,14 @@ rule can compete with its own parts in another search. A future
 a rejected rival. If the comparison is no longer reproducible, the
 pinned scope expires for that probe.
 
+## When a single exception matters
+
+The region search can miss a switch at one isolated input. The
+[operator experiment](invention.md#the-missed-exception) uses
+`scope NAME invent` to check holes in the measured interval before
+learning a literal exception rule. It can also reuse a saved
+multi-region decision with different output skills.
+
 ## What the search assumes
 
 - CJ compares the numeric behavior of two to eight current lessons.

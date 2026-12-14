@@ -23,22 +23,26 @@ encode its shape, slope and intercept. For a cycle they hold the period
 tag and up to four observed values. An ordered pair stores the negated
 first lesson ID and the second lesson ID. A conditional stores up to three
 lesson IDs in order, two cut intervals and flags for regions with just
-one distinct observation. The receipt records every
-surviving alternative, including alternatives that disagree.
+one distinct observation. An invented operator stores up to two branch
+IDs and two test IDs in one integer, and the table, exception inputs and
+readiness in the other. The receipt records all alternatives in the
+chosen family, including alternatives that disagree.
 
 Automatic discovery indexes the earliest current primitive lesson for
 each numeric name. Its revision and the revision of the target observations
 together identify a discovery model. [Pinned discovery](recursive.md)
 binds two to four current scalar lessons for ordered pairs.
-[Conditional discovery](induction.md) binds two to eight. Both can
-include earlier discoveries. Every source must predate its binding.
+[Conditional discovery](induction.md) and [operator search](invention.md)
+bind two to eight. All pinned searches can include earlier discoveries.
+Every source must predate its binding.
 Axiom also checks that the proposed sources do not depend on the target name.
 
 There are two different questions about a saved procedure.
 
 - **How did it run?** Pairs record execution order. Conditionals select
   a lesson by input. Axiom counts a branch decision as one operation
-  plus the cost of its most expensive branch. A pair adds both costs.
+  plus the cost of its most expensive branch. Each prior selector
+  used as a test costs one additional operation. A pair adds both costs.
   A stage may use at most eight operations. Axiom checks every
   intermediate input during execution. Each immutable lesson
   can reuse its last computed value. This cache never grants permissions.
@@ -78,8 +82,45 @@ before it can authorize a lesson or action. An optional experiment
 can question even a unique one-region fit. Its hypothetical rival
 never becomes a measurement.
 
-A new observation can force a longer program, so conditional discovery
-recomputes the splits. Other catalogs can filter the preceding version.
+### Learning a test for another search
+
+A learned multi-region conditional or two-branch operator exposes a
+selector that says whether it leaves its first branch. Axiom can use
+the selector with new output lessons. A single learned relation can
+stand in for several earlier decisions, so a new search over two tests
+can express a dependency on three or more earlier properties.
+
+Axiom first checks for an existing lesson matching every report.
+Otherwise it groups inputs by the decisions of all available selectors.
+Within each group the chosen lesson must explain every observation.
+Intersecting the matching lesson sets once avoids repeating work for
+every proposed test. An empty intersection rules out every combination
+of those tests. The original reports are retained for exception search.
+
+Axiom tries one selector and then pairs. With two tests, the 00 case
+defines the default role. Axiom assigns each remaining observed
+combination to either role that still has a matching lesson. A branch
+with no matching lessons ends immediately. Reversing both roles and complementing the table would
+describe the same function. Constant and one-test assignments have
+already competed. If the tests cannot explain the reports, each
+possible default supplies an exception set of mismatches. A common
+alternate must cover all its mismatches. CJ keeps the smallest such
+sets, including ties.
+
+On learning an operator, Axiom compiles its decision over the finite
+input domain to twenty 50-bit words. This stores branch choices only.
+The journal retains the original recipe, evidence and dependencies.
+A new request rebuilds the table during replay. A probe or retirement
+still follows every dependency, including earlier tests and rejected
+alternatives. The [paired trials](../tests/invention_trials.py) compare
+freezing the search immediately before and after a lesson is saved.
+
+### Revising a decision
+
+A new observation can force a longer program or a different search
+family. Axiom recomputes those choices. Other catalogs can filter the
+preceding version.
+
 Withdrawing or correcting a report can restore a candidate, as can
 changing a catalog or the eligible lessons. Axiom rebuilds that subject
 from active observations. A correction retires the previous observation
@@ -92,8 +133,8 @@ When CJ recalls a prediction, Axiom looks up the versions in force when
 it was made. It then examines each relevant change in order. As long as
 the preceding steps still yield their original results, only the changed
 step needs to be checked. A changed intermediate result or the loss of a previously
-identified ordered pair or settled conditional breaks continuity even if the final answer stays
-the same. Changing a relevant catalog, the set of eligible lessons for a
+identified pair, conditional or operator breaks continuity even if the
+final answer stays the same. Changing a relevant catalog, the set of eligible lessons for a
 discovery or the recovery epoch also breaks continuity. The first loss
 is permanent for that prediction. Historical checks
 use the lesson IDs and retirement dates in effect at the requested revision.

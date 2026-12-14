@@ -6,7 +6,7 @@
 
 *Terra, as we imagine it. All eight illustrations in this guide are generated concept art. The runnable project begins with the language underneath this world.*
 
-[Start here](#run-origin) · [Teach CJ](#teach-cj-two-rules) · [Discover a procedure](#discover-a-procedure) · [Reuse a discovery](docs/recursive.md) · [Find a hidden switch](docs/induction.md) · [Stream experiment](#cj-at-the-stream) · [What survives a correction?](#what-survives-a-correction) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
+[Start here](#run-origin) · [Teach CJ](#teach-cj-two-rules) · [Discover a procedure](#discover-a-procedure) · [Reuse a discovery](docs/recursive.md) · [Find a hidden switch](docs/induction.md) · [Learn a new test](docs/invention.md) · [Stream experiment](#cj-at-the-stream) · [What survives a correction?](#what-survives-a-correction) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
 
 ## Where we are
 
@@ -19,7 +19,7 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
 | **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), [find a hidden switch between skills](docs/induction.md), learn a repeating pattern, explain a prediction and stop dependent plans when the evidence changes. |
+| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), [find a hidden switch between skills](docs/induction.md), [turn a switch into a new test](docs/invention.md), learn a repeating pattern, explain a prediction and stop dependent plans when the evidence changes. |
 | **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
@@ -135,6 +135,14 @@ In the [hidden switch experiment](docs/induction.md), CJ has six saved skills. F
 The measurement is **35**. The old plan expires. CJ asks for five more measurements and discovers that the first skill works through input 3, a second takes over from 4 through 8, and the original skill returns at 9. At input 6, which he never measured, CJ predicts **38**.
 
 Use `scope z induce` to let CJ select skills and boundaries. This mode searches for the fewest input regions that fit the evidence. It can consider up to eight saved skills and three regions. A [generated test](tests/induction_trials.py) gives CJ four starting observations per task, follows his requests for new measurements and tests the resulting lesson on every remaining input.
+
+### Can a discovery change the next search?
+
+In the [new experiment](docs/invention.md), CJ has two explanations for four observations. At a new input, one predicts 120 and the other predicts 225. Then he learns two skills on different tasks. Each has exceptions where it switches to a different calculation.
+
+With `scope r invent`, CJ can use **when a skill switches** as a test in a new rule. He finds that exactly one of the two earlier skills switches when the second calculation is needed. That relationship is called exclusive OR. It selects **225**. In another task CJ reuses the entire relationship as one test and reverses the calculations.
+
+We [tested the effect of memory](tests/invention_trials.py) by giving CJ the same target measurements with and without access to one learned relationship. Across 100 generated pairs he withheld all 300 test answers without it. With it he answered all 300 correctly. The targets depended on three binary properties that earlier tasks had already observed. The relationship was learned within a fixed search procedure.
 
 These are small numeric experiments. Each stage can use up to eight operations. Cycle lengths are limited to two, three or four. The [question forms](docs/memory.md#read-without-changing-the-profile) have a fixed grammar.
 
@@ -362,6 +370,7 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] Reuse [nested procedures](tests/recursive_oracle.py), follow the evidence through shared ancestors and check [questions about earlier decisions](tests/profile_recursive.py) after a restart.
 - [x] [Learn repeating patterns](tests/cycle_oracle.py) from measured values, choose a missing observation and transfer the pattern into discovery.
 - [x] [Choose skills and infer switching points](tests/induction_oracle.py), [challenge a simple rule](tests/induction_trials.py) and [retire its dependent plans](tests/profile_induction.py) when a new measurement overturns it.
+- [x] [Learn exceptions and combine selectors](tests/invention_oracle.py), [compare searches with and without a learned relationship](tests/invention_trials.py) and [verify the same evidence through restarts](tests/profile_invention.py).
 - [ ] Stay in Phase 1. Test how CJ can select compatible skills by meaning and units, handle unfamiliar patterns beyond the current catalogs and resolve more questions without guessing. Track the cost of longer histories.
 
 ### How to keep the project honest

@@ -262,21 +262,30 @@ Three capacity tests replay and audit 256 events under the default
 | Test | Predictions renewed | Updates | Candidates per stage | Guest steps |
 |---|---:|---:|---:|---:|
 | [Two curve stages](../tests/reasoning_oracle.py) | 63 | 126 | 20 | 33,142,581 |
-| [Two discovery stages](../tests/discovery_oracle.py) | 46 | 144 | 32 | 47,411,983 |
-| [Two nested stages](../tests/recursive_oracle.py) | 32 | 140 | 12 eight-step procedures | 33,564,657 |
+| [Two discovery stages](../tests/discovery_oracle.py) | 46 | 144 | 32 | 47,412,019 |
+| [Two nested stages](../tests/recursive_oracle.py) | 32 | 140 | 12 eight-step procedures | 33,564,785 |
 
 A [separate test](../tests/recursive_oracle.py) changes the last of 105
 measurements 104 times, repeatedly losing and restoring 12 eight-step
 procedures. A first implementation traversed the full lesson tree on every
 comparison and needed 135,856,621 steps with a higher test budget. Expanding
 each lesson once and reusing the last evaluation of each immutable lesson
-reduced the same replay to 53,813,195 steps with identical receipts.
+reduced the same replay to 53,813,313 steps with identical receipts.
 
 A [conditional search](../tests/induction_trials.py) starts with eight
 lessons, records 221 measurements out of order and audits prediction 256.
 Eight equally short three-region programs survive. They agree on 110
 at input 100. CJ withholds both action and learning. This replay used
-17,981,839 guest steps.
+18,177,775 guest steps.
+
+The [operator test](../tests/invention_trials.py) fills a journal with
+six learned selectors, two other skills, a single exception and many
+unmeasured inputs. Evaluating all combinations against each observation
+separately used 161,180,822 steps in the first implementation, measured
+with an increased budget. Grouping observations by the decisions of
+all available selectors and caching those decisions reduced the same
+replay to 24,371,330 steps. The receipts matched byte for byte. Four
+candidates remain and CJ asks about input 2.
 
 These measurements describe the specified histories. Other combinations
 of evidence, omissions and queries can cost more.

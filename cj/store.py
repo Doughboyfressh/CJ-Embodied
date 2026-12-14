@@ -22,7 +22,8 @@ OP_ID = re.compile(r"[a-zA-Z0-9._-]{1,64}")
 _INPUT = re.compile(r"0|[1-9][0-9]{0,2}")
 _OUTPUT = re.compile(r"0|[1-9][0-9]{0,3}")
 _COMMAND = re.compile(r"[a-z]+(?: [a-z0-9/]+){0,3}")
-_SCOPE = re.compile(r"scope [a-z]{1,8} (?:saved|auto|induce|[1-9][0-9]{0,2}(?: [1-9][0-9]{0,2}){1,3})")
+_SCOPE = re.compile(r"scope [a-z]{1,8} (?:saved|auto|induce|invent|"
+                    r"[1-9][0-9]{0,2}(?: [1-9][0-9]{0,2}){1,3})")
 
 # Arity is part of the public interface. Never pass a raw CLI string to Origin.
 READS = {"status": 0, "history": 0, "topics": 0, "ask": 0,
@@ -48,6 +49,10 @@ _DISCOVERY = {**_STAGE, "scope": list, "pairs": list}
 _PINNED = {**_DISCOVERY, "binding": int, "expired": list}
 _INDUCED = {**_PINNED, "routes": list}
 _ROUTE = {"lessons": list, "cuts": list, "thin": list, "outputs": list}
+_INVENTED = {**_PINNED, "operators": list}
+_OPERATOR = {"branches": list, "tests": list, "table": int, "exceptions": list,
+             "ready": bool, "selected": int, "output": int}
+_FAILED_OPERATOR = {**_OPERATOR, "output": type(None)}
 _PAIR = {"first": int, "second": int, "intermediate": int, "value": int}
 _OUT_OF_RANGE = {**_PAIR, "value": type(None)}
 _FAILED_FIRST = {**_OUT_OF_RANGE, "intermediate": type(None)}
@@ -95,6 +100,24 @@ def _valid_route(route, scope):
             and all(x is None or type(x) is int for x in route["outputs"]))
 
 
+def _valid_operator(op, scope):
+    if not (_shape(op, _OPERATOR) or _shape(op, _FAILED_OPERATOR)):
+        return False
+    branches, tests, exceptions = op["branches"], op["tests"], op["exceptions"]
+    if (not 1 <= len(branches) <= 2 or len(tests) > 2
+            or any(type(n) is not int or n not in scope for n in branches + tests)
+            or op["selected"] not in branches or len(set(branches)) != len(branches)
+            or tests != sorted(set(tests))):
+        return False
+    if tests:
+        return (len(branches) == 2 and not exceptions
+                and (op["table"] == 2 if len(tests) == 1 else op["table"] in engine.RELATION_TABLES))
+    return (op["table"] == 0 and bool(exceptions) == (len(branches) == 2)
+            and len(exceptions) <= engine.EXCEPTION_LIMIT
+            and all(type(x) is int and 0 <= x <= 999 for x in exceptions)
+            and exceptions == sorted(set(exceptions)))
+
+
 def _valid_rule(rule, mode):
     if _shape(rule, _RULE):
         return True
@@ -113,23 +136,28 @@ def _valid_stage(stage, mode):
     # candidate that failed to produce a legal input to the second lesson.
     if mode == engine.DISCOVERY:
         induced = _shape(stage, _INDUCED)
-        pinned = induced or _shape(stage, _PINNED)
+        invented = _shape(stage, _INVENTED)
+        pinned = induced or invented or _shape(stage, _PINNED)
         if not pinned and not _shape(stage, _DISCOVERY):
             return False
         if not all(type(n) is int for n in stage["scope"]):
             return False
         count = len(stage["scope"])
         if pinned:
-            if not 2 <= count <= (engine.INDUCTION_LIMIT if induced else engine.DISCOVERY_LIMIT):
+            limit = engine.INDUCTION_LIMIT if induced or invented else engine.DISCOVERY_LIMIT
+            if not 2 <= count <= limit:
                 return False
             if not all(type(n) is int for n in stage["expired"]):
                 return False
-            if induced:
-                routes = stage["routes"]
+            if induced or invented:
+                if induced:
+                    candidates, cap, valid = stage["routes"], engine.ROUTE_LIMIT, _valid_route
+                else:
+                    candidates, cap, valid = stage["operators"], engine.OPERATOR_LIMIT, _valid_operator
                 return (not stage["rules"] and not stage["pairs"]
-                        and (not stage["expired"] or not routes)
-                        and len(routes) <= engine.ROUTE_LIMIT
-                        and all(_valid_route(route, stage["scope"]) for route in routes))
+                        and (not stage["expired"] or not candidates)
+                        and len(candidates) <= cap
+                        and all(valid(candidate, stage["scope"]) for candidate in candidates))
             if stage["expired"] and (stage["rules"] or stage["pairs"]):
                 return False
         elif count > engine.DISCOVERY_LIMIT:
@@ -360,8 +388,8 @@ def _canonical(action, args, profile, events):
         if len(engine.subjects(name)) != 1:
             raise ValueError("expected a single name for a scope change")
         if len(members) == 1:
-            if members[0] not in ("saved", "auto", "induce"):
-                raise ValueError("expected saved, auto, induce or two to four lesson IDs")
+            if members[0] not in ("saved", "auto", "induce", "invent"):
+                raise ValueError("expected saved, auto, induce, invent or two to four lesson IDs")
             return f"scope {name} {members[0]}"
         ids = [_reference(member, profile, events) for member in members]
         if ids != sorted(set(ids)):

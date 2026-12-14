@@ -27,6 +27,10 @@ python3 tests/induction_wire.py
 python3 tests/induction_oracle.py
 python3 tests/induction_trials.py
 python3 tests/profile_induction.py
+python3 tests/invention_wire.py
+python3 tests/invention_oracle.py
+python3 tests/invention_trials.py
+python3 tests/profile_invention.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

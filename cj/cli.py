@@ -24,6 +24,7 @@ Read a profile
   ask "What is cost(units(4))?" --reply
   ask "What is cost of units of 4?" --reply
   ask "Which lessons explain z of 3?" --reply
+  ask "Which operator explains z of 5?" --reply
   ask ID                     Recheck the saved question and explain the evidence
   ask "What about PROFILE:N?" --reply
   ask "Why did you predict PROFILE:N?" --reply
@@ -39,6 +40,7 @@ Append an event
   catalog NAME VERSION       Choose v1 (affine), v2 (curves), v3 (discovery) or v4 (cycles)
   scope NAME saved           Pin the current saved lessons for v3 discovery
   scope NAME induce          Find a conditional rule among two to eight saved lessons (v3)
+  scope NAME invent          Discover or reuse a selector among two to eight saved lessons (v3)
   scope NAME ID ID [ID [ID]] Pin two to four lessons in increasing ID order
   scope NAME auto            Return to automatic discovery with primitive lessons
   teach NAME X Y             Record an example, such as teach pack 2 5
@@ -85,7 +87,8 @@ def parse(argv):
         single = re.fullmatch(r"What is ([a-z]{1,8})\(([0-9]+)\)\?", text)
         pair = re.fullmatch(r"What is ([a-z]{1,8})\(([a-z]{1,8})\(([0-9]+)\)\)\?", text)
         of = re.fullmatch(r"What is ([a-z]{1,8}) of (?:([a-z]{1,8}) of )?([0-9]+)\?", text)
-        lessons = re.fullmatch(r"Which lessons explain ([a-z]{1,8}) of ([0-9]+)\?", text)
+        lessons = re.fullmatch(r"Which (?:lessons explain|operator explains) "
+                               r"([a-z]{1,8}) of ([0-9]+)\?", text)
         followup = re.fullmatch(r"What about (\S+)\?", text)
         why = re.fullmatch(r"Why did you predict (\S+)\?", text)
         without = re.fullmatch(r"What would change without (\S+) for (\S+)\?", text)
@@ -178,14 +181,18 @@ def sources(events, state, *, recursive=False):
         result[n] = dict(id=lesson["id"], name=proof["subject"],
                          evidence=[events[i - 1]["id"] for i in proof["active"]])
         if recursive:
-            # Keep a pair in execution order and a conditional in region
-            # order, including repeated uses of the same lesson.
+            # Pairs use execution order, routes use region order, and
+            # operators list the branches followed by the sources of their
+            # tests. One lesson can contribute in more than one role.
             stage = proof["stages"][0]
             scope = stage.get("scope", [])
             pair = selected_pair(stage)
             order = [pair["first"], pair["second"]] if pair else []
             if stage.get("routes"):
                 order = stage["routes"][0]["lessons"]
+            if stage.get("operators"):
+                op = stage["operators"][0]
+                order = op["branches"] + op["tests"]
             result[n].update(scope=[events[i - 1]["id"] for i in scope],
                              steps=[events[i - 1]["id"] for i in order])
             pending.extend(scope)
@@ -266,6 +273,44 @@ def route_note(events, stage):
     return " ".join(lines)
 
 
+def operator_note(events, stage):
+    # Describe the relation encoded in the receipt. The selected lesson
+    # and its result come from Origin, even for a test learned recursively.
+    def lesson(ref):
+        return events[ref - 1]["state"]["subject"]
+
+    lines = []
+    for i, op in enumerate(stage["operators"], 1):
+        prefix = "The operator" if op["ready"] else "The proposed operator"
+        if len(stage["operators"]) > 1:
+            prefix = f"Alternative {i}"
+        subject = f'{prefix} for {stage["name"]}'
+        branches = [lesson(ref) for ref in op["branches"]]
+        tests = [lesson(ref) for ref in op["tests"]]
+        table = op["table"]
+        if len(branches) == 1:
+            lines.append(f"{subject} uses {branches[0]} for all inputs.")
+        elif op["exceptions"]:
+            inputs = joined([str(x) for x in op["exceptions"]])
+            label = "the exception at input" if len(op["exceptions"]) == 1 else "the exceptions at inputs"
+            lines.append(f"{subject} uses {branches[0]} by default "
+                         f"and {branches[1]} for {label} {inputs}.")
+        elif len(tests) == 1:
+            lines.append(f"{subject} (truth table {table}) reuses the test from {tests[0]}. "
+                         f"It uses {branches[0]} when {tests[0]} selects its first lesson "
+                         f"and {branches[1]} otherwise.")
+        else:
+            p, q = tests
+            condition = {2: f"only {q} switches", 4: f"only {p} switches",
+                         6: "exactly one switches", 8: "both switch",
+                         14: "at least one switches"}[table]
+            lines.append(f"{subject} combines the tests from {p} and {q} (truth table {table}). "
+                         f"It uses {branches[0]} by default and {branches[1]} when {condition}. "
+                         "A source switches when it selects a lesson other than its first.")
+        lines.append("Here " + lesson_result(lesson(op["selected"]), stage["input"], op["output"]) + ".")
+    return " ".join(lines)
+
+
 def nested_reply(events, stage, pair):
     # Walk only selected lessons, in execution order. Use this query's
     # recorded leaf values, never the old inputs from the lessons themselves.
@@ -302,6 +347,9 @@ def withheld_reply(events, stage, verdict):
             reply = f"The saved lessons for {joined(names)} have expired."
         return reply + f" CJ needs a new scope to answer {name}."
     if verdict == "limit":
+        if "operators" in stage:
+            return (f"The search for {name} needs more than {engine.EXCEPTION_LIMIT} exception inputs "
+                    f"or has more than {engine.OPERATOR_LIMIT} tied operators. CJ cannot answer.")
         if "routes" in stage:
             return (f"The search for {name} needs more than {engine.RUN_LIMIT} regions "
                     f"or has more than {engine.ROUTE_LIMIT} equally short explanations. CJ cannot answer.")
@@ -309,7 +357,8 @@ def withheld_reply(events, stage, verdict):
                 "source lessons. CJ cannot answer.")
     if verdict == "range":
         failed = [p for p in stage.get("pairs", []) if p["value"] is None]
-        inside = any(None in route["outputs"] for route in stage.get("routes", []))
+        inside = (any(None in route["outputs"] for route in stage.get("routes", []))
+                  or any(op["output"] is None for op in stage.get("operators", [])))
         if inside or any("path" in p or p["intermediate"] is None or 0 <= p["intermediate"] <= 999
                          for p in failed):
             step = f"An intermediate result for {name}"
@@ -320,6 +369,8 @@ def withheld_reply(events, stage, verdict):
         return f"{step} falls outside the next input range of 0 to 999."
     if verdict == "missing" and "scope" in stage:
         return f"There are no active observations of the final result for {name}."
+    if verdict == "disputed" and "operators" in stage:
+        return f'The possible operators for {name} disagree at {stage["input"]}.'
     if verdict == "disputed" and "routes" in stage:
         return f'The possible lessons for {name} disagree at {stage["input"]}.'
     return {
@@ -342,7 +393,7 @@ def numeric_reply(state, events):
     name = stage["name"]
     if answer is not None:
         reply = f'{name}({stage["input"]}) gives {answer}.'
-        if not state["act"] and any("routes" in part for part in stages):
+        if not state["act"] and any("routes" in part or "operators" in part for part in stages):
             reply += " CJ needs more evidence to act or save a lesson."
         elif not state["act"]:
             reply += " Several explanations agree on this answer. CJ cannot act or save a lesson yet."
@@ -354,6 +405,8 @@ def numeric_reply(state, events):
         reply += cycle_note(part, part["input"])
         if part.get("routes"):
             reply += " " + route_note(events, part)
+        if part.get("operators"):
+            reply += " " + operator_note(events, part)
         pair = selected_pair(part)
         if pair and "path" in pair:
             reply += " " + nested_reply(events, part, pair)
@@ -391,7 +444,13 @@ def plain_reply(result):
     challenge = result.get("challenge")
     if challenge and challenge.get("kind") == "fill":
         stage = next(s for s in result["state"]["stages"] if s["name"] == challenge["name"])
-        reason = "check a region with only one observed input" if "routes" in stage else "fill a missing phase"
+        if "operators" in stage:
+            reason = ("test the operator on another input" if stage["operators"][0]["tests"]
+                      else "check for a missed exception")
+        elif "routes" in stage:
+            reason = "check a region with only one observed input"
+        else:
+            reason = "fill a missing phase"
         reply += f' To {reason}, observe {challenge["name"]}({challenge["input"]}).'
     elif challenge and challenge.get("kind") == "check":
         # The rival is a proposed test of the current rule. It has not
@@ -418,6 +477,10 @@ def plain_reply(result):
         notice += (f' The input to {current[1]["name"]} changed from {original[1]["input"]}'
                    f' to {current[1]["input"]}.')
     for old, new in zip(original, current):
+        if len(old.get("operators", [])) == len(new.get("operators", [])) == 1:
+            past, present = old["operators"][0], new["operators"][0]
+            if any(past[k] != present[k] for k in ("branches", "tests", "table", "exceptions")):
+                notice += f' The operator for {new["name"]} changed.'
         if len(old.get("routes", [])) == len(new.get("routes", [])) == 1:
             past, present = old["routes"][0], new["routes"][0]
             if past["lessons"] == present["lessons"]:

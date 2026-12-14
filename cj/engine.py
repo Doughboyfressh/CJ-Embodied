@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from itertools import chain
 from pathlib import Path
 from typing import Optional
 
@@ -22,6 +23,9 @@ DISCOVERY_LIMIT = 4
 INDUCTION_LIMIT = 8
 ROUTE_LIMIT = 8
 RUN_LIMIT = 3
+OPERATOR_LIMIT = 8
+EXCEPTION_LIMIT = 5
+RELATION_TABLES = frozenset((2, 4, 6, 8, 14))
 STEP_LIMIT = 8
 _MODES = {"v1": "affine-v1", "v2": "curve-v1", "v3": DISCOVERY, "v4": CYCLE}
 NUMERIC_CATALOGS = frozenset(_MODES.values()) | frozenset(
@@ -150,6 +154,40 @@ def _routes(encoded: str, scope: list[int], x: int) -> list[dict]:
     return routes
 
 
+def _operators(encoded: str, scope: list[int]) -> list[dict]:
+    """Validate one search tier. The journal checks the predicate evidence."""
+    operators = []
+    seen = set()
+    tier = None
+    for record in encoded.split("/") if encoded else []:
+        ids, refs, code, xs, flag, chosen, value = record.split(".")
+        branches = [_number(ref, 256, 1) for ref in ids.split(",")]
+        tests = _event_ids(refs, 256)
+        table = _number(code, 15)
+        exceptions = [_number(x, 999) for x in xs.split(",")] if xs else []
+        selected = _number(chosen, 256, 1)
+        # Only the tests have canonical ID order. Exchanging branches
+        # changes the program. A test may also be used as a branch.
+        if (not 1 <= len(branches) <= 2 or len(set(branches)) != len(branches)
+                or selected not in branches or not set(branches + tests).issubset(scope)
+                or len(tests) > 2 or len(exceptions) > EXCEPTION_LIMIT
+                or exceptions != sorted(set(exceptions))
+                or (len(branches) == 2) != bool(tests or exceptions)
+                or (tests and exceptions)
+                or table not in ((0,), (2,), RELATION_TABLES)[len(tests)]):
+            raise ValueError("Invalid operator definition")
+        shape = len(branches), len(tests), len(exceptions)
+        key = ids, refs, table
+        if (tier and shape != tier) or key in seen or len(operators) >= OPERATOR_LIMIT:
+            raise ValueError("Inconsistent operator alternatives")
+        tier = shape
+        seen.add(key)
+        operators.append(dict(branches=branches, tests=tests, table=table, exceptions=exceptions,
+                              ready=bool(_number(flag, 1)), selected=selected,
+                              output=_number(value, 1016991, -1006992) if value else None))
+    return operators
+
+
 def _pairs(encoded: str, scope: list[int], pinned: bool) -> list[dict]:
     # Each path ends at the first unusable input or the last leaf output.
     # The journal check below also verifies the exact lesson boundaries.
@@ -215,16 +253,23 @@ def _stage(encoded: str, expected: str, mode: str, generation: int) -> dict:
         sources, recipes, *binding = extension
         scope = _event_ids(sources, generation)
         if binding:
-            if len(binding) == 3:
+            if len(binding) > 2:
                 if rules or recipes:
-                    raise ValueError("Unexpected direct rule or pair in induction")
-                stage["routes"] = _routes(binding.pop(), scope, stage["input"])
+                    raise ValueError("Unexpected direct rule or pair in conditional discovery")
+                if len(binding) == 4 and not binding[2]:
+                    stage["operators"] = _operators(binding.pop(), scope)
+                    binding.pop()
+                elif len(binding) == 3:
+                    stage["routes"] = _routes(binding.pop(), scope, stage["input"])
+                else:
+                    raise ValueError("Invalid conditional discovery stage")
             ref, lost = binding
-            limit = INDUCTION_LIMIT if "routes" in stage else DISCOVERY_LIMIT
+            limit = INDUCTION_LIMIT if "routes" in stage or "operators" in stage else DISCOVERY_LIMIT
             if not 2 <= len(scope) <= limit:
                 raise ValueError("Invalid pinned discovery scope")
             expired = _event_ids(lost, generation)
-            if expired and (rules or recipes or stage.get("routes") or not set(expired).issubset(scope)):
+            if expired and (rules or recipes or stage.get("routes") or stage.get("operators")
+                            or not set(expired).issubset(scope)):
                 raise ValueError("Invalid expired discovery scope")
             stage.update(binding=_number(ref, generation, scope[-1] + 1), expired=expired)
         elif len(scope) > DISCOVERY_LIMIT + 1 or (len(scope) > DISCOVERY_LIMIT and (rules or recipes)):
@@ -236,12 +281,15 @@ def _stage(encoded: str, expected: str, mode: str, generation: int) -> dict:
 
 
 def _count(stage: dict) -> int:
-    return len(stage["rules"]) + len(stage.get("pairs", ())) + len(stage.get("routes", ()))
+    return (len(stage["rules"]) + len(stage.get("pairs", ())) + len(stage.get("routes", ()))
+            + len(stage.get("operators", ())))
 
 
 def _definite(stage: dict) -> bool:
     if _count(stage) != 1:
         return False
+    if "operators" in stage:
+        return stage["operators"][0]["ready"]
     if "routes" not in stage:
         return True
     route, = stage["routes"]
@@ -254,6 +302,8 @@ def _gap(stage: dict) -> Optional[int]:
 
 
 def _outputs(stage: dict) -> list[Optional[int]]:
+    if "operators" in stage:
+        return [op["output"] for op in stage["operators"]]
     if "routes" in stage:
         return [y for route in stage["routes"] for y in route["outputs"]]
     return [pair["value"] for pair in stage.get("pairs", ())]
@@ -276,11 +326,11 @@ def _numeric(catalog: str, verdict: str, subject: str, argument: str, value: str
     if stages[0]["input"] != x or any(not _count(s) or _gap(s) is not None for s in stages[:-1]):
         raise ValueError("Invalid numeric stage data")
     last = stages[-1]
-    # Induction can hit its bound on runs or ties even with a small pool.
+    # Either conditional search can hit a bound even with a small pool.
     limited = len(last.get("scope", [])) == DISCOVERY_LIMIT + 1
     outputs = set(_outputs(last))
     bad_mid = None in outputs
-    if (("routes" not in last and limited != (verdict == "limit"))
+    if (("routes" not in last and "operators" not in last and limited != (verdict == "limit"))
             or bool(last.get("expired")) != (verdict == "expired")
             or (_gap(last) is not None) != (verdict == "partial")
             or (not _count(last)) != (verdict in ("missing", "conflict", "limit", "expired"))
@@ -375,6 +425,11 @@ def _challenge(field: str, current: dict) -> Optional[dict]:
     if field.endswith(":fill"):
         name, x, _ = field.split(":")
         stage = next((s for s in current.get("stages", []) if s["name"] == name), None)
+        if stage and "operators" in stage:
+            op, = stage["operators"]
+            if op["ready"]:
+                raise ValueError("Unexpected operator challenge")
+            return dict(name=name, input=_number(x, 999), kind="fill")
         if stage and "routes" in stage:
             argument = _number(x, 999)
             route, = stage["routes"]
@@ -425,7 +480,7 @@ def _check_continuity(original: dict, current: dict, lesson: bool = False) -> No
     for old, new in zip(original.get("stages", []), current.get("stages", [])):
         if old.get("scope") != new.get("scope") or old.get("binding") != new.get("binding"):
             raise ValueError("Inconsistent discovery scope continuity")
-        if (old.get("pairs") or old.get("routes")) and _definite(old):
+        if (old.get("pairs") or old.get("routes") or old.get("operators")) and _definite(old):
             if new != old:
                 raise ValueError("Inconsistent discovery recipe continuity")
     if lesson and any(original.get(key) != current.get(key) for key in ("rules", "stages")):
@@ -468,6 +523,9 @@ def _target(proof: dict) -> str:
 
 
 def _recipe(stage: dict) -> tuple:
+    if "operators" in stage:
+        return tuple((op["branches"], op["tests"], op["table"], op["exceptions"], op["ready"])
+                     for op in stage["operators"])
     if "routes" in stage:
         return tuple((route["lessons"], route["cuts"], route["thin"]) for route in stage["routes"])
     return stage["rules"], [(pair["first"], pair["second"]) for pair in stage.get("pairs", [])]
@@ -479,11 +537,13 @@ class _History:
     def __init__(self, proofs: list[dict]):
         self.proofs = proofs
         self.versions = {"cube": "v1"}
-        self.bindings = {}  # name -> (scope command ID, immutable lesson IDs, induce)
+        self.bindings = {}  # name -> (scope command ID, immutable lesson IDs, search)
         self.live = {}  # current single-name numeric lessons, including duplicates
         self.steps = {}  # flattened pair paths, with each conditional as one step
         self.costs = {}  # worst-case steps, including conditional internals
+        self.selectors = {}  # learned predicates -> witnessed branch choices by input
         self.outputs = {}  # previously reported (lesson ID, input) -> output
+        self.excluded = set()  # exact residuals attest that this default did not fit
         self.recipes = {}
         self.decisions = {}
         self.active = {}
@@ -520,19 +580,22 @@ class _History:
             if self.bindings.pop(name, None) is None:
                 raise ValueError("Expected a pinned discovery scope")
             return
-        induce = words == ["induce"]
-        if induce and any(self.active.get(n) == name for n in self.traces):
-            raise ValueError("Cannot induce with active traces")
-        limit = INDUCTION_LIMIT if induce else DISCOVERY_LIMIT
-        refs = self._first(name) if induce or words == ["saved"] else _event_ids(",".join(words), number - 1)
+        search = words[0] if len(words) == 1 and words[0] in ("induce", "invent") else None
+        if search and any(self.active.get(n) == name for n in self.traces):
+            raise ValueError("Conditional discovery requires final measurements")
+        limit = INDUCTION_LIMIT if search else DISCOVERY_LIMIT
+        refs = self._first(name) if search or words == ["saved"] else _event_ids(",".join(words), number - 1)
         if (not 2 <= len(refs) <= limit or any(ref not in self.live for ref in refs)
                 or len({self.live[ref] for ref in refs}) != len(refs)
                 or any(self.live[ref] == name for ref in self._ancestry(refs))):
             raise ValueError("Invalid discovery scope references")
         costs = sorted(self.costs[ref] for ref in refs)
-        if (1 + costs[-1] if induce else sum(costs[-2:])) > STEP_LIMIT:
+        worst = 1 + costs[-1] if search else sum(costs[-2:])
+        if search == "invent":
+            worst += min(2, sum(ref in self.selectors for ref in refs))
+        if worst > STEP_LIMIT:
             raise ValueError("Discovery scope exceeds step limit")
-        self.bindings[name] = number, refs, induce
+        self.bindings[name] = number, refs, search
 
     def advance(self, number: int, op: str, words: list[str], target: str) -> None:
         name = target.partition(" ")[0]
@@ -550,7 +613,7 @@ class _History:
                 self.inputs[number] = int(target.partition(" ")[2])
                 if op == "trace" or (op == "correct" and int(words[0]) in self.traces):
                     if name in self.bindings and self.bindings[name][2]:
-                        raise ValueError("Cannot trace an induced subject")
+                        raise ValueError("Cannot trace a conditional subject")
                     self.traces.add(number)
         if op == "recover":
             self.epoch += 1
@@ -572,7 +635,16 @@ class _History:
                 self.steps[number] = (number,)
                 self.costs[number] = 1
                 if stage.get("routes"):
-                    self.costs[number] += max(self.costs[ref] for ref in stage["routes"][0]["lessons"])
+                    route, = stage["routes"]
+                    self.costs[number] += max(self.costs[ref] for ref in route["lessons"])
+                    if len(route["lessons"]) > 1:
+                        self.selectors[number] = {}
+                if stage.get("operators"):
+                    operator, = stage["operators"]
+                    self.costs[number] += len(operator["tests"]) + max(
+                        self.costs[ref] for ref in operator["branches"])
+                    if len(operator["branches"]) > 1:
+                        self.selectors[number] = {}
             # Save all witnessed endpoints, not just the input at which
             # the lesson was granted. A trace constrains an intermediate.
             self._output(number, stage["input"], self.proofs[number]["value"])
@@ -607,10 +679,9 @@ class _History:
         index = self.barriers if hard else self.changes
         revisions = [n for n, changed in index.items() if n > after and names.intersection(changed)]
         if hard:
-            # Losing a once-authorized route is permanent even if later
-            # evidence restores exactly the same cuts, labels and answer.
+            # Restoring a lost conditional cannot restore its authority.
             fixed = {s["name"]: _recipe(s) for s in proof.get("stages", [])
-                     if s.get("routes") and _definite(s)}
+                     if (s.get("routes") or s.get("operators")) and _definite(s)}
             if fixed:
                 for n, changed in self.changes.items():
                     if n > after and changed.intersection(fixed) and any(
@@ -629,17 +700,45 @@ class _History:
         prior = self.decisions.get((f'{source["subject"]} {x}', source["generation"]))
         return prior["value"] if prior else default
 
+    def _selection(self, operator: dict, x: int) -> tuple[int, int]:
+        # Follow just the branch choices attested by earlier lessons.
+        # Origin alone searches for a table and evaluates scalar functions.
+        if not operator["tests"]:
+            return 0, operator["branches"][int(x in operator["exceptions"])]
+        bucket = 0
+        for ref in operator["tests"]:
+            if ref not in self.selectors:
+                raise ValueError("Expected an earlier learned predicate")
+            choices = self.selectors[ref]
+            if x not in choices:
+                self._branch(ref, x)
+            bucket = 2 * bucket + choices[x]
+        return bucket, operator["branches"][(operator["table"] >> bucket) & 1]
+
+    def _branch(self, ref: int, x: int) -> int:
+        source = self.proofs[ref]["stages"][0]
+        if "routes" in source:
+            route, = source["routes"]
+            branch, = selected(route, x)
+            default = route["lessons"][0]
+        else:
+            operator, = source["operators"]
+            _, branch = self._selection(operator, x)
+            default = operator["branches"][0]
+        if ref in self.selectors:
+            self.selectors[ref][x] = branch != default
+        return branch
+
     def _output(self, ref: int, x: int, y: Optional[int], record: bool = True) -> None:
         # An immutable lesson must make the same claim in every route,
         # nested pair, and hypothetical probe, including failures.
-        if self._known(ref, x, y) != y:
+        if self._known(ref, x, y) != y or (ref, x, y) in self.excluded:
             raise ValueError("Inconsistent discovery recipe continuity")
         if record:
             self.outputs[ref, x] = y
         stage = self.proofs[ref]["stages"][0]
-        if stage.get("routes"):
-            branch, = selected(stage["routes"][0], x)
-            self._output(branch, x, y, record)
+        if stage.get("routes") or stage.get("operators"):
+            self._output(self._branch(ref, x), x, y, record)
         elif y is None and not stage.get("pairs"):
             raise ValueError("Missing primitive lesson output")
 
@@ -666,11 +765,8 @@ class _History:
             self._output(ref, argument, value)
             argument = value
 
-    def _check_routes(self, stage: dict, verdict: str, omitted: int) -> None:
-        if stage["expired"]:
-            return
-        # A cut describes the entire gap between adjacent measurements.
-        # Duplicates at one input provide only one witness for a region.
+    def _points(self, stage: dict, verdict: str, omitted: int) -> dict[int, int]:
+        # Duplicates at one input provide only one witness for a branch.
         points = {}
         for n, owner in self.active.items():
             if owner == stage["name"] and n != omitted:
@@ -679,6 +775,10 @@ class _History:
                     raise ValueError("Contradictory induction evidence")
         if (not points) != (verdict == "missing") or (verdict == "limit" and len(points) < 2):
             raise ValueError("Inconsistent induction evidence")
+        return points
+
+    def _check_routes(self, stage: dict, points: dict[int, int]) -> None:
+        # A cut describes the entire gap between adjacent measurements.
         for route in stage["routes"]:
             support = [0] * len(route["lessons"])
             for lo, hi in route["cuts"]:
@@ -692,6 +792,68 @@ class _History:
                 raise ValueError("Invalid induction support")
             for ref, y in zip(selected(route, stage["input"]), route["outputs"]):
                 self._output(ref, stage["input"], y)
+
+    def _check_operators(self, stage: dict, points: dict[int, int]) -> None:
+        operators = stage["operators"]
+        witnesses = []
+        for operator in operators:
+            tests = operator["tests"]
+            exceptions = operator["exceptions"]
+            default = operator["branches"][0]
+            if not set(exceptions) < points.keys() or 2 * len(exceptions) > len(points):
+                raise ValueError("Missing operator witnesses")
+            # A larger exception set would have a shorter reverse fit.
+            # At exact equality the complementary assignment must tie.
+            if 2 * len(exceptions) == len(points) and not any(
+                    rival["branches"] == operator["branches"][::-1]
+                    and rival["exceptions"] == sorted(points.keys() - set(exceptions))
+                    for rival in operators):
+                raise ValueError("Missing complementary operator")
+            for x in exceptions:
+                # A literal exception is a mismatch, not an arbitrary
+                # reassignment of an input also covered by the default.
+                if self._known(default, x) == points[x]:
+                    raise ValueError("Spurious operator exception")
+                self.excluded.add((default, x, points[x]))
+            buckets = set()
+            support = {ref: [] for ref in operator["branches"]}
+            for x, y in points.items():
+                bucket, branch = self._selection(operator, x)
+                buckets.add(bucket)
+                support[branch].append((x, y))
+                self._output(branch, x, y)
+            witnesses.append(support)
+            if len(buckets) != 1 << len(tests):
+                raise ValueError("Unwitnessed operator bucket")
+            if tests:
+                ready = len(points) >= 3
+            else:
+                ready = len(points) - len(exceptions) >= 2 and len(points) == max(points) - min(points) + 1
+            _, chosen = self._selection(operator, stage["input"])
+            if operator["ready"] != ready or operator["selected"] != chosen:
+                raise ValueError("Invalid operator support or selected branch")
+            self._output(chosen, stage["input"], operator["output"])
+        # If two lessons already gave identical answers on every witness
+        # for a displayed role, dropping the alias can turn a tie into
+        # authority. Compare only known receipts for that same selector.
+        for op, support in zip(operators, witnesses):
+            roles = [alt["branches"] for alt in operators if all(
+                alt[field] == op[field] for field in ("tests", "table", "exceptions"))]
+            for i, ref in enumerate(op["branches"]):
+                branches = op["branches"].copy()
+                for alias in stage["scope"]:
+                    branches[i] = alias
+                    if branches not in roles and all(self._known(alias, x) == y for x, y in support[ref]):
+                        raise ValueError("Missing witnessed operator alternative")
+            if len(op["tests"]) == 1:
+                # A transferred predicate can have a witnessed alias
+                # even when the two lessons compute unrelated numbers.
+                choices = self.selectors[op["tests"][0]]
+                tests = [alt["tests"] for alt in operators if alt["branches"] == op["branches"]]
+                for ref in stage["scope"]:
+                    if ref in self.selectors and [ref] not in tests and all(
+                            self.selectors[ref].get(x) == choices[x] for x in points):
+                        raise ValueError("Missing witnessed predicate alternative")
 
     def _check_interior(self, stage: dict, challenge: dict, observed: set[int]) -> None:
         winner, = stage["routes"][0]["lessons"]
@@ -719,12 +881,31 @@ class _History:
                         raise ValueError("Skipped a known induction check")
         raise ValueError("Invalid induction check input")
 
+    def _check_fill(self, operator: dict, observed: set[int], x: int) -> None:
+        lo, hi = min(observed), max(observed)
+        missing = object()
+        # The first reportable gap takes priority. A witnessed output
+        # can disprove a claimed skip without running the source lesson.
+        for q in chain(range(lo + 1, hi), (hi + 1, lo - 1), range(1000)):
+            if q in observed or not 0 <= q <= 999:
+                continue
+            _, ref = self._selection(operator, q)
+            y = self._known(ref, q, missing)
+            if y is missing:
+                if q == x:
+                    return
+            elif y is not None and 0 <= y <= 9999:
+                if q == x:
+                    return
+                raise ValueError("Skipped a known operator measurement")
+        raise ValueError("Invalid operator measurement")
+
     def check_challenge(self, proof: dict, challenge: Optional[dict]) -> None:
         if not challenge:
             return
         name, x = challenge["name"], challenge["input"]
         for stage in proof.get("stages", []):
-            if stage["name"] != name or "routes" not in stage:
+            if stage["name"] != name or not ("routes" in stage or "operators" in stage):
                 continue
             observed = {self.inputs[n] for n, owner in self.active.items() if owner == name}
             if x in observed:
@@ -733,7 +914,12 @@ class _History:
                 return self._check_interior(stage, challenge, observed)
             # A proposed experiment may make new claims, but cannot
             # contradict the saved lessons at an already witnessed input.
-            refs = {ref for route in stage["routes"] for ref in selected(route, x)}
+            if "operators" in stage:
+                if challenge.get("kind") == "fill":
+                    return self._check_fill(stage["operators"][0], observed, x)
+                refs = {self._selection(op, x)[1] for op in stage["operators"]}
+            else:
+                refs = {ref for route in stage["routes"] for ref in selected(route, x)}
             missing = object()
             known = [y for ref in refs if (y := self._known(ref, x, missing)) is not missing]
             unknown = len(refs) - len(known)
@@ -761,11 +947,12 @@ class _History:
             if "scope" not in stage:
                 continue
             if name in self.bindings:
-                binding, scope, induce = self.bindings[name]
+                binding, scope, search = self.bindings[name]
                 expired = [ref for ref in scope if ref not in self.live
                            or (omitted and self.depends_on([ref], omitted))]
                 if (stage.get("binding") != binding or stage.get("expired") != expired
-                        or ("routes" in stage) != induce):
+                        or ("routes" in stage) != (search == "induce")
+                        or ("operators" in stage) != (search == "invent")):
                     raise ValueError("Wrong discovery binding or expired references")
             else:
                 scope = self._first(self.active.get(omitted), primitives=True)[:DISCOVERY_LIMIT + 1]
@@ -773,9 +960,13 @@ class _History:
                     raise ValueError("Unexpected discovery binding")
             if stage["scope"] != scope:
                 raise ValueError("Wrong lesson references in discovery stage")
-            if "routes" in stage:
+            if ("routes" in stage or "operators" in stage) and not stage["expired"]:
                 verdict = proof["verdict"] if stage is proof["stages"][-1] else "value"
-                self._check_routes(stage, verdict, omitted)
+                points = self._points(stage, verdict, omitted)
+                if "operators" in stage:
+                    self._check_operators(stage, points)
+                else:
+                    self._check_routes(stage, points)
             for pair in stage["pairs"]:
                 self._check_path(pair, stage["input"])
 
