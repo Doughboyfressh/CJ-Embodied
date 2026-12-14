@@ -1,0 +1,160 @@
+// Each token is a pair of byte offsets into the original source. The last
+// pair is a zero-width EOF token. No token strings need to be copied.
+fn token(src: Text, tokens: List, pos: Int) -> Text {
+    if pos < 0 || pos >= size(tokens) / 2 { return ""; }
+    return slice(src, get(tokens, pos * 2), get(tokens, pos * 2 + 1));
+}
+
+// Count locations only on errors. A CRLF counts as one line break.
+fn lexError(src: Text, offset: Int, message: Text) -> Int {
+    let line: Int = 1;
+    let col: Int = 1;
+    let i: Int = 0;
+    while i < offset {
+        let c: Int = at(src, i);
+        if c == 13 || c == 10 {
+            if c == 13 && i + 1 < offset && at(src, i + 1) == 10 {
+                i = i + 1;
+            }
+            line = line + 1;
+            col = 1;
+        } else {
+            col = col + 1;
+        }
+        i = i + 1;
+    }
+    return fail(cat(cat(str(line), ":"), cat(str(col), cat(": ", message))));
+}
+
+fn errorAt(src: Text, tokens: List, pos: Int, message: Text) -> Int {
+    if pos < 0 || pos >= size(tokens) / 2 {
+        return lexError(src, len(src), message);
+    }
+    return lexError(src, get(tokens, pos * 2), message);
+}
+
+fn lexDigit(c: Int) -> Bool {
+    return c >= 48 && c <= 57;
+}
+
+fn lexLetter(c: Int) -> Bool {
+    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn lexWordEnd(src: Text, start: Int) -> Int {
+    let i: Int = start + 1;
+    while i < len(src) && (lexLetter(at(src, i)) || lexDigit(at(src, i))) {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn identifier(word: Text) -> Bool {
+    if len(word) == 0 || !lexLetter(at(word, 0)) { return false; }
+    if word == "fn" || word == "let" || word == "if" || word == "else" ||
+       word == "while" || word == "return" || word == "true" || word == "false" ||
+       word == "Int" || word == "Bool" || word == "Text" || word == "List" {
+        return false;
+    }
+    return lexWordEnd(word, 0) == len(word);
+}
+
+fn digits(word: Text) -> Bool {
+    let i: Int = 0;
+    while i < len(word) && lexDigit(at(word, i)) { i = i + 1; }
+    return i > 0 && i == len(word);
+}
+
+fn lexNumber(src: Text, start: Int) -> Int {
+    let i: Int = start;
+    let value: Int = 0;
+    while i < len(src) && lexDigit(at(src, i)) {
+        let d: Int = at(src, i) - 48;
+        // Check before multiplication, including literals with leading zeros.
+        if value > 922337203685477580 || (value == 922337203685477580 && d > 7) {
+            return lexError(src, start, "integer literal out of range for Int");
+        }
+        value = value * 10 + d;
+        i = i + 1;
+    }
+    return i;
+}
+
+fn lexString(src: Text, start: Int) -> Int {
+    let i: Int = start + 1;
+    while i < len(src) {
+        let c: Int = at(src, i);
+        if c == 34 { return i + 1; }
+        if c < 32 || c > 126 {
+            return lexError(src, i, "expected printable ASCII inside string");
+        }
+        if c == 92 {
+            if i + 1 == len(src) { return lexError(src, i, "incomplete escape"); }
+            let e: Int = at(src, i + 1);
+            if e != 34 && e != 92 && e != 110 && e != 114 && e != 116 {
+                return lexError(src, i, "invalid string escape");
+            }
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    return lexError(src, start, "unterminated string");
+}
+
+fn lexSymbol(src: Text, start: Int) -> Int {
+    if start + 1 < len(src) {
+        let op: Text = slice(src, start, start + 2);
+        if op == "->" || op == "==" || op == "!=" || op == "<=" ||
+           op == ">=" || op == "&&" || op == "||" { return start + 2; }
+    }
+    let symbols: Text = "(){}:,;=<>!+-*/%";
+    let i: Int = 0;
+    while i < len(symbols) {
+        if at(symbols, i) == at(src, start) { return start + 1; }
+        i = i + 1;
+    }
+    return lexError(src, start, "unexpected source character");
+}
+
+fn lexComment(src: Text, start: Int) -> Int {
+    let i: Int = start + 2;
+    while i < len(src) {
+        let c: Int = at(src, i);
+        if c == 10 || c == 13 { return i; }
+        if c != 9 && (c < 32 || c > 126) {
+            return lexError(src, i, "invalid source byte in comment");
+        }
+        i = i + 1;
+    }
+    return i;
+}
+
+fn lexEnd(src: Text, start: Int) -> Int {
+    let c: Int = at(src, start);
+    if lexLetter(c) { return lexWordEnd(src, start); }
+    if lexDigit(c) { return lexNumber(src, start); }
+    if c == 34 { return lexString(src, start); }
+    return lexSymbol(src, start);
+}
+
+fn lex(src: Text) -> List {
+    let tokens: List = list();
+    let i: Int = 0;
+    while i < len(src) {
+        let c: Int = at(src, i);
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            i = i + 1;
+        } else {
+            if c == 47 && i + 1 < len(src) && at(src, i + 1) == 47 {
+                i = lexComment(src, i);
+            } else {
+                push(tokens, i);
+                i = lexEnd(src, i);
+                push(tokens, i);
+            }
+        }
+    }
+    push(tokens, len(src));
+    push(tokens, len(src));
+    return tokens;
+}

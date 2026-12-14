@@ -1,0 +1,148 @@
+// CJ at the stream. All data, including the observations, are fictional.
+// A row stores mass (g), volume (cm^3), red (1/0), round (1/0).
+fn sample(rows: List, mass: Int, volume: Int, red: Int, round: Int) -> Int {
+    push(rows, mass);
+    push(rows, volume);
+    push(rows, red);
+    push(rows, round);
+    return size(rows) / 4 - 1;
+}
+
+fn objectName(id: Int) -> Text {
+    if id == 0 { return "red ball"; }
+    if id == 1 { return "small red wooden block"; }
+    if id == 2 { return "blue glass marble"; }
+    if id == 3 { return "red metal block"; }
+    if id == 4 { return "plain wooden cube"; }
+    fail("Unknown sample");
+    return "";
+}
+
+// The fixtures are separate from the rule predictions. The selector
+// never calls this function. Reveal one observation per experiment.
+fn observe(id: Int) -> Bool {
+    if id == 0 { return true; }
+    if id == 1 { return true; }
+    if id == 2 { return false; }
+    if id == 3 { return false; }
+    if id == 4 { return true; }
+    fail("Missing observation");
+    return false;
+}
+
+fn ruleName(rule: Int) -> Text {
+    if rule == 0 { return "red"; }
+    if rule == 1 { return "round"; }
+    if rule == 2 { return "under 50 g"; }
+    return "less dense than water";
+}
+
+fn floats(rule: Int, rows: List, id: Int) -> Bool {
+    let i: Int = 4 * id;
+    if rule == 0 { return get(rows, i + 2) == 1; }
+    if rule == 1 { return get(rows, i + 3) == 1; }
+    if rule == 2 { return get(rows, i) < 50; }
+    // Water is modeled as 1 g/cm^3. Compare without rounding.
+    return get(rows, i) < get(rows, i + 1);
+}
+
+fn votes(rules: List, rows: List, id: Int) -> Int {
+    let yes: Int = 0;
+    let i: Int = 0;
+    while i < size(rules) {
+        if floats(get(rules, i), rows, id) { yes = yes + 1; }
+        i = i + 1;
+    }
+    return yes;
+}
+
+// Maximize the number of pairs of rules that disagree. A previous
+// experiment scores zero because all remaining rules agree on it.
+fn choose(rules: List, rows: List) -> Int {
+    let best: Int = -1;
+    let score: Int = 0;
+    let id: Int = 1;
+    while id < size(rows) / 4 {
+        let yes: Int = votes(rules, rows, id);
+        let split: Int = yes * (size(rules) - yes);
+        if split > score {
+            best = id;
+            score = split;
+        }
+        id = id + 1;
+    }
+    return best;
+}
+
+fn outcome(id: Int, result: Bool) -> Text {
+    if result { return cat(objectName(id), " floats"); }
+    return cat(objectName(id), " sinks");
+}
+
+fn update(rules: List, rows: List, id: Int) -> List {
+    let seen: Bool = observe(id);
+    print(cat("Observe | ", outcome(id, seen)));
+    let keep: List = list();
+    let i: Int = 0;
+    write("Still possible");
+    while i < size(rules) {
+        let rule: Int = get(rules, i);
+        if floats(rule, rows, id) == seen {
+            push(keep, rule);
+            write(cat(" | ", ruleName(rule)));
+        }
+        i = i + 1;
+    }
+    print("");
+    if size(keep) == 0 { fail("No candidate explains every observation."); }
+    return keep;
+}
+
+fn main() -> Int {
+    let budget: Int = 2;
+    if argc() > 0 {
+        if argc() != 1 || arg(0) != "--one-test" {
+            fail("Usage: stream [--one-test]");
+        }
+        budget = 1;
+    }
+
+    let rows: List = list();
+    let ball: Int = sample(rows, 30, 90, 1, 1);
+    sample(rows, 20, 32, 1, 0);
+    sample(rows, 20, 8, 0, 1);
+    sample(rows, 160, 20, 1, 0);
+
+    let rules: List = list();
+    while size(rules) < 4 { push(rules, size(rules)); }
+    print("CJ at the stream");
+    rules = update(rules, rows, ball);
+    while size(rules) > 1 && budget > 0 {
+        let id: Int = choose(rules, rows);
+        if id < 0 {
+            print("No remaining experiment separates the rules.");
+            return 0;
+        }
+        let yes: Int = votes(rules, rows, id);
+        write(cat("Test    | ", objectName(id)));
+        write(cat(" | float ", str(yes)));
+        print(cat(" | sink ", str(size(rules) - yes)));
+        rules = update(rules, rows, id);
+        budget = budget - 1;
+    }
+
+    // Hold the cube out of the experiment tray until selection is over.
+    let cube: Int = sample(rows, 75, 125, 0, 0);
+    let count: Int = votes(rules, rows, cube);
+    if count > 0 && count < size(rules) {
+        print("Withhold prediction | rules disagree on the plain wooden cube.");
+        return 0;
+    }
+    let prediction: Bool = count > 0;
+    print(cat("Predict | ", outcome(cube, prediction)));
+    let actual: Bool = observe(cube);
+    print(cat("Observe | ", outcome(cube, actual)));
+    if prediction != actual { fail("Prediction missed. Revisit the rules."); }
+    print("Prediction matched.");
+    return 0;
+}

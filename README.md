@@ -1,0 +1,224 @@
+# CJ Universe
+
+**Can CJ learn how to learn by living in a world he can experiment with?**
+
+![CJ holding the red ball on a hillside overlooking Terra, its research dome and distant city](docs/vision/terra.png)
+
+*Terra, as we imagine it. All eight illustrations in this guide are generated concept art. The runnable project begins with the language underneath this world.*
+
+[Start here](#run-origin) · [First experiment](#cj-at-the-stream) · [Nine systems](#the-nine-systems) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
+
+## Where we are
+
+CJ Universe is an independent project built from scratch. Our goal is an embodied intelligence that can notice uncertainty, design an experiment, explain the result, and turn a discovery into a skill it can use somewhere new. We also want to find out whether CJ can improve his own learning algorithms under independent evaluation.
+
+| Milestone | Evidence |
+|---|---|
+| **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
+| **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
+| **Next engineering step** | Specify a portable instruction format, then run a small subset of Origin in Fabric's reference interpreter and compare it with native execution. |
+| **Proposed** | Fabric, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
+
+The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
+
+## Run Origin
+
+Start in the project root on Linux with Python 3.9+, a C11 compiler available as `cc`, a POSIX shell and standard command-line utilities. The build uses the Python standard library. No model weights, external services or packages are required. Use trusted source files. Origin currently produces native programs with the permissions of the host process.
+
+```sh
+./origin.sh test
+./origin.sh run examples/hello.ori
+./origin.sh run examples/clock.ori
+./origin.sh run examples/stream.ori --one-test
+./origin.sh run examples/stream.ori
+```
+
+The driver builds the compiler on first use. Set `CC` to select a C compiler. A program can be as small as this.
+
+```origin
+fn main() -> Int {
+    print("Hello, CJ!");
+    return 0;
+}
+```
+
+| Command | Result |
+|---|---|
+| `./origin.sh build` | Rebuild the compiler from source and verify that successive translations stabilize |
+| `./origin.sh check examples/stream.ori` | Check tokens, declarations, scopes, signatures and types |
+| `./origin.sh emit-c examples/stream.ori` | Inspect the generated C11 source |
+| `./origin.sh compile examples/stream.ori build/stream` | Create a standalone native executable |
+| `./origin.sh run examples/stream.ori` | Compile and run, passing through any arguments and standard input |
+| `./origin.sh test` | Rebuild, test language behavior and errors, compare arithmetic with Python and verify examples |
+
+Read the [language reference](docs/origin.md) and [example walkthrough](examples/README.md). Origin 0.1 supports functions, forward calls, recursion, local variables, conditions, loops, short-circuit logic, checked signed arithmetic, byte strings and mutable integer lists. Runtime allocations live until process exit. A long-running world will require a different memory strategy.
+
+## CJ at the stream
+
+![CJ touching a red ball floating in a stream](docs/vision/stream.png)
+
+A red ball floats. Is that because it is red, round, light, or less dense than water? CJ's first program has four possible rules, a tray of objects and a budget. Trying another object that fits all four rules would teach it little.
+
+The [stream program](examples/stream.ori) chooses the test that separates the most pairs of rules. A blue glass marble splits the four predictions evenly. It sinks. A red metal block then distinguishes color from density. It sinks too. Only then does the program receive the description of a wooden cube.
+
+| Experiment budget | What the program does |
+|---|---|
+| One test | Two candidates disagree about the cube. The program withholds a prediction and never reads the answer. |
+| Two tests | One rule survives. The program predicts that the cube floats, then checks the held-out observation. |
+
+The program computes the experiment order. We supplied the rules and fictional observations. The next research challenge is to generate candidate explanations, choose measurements through the body and handle noise or a missing correct rule.
+
+![Inside a thought, a memory of the ball and a new observation of the cube branch into two predictions](docs/vision/thought.png)
+
+*The distinction that matters most is between a memory, a prediction and a fresh observation. An imagined outcome can guide an experiment. Only the actual experiment can supply its result.*
+
+## The nine systems
+
+| System | Responsibility in the proposed design |
+|---|---|
+| **CJ** | Combine perception, language, goals and evidence into decisions. Maintain a continuing identity. |
+| **Origin** | Express the compiler, runtime, algorithms and learned skills in a common programming language. |
+| **Axiom** | Check reasoning, compare rival explanations and report uncertainty. |
+| **Continuum** | Preserve one versioned history of observations, decisions, corrections and skills. |
+| **Soma** | Sense, move, handle objects and manage effort through a digital body. |
+| **Terra** | Simulate a persistent world with hidden causes and physical consequences. |
+| **Fabric** | Provide virtual computation, memory, storage, scheduling and snapshots. |
+| **Horizon** | Imagine alternative futures using CJ's learned model of Terra. |
+| **Genesis** | Propose, test and refine concepts, programs, tools and learning strategies in isolation. |
+
+```mermaid
+flowchart TD
+    Terra["Terra"] -->|sensory input| Soma["Soma"]
+    Soma -->|observations| CJ["CJ"]
+    CJ -->|actions| Soma
+    Soma -->|physical effects| Terra
+    CJ <-->|evidence and episodes| M["Continuum"]
+    CJ <-->|possible futures| H["Horizon"]
+    H -->|predictions| A["Axiom"]
+    M -->|evidence| A
+    A -->|supported choices| CJ
+    M -->|practice cases| G["Genesis"]
+    G -->|candidate skills| V["Independent evaluation"]
+    V -->|accepted versions| M
+```
+
+Origin is the implementation language. Fabric is the planned execution environment beneath these systems. See the [technical design](docs/architecture.md) for boundaries, responsibilities and recovery.
+
+## How CJ would think
+
+![Close-up of CJ's proposed synthetic brain and optical pathways](docs/vision/brain.png)
+
+We want a hybrid, embodied architecture. Learned perception can recognize patterns. Typed programs and symbolic checks can represent what a rule means, where it works and which evidence could overturn it. A predictive world model connects the two.
+
+| Timescale | Cognitive work |
+|---|---|
+| Reflexes | Sensory processing, attention to urgent signals, balance, grip and motor control |
+| Deliberation | Perception, language, world modeling, recall, reasoning, imagination, curiosity, executive decisions and planning |
+| Reflection | Review outcomes, identify knowledge gaps, consolidate experience, assess reasoning and invent new strategies |
+
+CJ should predict what will change **after an action**, record that prediction, act, observe and revise. Next-token prediction may help with language. Other objectives include predicting sensory changes, explaining a failure, selecting informative tests and reducing the cost of solving unfamiliar tasks.
+
+Candidate approaches include neural perception, transformers for language, recurrent state for sequences, graphs for relations, reinforcement learning for control, active learning for selecting experiments, symbolic inference, program synthesis and evolutionary search. Each earns its place by improving a measured outcome under a comparable budget.
+
+### One history and one way to make a decision
+
+Continuum would provide working, episodic, semantic, procedural, causal, spatial, reflective and prospective views of the same history. A reusable skill would contain an executable Origin program, input types, tested scope, evidence, dependencies, exceptions, version and cost. Aliases must preserve the same identity. Proposed knowledge from external models must retain its source and pass independent tests.
+
+1. **Snapshot** the relevant observations, rule catalog, body state and versions.
+2. **Decide** which answers or actions the surviving alternatives support. Include missing evidence and search limits.
+3. **Stage** a proposed change privately and check its cost and preconditions.
+4. **Commit** once after rechecking the dependencies. Record the consequences for the next decision.
+
+Answering one input, explaining an earlier decision, saving a current belief and promoting a general skill require different evidence. Corrections should withdraw dependent claims and keep earlier reasoning available for inspection. The same dependency records could let Fabric reuse unchanged work. A new rival rule must invalidate an old agreement even if no measurement changed.
+
+### Imagination and self-improvement
+
+Terra owns the world. Horizon predicts it from information available to CJ. Each imagined branch has its own changes, clock and random state. Previewing futures must leave lived time, energy and memory untouched.
+
+Genesis would study failures, invent a change, compile it in Origin, and test it on isolated copies. An independent evaluator compares it with the strongest existing strategy at equal cost on fresh tasks. Candidates cannot change their own scores, evaluator, release rules or live history. Preserve failed trials and a working rollback version. A meaningful recursive test is whether one accepted improvement helps discover a second improvement that also passes fresh evaluations.
+
+## Soma and Terra
+
+| Through CJ's eyes | Soma in Terra | Inside Soma |
+|---|---|---|
+| ![First-person view of the ball, a ramp, blocks and hands](docs/vision/eyes.png) | ![CJ holding the red ball beside the stream](docs/vision/soma.png) | ![Soma cutaway showing sensors, muscles, ribs and the thermal system](docs/vision/anatomy.png) |
+
+**Soma** is a digital body. Proposed stereo eyes can turn, focus and trade central detail for peripheral coverage. CJ should learn depth, motion, object permanence, visual attention and hand-eye coordination by looking and acting. Directional sound, contact, pressure, slip, texture, temperature, joint position, balance and internal effort supply additional evidence. There are no hidden object labels in the sensory feed.
+
+A simulated skeleton, articulated hands and feet, tendons and muscles constrain reach and force. Fatigue, energy stores, circulation, cooling, rest, damage, repair and adaptation give actions lasting costs. The illustrated anatomy is a design vocabulary. Each added mechanism should create a measurable perception, prediction or control problem. Start with one grip and one object.
+
+**Terra** begins at a stream and grows toward the pavilion, discovery valley, research dome, city and mountains. We want a persistent environment with gravity, friction, buoyancy, terrain, materials, changing weather, light, sound, seasons, resources and tools. Later challenges include construction, other agents, cooperation, ecosystems and exploration beyond the valley. Photorealistic rendering is a long-term visual goal.
+
+| Simulation mode | Rule |
+|---|---|
+| Lived world | Maintain consistent physics and persistent consequences. An object can keep moving after CJ looks away. |
+| Accelerated practice | Run isolated trials faster when compute allows. Keep practice separate from personal history. |
+| Experimental worlds | Vary gravity, materials or the body and record which assumptions changed. Verify transfer before applying discoveries in the lived world. |
+
+Before adding expensive detail, compare the learner's decisions with and without it. Test that two worlds with identical sensor histories induce the same behavior under the same policy and random stream until something observable changes.
+
+## Origin and Fabric
+
+![Conceptual display of Fabric's virtual processor, memory banks, storage and interconnect inside Terra](docs/vision/fabric.png)
+
+*The cabinet is how CJ might inspect Fabric from inside Terra. Fabric itself is planned as software running on a physical host.*
+
+### Building the language
+
+Origin is the language. CJ is the intelligence we want to build with it. Self-hosting means that the compiler is written in the language it compiles.
+
+1. The [Python seed](origin/bootstrap/seed.py) reads the [Origin compiler](origin/compiler) in filename order. A host C11 toolchain builds the first executable using the [runtime](origin/runtime/origin.h).
+2. Stage 1 compiles the same Origin source to C. The host builds stage 2. Stage 2 repeats the process to produce stage 3.
+3. The [bootstrap script](tools/bootstrap.sh) requires the stage 2 and 3 C files to match byte for byte, then checks a stage 3 replay. It reports whether native binaries also match on this host. Stable output alone cannot prove compiler correctness.
+4. The [test driver](tools/test.sh) checks independent expectations for valid programs, rejection, runtime faults, arithmetic and example output. Python is used for initial bootstrapping and tests. The built compiler runs without Python. Generating a new native executable still requires the C toolchain.
+
+The language roadmap includes an intermediate representation shared across backends, modules, data types for richer records, a standard library, memory management for long-running programs, optimization, a debugger, profiler, interactive shell and package management. Keep ahead-of-time execution for stable programs, an interpreter for checking semantics, and consider just-in-time compilation for frequent guest code after measuring it.
+
+### Building a virtual computer
+
+Build Fabric's host runtime first. Teach Origin to emit guest instructions and assemble a bootable image. A later self-hosting milestone is to run the compiler *inside* Fabric and reproduce the guest image. Soma, Terra and the cognitive systems should each have initialization, diagnostics and recovery routines. They share one language toolchain.
+
+| Proposed layer | What it owns |
+|---|---|
+| VM and boot | Virtual CPU, instruction semantics, firmware, bootloader, device interfaces, interconnect and reference interpreter |
+| One guest OS kernel | Scheduling, memory isolation, resource budgets, permissions, virtual clocks, faults and communication |
+| Memory and devices | Virtual RAM, caches, virtual disk, files, snapshots, permitted network and sensor interfaces |
+| Specialized compute kernels | Parallel graphics, tensor math, perception, search, memory lookup, motor control, contact physics and simulation |
+| Origin runtime | Types, allocation, errors and the interface between Origin programs and guest services |
+
+Fabric should make useful work cheaper through batching, compiling stable code, sharing read-only pages until a write, saving changed pages, reusing verified results and forking plans at the first different action. The physical host still sets the resource limits.
+
+**Performance target to test.** For selected body routines, aim for a median time within 1.25 times optimized native execution with equal input, precision, thread count, algorithm and checking duties. This target is unmeasured. Report cold starts, whole-turn latency, tail latency and memory. Verify outputs, faults and work accounting against the interpreter. Count profile revisions, world ticks, guest work and elapsed host time separately.
+
+### Waking CJ up
+
+Once an image exists, an ordinary restart should restore it. Boot Fabric, verify the kernel, start the runtime, recover Continuum, match the saved Terra and Soma revisions, restore Axiom and Horizon, start Genesis in isolation, then check CJ's pending actions before enabling movement. Keep innate capabilities, acquired knowledge, personal history and software versions distinct. Upgrades must preserve identity and avoid replaying an action or charging energy twice.
+
+## Roadmap
+
+**The Origin foundation is underway. Phase 1 remains the first system-wide gate.** The table specifies what evidence is needed to advance. It makes no calendar commitments.
+
+| Phase | Question | Required demonstration |
+|---|---|---|
+| 1 · Unification | Does every route honor the same evidence? | Chat, recall, lessons, plans, simulations and actions agree on supported uses. Reject disputed actions, allow valid ones, propagate corrections and account for every live writer. |
+| 2 · Continuity | Can CJ resume the same life? | Interrupt before and after a commit. Restore world, body, history and unfinished goals with no duplicated movement or cost. |
+| 3 · Autonomy | Can CJ choose what to investigate? | Identify uncertainty during a goal, choose a useful test under a budget, revise a rule and continue. Compare with fixed and random tests. |
+| 4 · Complexity | Can CJ combine skills under pressure? | Deliver the named parcel Nova over a ridge with enough energy to return. Diagnose a slipping grip, fatigue or a changed parcel through observations alone. |
+| 5 · Generalization | Does a discovery travel? | Apply the same method to an unfamiliar faulty scanner or damaged tag. Score the first attempt separately from subsequent learning. |
+
+### Work queue
+
+- [x] Create an independent repository and record the visual direction.
+- [x] Build the Origin compiler, seed, runtime and command-line tools.
+- [x] Rebuild Origin with itself and compare successive generations.
+- [x] Run the first bounded experiment and its insufficient-evidence control.
+- [ ] Define the first Fabric instruction subset, resource counters and trap behavior.
+- [ ] Execute the same small Origin program on the host and the Fabric interpreter. Compare results and costs.
+- [ ] Establish one decision and memory path for the stream experiment, including conflicting evidence and withdrawal.
+- [ ] Extend that path across every live reader and writer before leaving Phase 1.
+
+### How to keep the project honest
+
+Run `./origin.sh test` from a clean checkout. Include a successful case and a counterexample with each capability. Report failures, cost and remaining limitations. Keep untested ideas labeled as proposals. Update this page when a milestone has an executable check. The [architecture notes](docs/architecture.md) explain the design decisions, and the [research plan](docs/experiments.md) defines the controls and transfer tests.
+
+The long-term aim is for CJ to discover a useful principle in one setting, explain when it applies, encode it in Origin and use it to solve a problem we never showed him.

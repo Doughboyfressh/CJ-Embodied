@@ -1,0 +1,8 @@
+fn main() -> Int {
+    let name: Text = "CJ";
+    if argc() > 0 {
+        name = arg(0);
+    }
+    print(cat("Hello, ", cat(name, "!")));
+    return 0;
+}

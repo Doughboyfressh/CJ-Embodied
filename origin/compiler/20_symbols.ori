@@ -1,0 +1,184 @@
+// The few mutable fields needed while compiling one function are kept in
+// a cursor [token index, last temporary, nesting depth, emit flag].
+fn cursor(pos: Int, output: Bool) -> List {
+    let c: List = list();
+    push(c, pos);
+    push(c, 0);
+    push(c, 0);
+    push(c, 0);
+    if output { set(c, 3, 1); }
+    return c;
+}
+
+fn peek(s: Text, t: List, c: List) -> Text {
+    return token(s, t, get(c, 0));
+}
+
+fn advance(c: List) -> Int {
+    return set(c, 0, get(c, 0) + 1);
+}
+
+fn want(s: Text, t: List, c: List, word: Text) -> Int {
+    if peek(s, t, c) != word {
+        return errorAt(s, t, get(c, 0), cat("expected ", word));
+    }
+    return advance(c);
+}
+
+fn enter(s: Text, t: List, c: List) -> Int {
+    if get(c, 2) >= 128 {
+        return errorAt(s, t, get(c, 0), "nesting limit exceeded");
+    }
+    return set(c, 2, get(c, 2) + 1);
+}
+
+fn leave(c: List) -> Int {
+    return set(c, 2, get(c, 2) - 1);
+}
+
+fn emit(c: List, text: Text) -> Int {
+    if get(c, 3) == 1 { return write(text); }
+    return 0;
+}
+
+fn nextName(s: Text, t: List, c: List) -> Int {
+    if !identifier(peek(s, t, c)) {
+        return errorAt(s, t, get(c, 0), "expected identifier");
+    }
+    return advance(c) - 1;
+}
+
+fn nextType(s: Text, t: List, c: List) -> Int {
+    let k: Text = peek(s, t, c);
+    if k != "Int" && k != "Text" && k != "Bool" && k != "List" {
+        return errorAt(s, t, get(c, 0), "expected a type");
+    }
+    return advance(c) - 1;
+}
+
+fn cType(k: Text) -> Text {
+    if k == "Int" { return "int64_t"; }
+    if k == "Text" { return "OText"; }
+    if k == "Bool" { return "bool"; }
+    return "OList";
+}
+
+// Builtin signatures give the result type first, then the arguments.
+fn builtin(name: Text) -> Text {
+    if name == "write" || name == "print" || name == "fail" || name == "len" { return "IT"; }
+    if name == "arg" || name == "chr" || name == "str" { return "TI"; }
+    if name == "read" { return "T"; }
+    if name == "argc" { return "I"; }
+    if name == "at" { return "ITI"; }
+    if name == "slice" { return "TTII"; }
+    if name == "cat" { return "TTT"; }
+    if name == "list" { return "L"; }
+    if name == "get" || name == "push" { return "ILI"; }
+    if name == "set" { return "ILII"; }
+    if name == "size" { return "IL"; }
+    return "";
+}
+
+fn builtinType(sig: Text, i: Int) -> Text {
+    let code: Text = slice(sig, i, i + 1);
+    if code == "T" { return "Text"; }
+    if code == "L" { return "List"; }
+    return "Int";
+}
+
+fn cName(name: Text) -> Text {
+    if name == "main" || builtin(name) != "" { return cat("o_", name); }
+    return cat("u_", name);
+}
+
+// Each local points to its name token in either a parameter or a typed
+// declaration. The type token is two tokens later. Slot zero is stack depth.
+fn local(s: Text, t: List, vars: List, name: Text) -> Int {
+    let i: Int = get(vars, 0);
+    while i > 0 {
+        if token(s, t, get(vars, i)) == name { return get(vars, i); }
+        i = i - 1;
+    }
+    return -1;
+}
+
+fn bind(s: Text, t: List, vars: List, pos: Int) -> Int {
+    let word: Text = token(s, t, pos);
+    if local(s, t, vars, word) >= 0 {
+        return errorAt(s, t, pos, cat("duplicate local ", word));
+    }
+    let slot: Int = set(vars, 0, get(vars, 0) + 1);
+    if slot == size(vars) { return push(vars, pos); }
+    return set(vars, slot, pos);
+}
+
+fn localType(s: Text, t: List, vars: List, pos: Int) -> Text {
+    let word: Text = token(s, t, pos);
+    let found: Int = local(s, t, vars, word);
+    if found < 0 { errorAt(s, t, pos, cat("unknown local ", word)); }
+    return token(s, t, found + 2);
+}
+
+// Function table records: name token, arity, return type token.
+// Parameter i begins at name + 2 + 4*i. All headers are validated before
+// any body can call a function, so forward references are ordinary calls.
+fn findFn(s: Text, t: List, fns: List, word: Text) -> Int {
+    let i: Int = 0;
+    while i < size(fns) {
+        if token(s, t, get(fns, i)) == word { return i; }
+        i = i + 3;
+    }
+    return -1;
+}
+
+fn parameter(fns: List, f: Int, i: Int) -> Int {
+    return get(fns, f) + 2 + 4 * i;
+}
+
+fn signatures(s: Text, t: List) -> List {
+    let fns: List = list();
+    let c: List = cursor(0, false);
+    while peek(s, t, c) != "" {
+        want(s, t, c, "fn");
+        let pos: Int = nextName(s, t, c);
+        let name: Text = token(s, t, pos);
+        if builtin(name) != "" || findFn(s, t, fns, name) >= 0 {
+            errorAt(s, t, pos, cat("duplicate function ", name));
+        }
+        want(s, t, c, "(");
+        let count: Int = 0;
+        if peek(s, t, c) != ")" {
+            let more: Bool = true;
+            while more {
+                nextName(s, t, c);
+                want(s, t, c, ":");
+                nextType(s, t, c);
+                count = count + 1;
+                more = peek(s, t, c) == ",";
+                if more { advance(c); }
+            }
+        }
+        want(s, t, c, ")");
+        want(s, t, c, "->");
+        let result: Int = nextType(s, t, c);
+        if name == "main" && (count != 0 || token(s, t, result) != "Int") {
+            errorAt(s, t, pos, "expected fn main() -> Int");
+        }
+        push(fns, pos);
+        push(fns, count);
+        push(fns, result);
+        want(s, t, c, "{");
+        let depth: Int = 1;
+        while depth > 0 {
+            let word: Text = peek(s, t, c);
+            if word == "" { errorAt(s, t, get(c, 0), "expected }"); }
+            if word == "{" { depth = depth + 1; }
+            if word == "}" { depth = depth - 1; }
+            advance(c);
+        }
+    }
+    if findFn(s, t, fns, "main") < 0 {
+        errorAt(s, t, get(c, 0), "missing fn main() -> Int");
+    }
+    return fns;
+}

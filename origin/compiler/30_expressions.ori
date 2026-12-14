@@ -1,0 +1,191 @@
+// An expression returns its Origin type and leaves its value in the newest
+// C temporary. Materializing subexpressions in order also sequences effects
+// in argument lists, where C does not promise left-to-right evaluation.
+fn latest(c: List) -> Text {
+    return cat("t_", str(get(c, 1)));
+}
+
+fn startValue(c: List, kind: Text) -> Int {
+    set(c, 1, get(c, 1) + 1);
+    emit(c, cType(kind));
+    emit(c, " ");
+    emit(c, latest(c));
+    return emit(c, " = ");
+}
+
+fn value(c: List, kind: Text, expr: Text) -> Text {
+    startValue(c, kind);
+    emit(c, expr);
+    emit(c, ";\n");
+    return kind;
+}
+
+fn literal(c: List, word: Text) -> Text {
+    startValue(c, "Text");
+    emit(c, "o_text(");
+    // All source escapes are C escapes. Quoting question marks also keeps
+    // C11 implementations from recognizing trigraphs before tokenization.
+    let i: Int = 0;
+    let start: Int = 0;
+    while i < len(word) {
+        if at(word, i) == 63 {
+            emit(c, slice(word, start, i));
+            emit(c, "\\?");
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    emit(c, slice(word, start, i));
+    emit(c, ");\n");
+    return "Text";
+}
+
+fn precedence(op: Text) -> Int {
+    if op == "||" { return 1; }
+    if op == "&&" { return 2; }
+    if op == "==" || op == "!=" { return 3; }
+    if op == "<" || op == ">" || op == "<=" || op == ">=" { return 4; }
+    if op == "+" || op == "-" { return 5; }
+    if op == "*" || op == "/" || op == "%" { return 6; }
+    return 0;
+}
+
+fn arithmetic(op: Text) -> Text {
+    if op == "+" { return "o_add"; }
+    if op == "-" { return "o_sub"; }
+    if op == "*" { return "o_mul"; }
+    if op == "/" { return "o_div"; }
+    return "o_mod";
+}
+
+fn requireType(s: Text, t: List, pos: Int, expected: Text, actual: Text) -> Int {
+    if expected != actual {
+        return errorAt(s, t, pos, cat(cat("expected ", expected), cat(", got ", actual)));
+    }
+    return 0;
+}
+
+fn typedExpr(s: Text, t: List, c: List, fns: List, vars: List, expected: Text) -> Text {
+    let pos: Int = get(c, 0);
+    let kind: Text = expression(s, t, c, fns, vars, 1);
+    requireType(s, t, pos, expected, kind);
+    return latest(c);
+}
+
+fn call(s: Text, t: List, c: List, fns: List, vars: List, pos: Int) -> Text {
+    let name: Text = token(s, t, pos);
+    let sig: Text = builtin(name);
+    let f: Int = -1;
+    let count: Int = len(sig) - 1;
+    let result: Text = "";
+    if sig == "" {
+        f = findFn(s, t, fns, name);
+        if f < 0 { errorAt(s, t, pos, cat("unknown function ", name)); }
+        count = get(fns, f + 1);
+        result = token(s, t, get(fns, f + 2));
+    } else {
+        result = builtinType(sig, 0);
+    }
+
+    want(s, t, c, "(");
+    let args: List = list();
+    let i: Int = 0;
+    while i < count {
+        if i > 0 { want(s, t, c, ","); }
+        let expected: Text = "";
+        if f < 0 {
+            expected = builtinType(sig, i + 1);
+        } else {
+            expected = token(s, t, parameter(fns, f, i) + 2);
+        }
+        typedExpr(s, t, c, fns, vars, expected);
+        push(args, get(c, 1));
+        i = i + 1;
+    }
+    want(s, t, c, ")");
+
+    startValue(c, result);
+    emit(c, cName(name));
+    emit(c, "(");
+    i = 0;
+    while i < count {
+        if i > 0 { emit(c, ", "); }
+        emit(c, cat("t_", str(get(args, i))));
+        i = i + 1;
+    }
+    emit(c, ");\n");
+    return result;
+}
+
+fn primary(s: Text, t: List, c: List, fns: List, vars: List) -> Text {
+    let pos: Int = get(c, 0);
+    let word: Text = peek(s, t, c);
+    advance(c);
+    if word == "(" {
+        let kind: Text = expression(s, t, c, fns, vars, 1);
+        want(s, t, c, ")");
+        return kind;
+    }
+    if word == "-" || word == "!" {
+        let rhs: Text = expression(s, t, c, fns, vars, 7);
+        if word == "!" {
+            requireType(s, t, pos, "Bool", rhs);
+            return value(c, "Bool", cat("!", latest(c)));
+        }
+        requireType(s, t, pos, "Int", rhs);
+        return value(c, "Int", cat("o_neg(", cat(latest(c), ")")));
+    }
+    if word == "true" || word == "false" { return value(c, "Bool", word); }
+    if digits(word) {
+        let start: Int = 0;
+        while start + 1 < len(word) && at(word, start) == 48 { start = start + 1; }
+        return value(c, "Int", cat("INT64_C(", cat(slice(word, start, len(word)), ")")));
+    }
+    if len(word) > 0 && at(word, 0) == 34 { return literal(c, word); }
+    if !identifier(word) { errorAt(s, t, pos, "expected expression"); }
+    if peek(s, t, c) == "(" { return call(s, t, c, fns, vars, pos); }
+    let varType: Text = localType(s, t, vars, pos);
+    return value(c, varType, cat("v_", word));
+}
+
+fn combine(c: List, op: Text, kind: Text, lhs: Text, rhs: Text) -> Text {
+    let args: Text = cat(cat("(", lhs), cat(", ", cat(rhs, ")")));
+    if precedence(op) >= 5 { return value(c, "Int", cat(arithmetic(op), args)); }
+    if kind == "Text" {
+        if op == "!=" { return value(c, "Bool", cat("!o_eqtext", args)); }
+        return value(c, "Bool", cat("o_eqtext", args));
+    }
+    return value(c, "Bool", cat(lhs, cat(op, rhs)));
+}
+
+fn expression(s: Text, t: List, c: List, fns: List, vars: List, minimum: Int) -> Text {
+    enter(s, t, c);
+    let kind: Text = primary(s, t, c, fns, vars);
+    while precedence(peek(s, t, c)) >= minimum {
+        let pos: Int = get(c, 0);
+        let op: Text = peek(s, t, c);
+        let p: Int = precedence(op);
+        advance(c);
+        let lhs: Text = latest(c);
+        if p <= 2 {
+            // The RHS may trap or mutate a list. Keep all its code under
+            // the guard and reuse the outer temporary after the block.
+            requireType(s, t, pos, "Bool", kind);
+            let slot: Int = get(c, 1);
+            emit(c, "if (");
+            if op == "||" { emit(c, "!"); }
+            emit(c, cat(lhs, ") {\n"));
+            let rhsKind: Text = expression(s, t, c, fns, vars, p + 1);
+            requireType(s, t, pos, "Bool", rhsKind);
+            emit(c, cat(cat(lhs, " = "), cat(latest(c), ";\n}\n")));
+            set(c, 1, slot);
+        } else {
+            if p >= 4 { requireType(s, t, pos, "Int", kind); }
+            let right: Text = expression(s, t, c, fns, vars, p + 1);
+            requireType(s, t, pos, kind, right);
+            kind = combine(c, op, kind, lhs, latest(c));
+        }
+    }
+    leave(c);
+    return kind;
+}

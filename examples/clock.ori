@@ -1,0 +1,18 @@
+// All three sensors start at t = 0. When do they next sample together?
+fn gcd(a: Int, b: Int) -> Int {
+    if b == 0 { return a; }
+    return gcd(b, a % b);
+}
+
+fn coincide(a: Int, b: Int) -> Int {
+    return a / gcd(a, b) * b;
+}
+
+fn main() -> Int {
+    let vision: Int = 40;
+    let touch: Int = 15;
+    let balance: Int = 10;
+    let next: Int = coincide(coincide(vision, touch), balance);
+    print(cat("Next shared sample at ", cat(str(next), " ms.")));
+    return 0;
+}

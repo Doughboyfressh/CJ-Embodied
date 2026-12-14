@@ -1,0 +1,124 @@
+// Parse one statement. Only a direct return satisfies the deliberately
+// simple final-return rule. Conditions and loops introduce nested blocks.
+fn statement(s: Text, t: List, c: List, fns: List, vars: List, result: Text) -> Bool {
+    let word: Text = peek(s, t, c);
+    let pos: Int = get(c, 0);
+    advance(c);
+    if word == "if" {
+        let condition: Text = typedExpr(s, t, c, fns, vars, "Bool");
+        emit(c, cat("if (", cat(condition, ") ")));
+        block(s, t, c, fns, vars, result);
+        if peek(s, t, c) == "else" {
+            advance(c);
+            emit(c, "else ");
+            block(s, t, c, fns, vars, result);
+        }
+        return false;
+    }
+    if word == "while" {
+        // Place the condition's temporaries inside the loop so that they
+        // are recomputed, in order, every time the condition is tested.
+        emit(c, "while (true) {\n");
+        let test: Text = typedExpr(s, t, c, fns, vars, "Bool");
+        emit(c, cat("if (!", cat(test, ") break;\n")));
+        block(s, t, c, fns, vars, result);
+        emit(c, "}\n");
+        return false;
+    }
+    if word == "let" {
+        let name: Int = nextName(s, t, c);
+        want(s, t, c, ":");
+        let k: Text = token(s, t, nextType(s, t, c));
+        want(s, t, c, "=");
+        let temp: Text = typedExpr(s, t, c, fns, vars, k);
+        bind(s, t, vars, name);
+        emit(c, cat(cType(k), cat(" v_", token(s, t, name))));
+        emit(c, cat(" = ", cat(temp, ";\n")));
+    } else {
+        if word == "return" {
+            let ret: Text = typedExpr(s, t, c, fns, vars, result);
+            emit(c, cat("return ", cat(ret, ";\n")));
+        } else {
+            if !identifier(word) { errorAt(s, t, pos, "expected statement"); }
+            if peek(s, t, c) == "=" {
+                advance(c);
+                let kind: Text = localType(s, t, vars, pos);
+                let val: Text = typedExpr(s, t, c, fns, vars, kind);
+                emit(c, cat(cat("v_", word), cat(" = ", cat(val, ";\n"))));
+            } else {
+                call(s, t, c, fns, vars, pos);
+                emit(c, cat("(void)", cat(latest(c), ";\n")));
+            }
+        }
+    }
+    want(s, t, c, ";");
+    return word == "return";
+}
+
+fn block(s: Text, t: List, c: List, fns: List, vars: List, result: Text) -> Bool {
+    enter(s, t, c);
+    want(s, t, c, "{");
+    emit(c, "{\n");
+    let saved: Int = get(vars, 0);
+    let returned: Bool = false;
+    while peek(s, t, c) != "}" {
+        returned = statement(s, t, c, fns, vars, result);
+    }
+    advance(c);
+    emit(c, "}\n");
+    set(vars, 0, saved);
+    leave(c);
+    return returned;
+}
+
+fn function(s: Text, t: List, fns: List, f: Int, prototype: Bool, output: Bool) -> Int {
+    let result: Text = token(s, t, get(fns, f + 2));
+    let c: List = cursor(get(fns, f + 2) + 1, output);
+    let vars: List = list();
+    push(vars, 0);
+    emit(c, cat("static ", cat(cType(result), " ")));
+    emit(c, cat(cName(token(s, t, get(fns, f))), "("));
+    let n: Int = get(fns, f + 1);
+    if n == 0 { emit(c, "void"); }
+    let i: Int = 0;
+    while i < n {
+        let pos: Int = parameter(fns, f, i);
+        bind(s, t, vars, pos);
+        if i > 0 { emit(c, ", "); }
+        emit(c, cType(token(s, t, pos + 2)));
+        emit(c, cat(" v_", token(s, t, pos)));
+        i = i + 1;
+    }
+    if prototype { return emit(c, ");\n"); }
+    emit(c, ") ");
+    if !block(s, t, c, fns, vars, result) {
+        errorAt(s, t, get(c, 0) - 1, "function must end with return");
+    }
+    return 0;
+}
+
+fn main() -> Int {
+    let s: Text = read();
+    let t: List = lex(s);
+    let fns: List = signatures(s, t);
+
+    // Validate the entire program before writing anything. Reusing the same
+    // lowering pass keeps validation and emitted code in lockstep.
+    let f: Int = 0;
+    while f < size(fns) {
+        function(s, t, fns, f, false, false);
+        f = f + 3;
+    }
+    print("#include \"origin.h\"");
+    f = 0;
+    while f < size(fns) {
+        function(s, t, fns, f, true, true);
+        f = f + 3;
+    }
+    f = 0;
+    while f < size(fns) {
+        function(s, t, fns, f, false, true);
+        f = f + 3;
+    }
+    return 0;
+}
