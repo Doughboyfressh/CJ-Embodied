@@ -8,6 +8,7 @@ trap 'exit 1' HUP INT TERM
 python3 tests/suite.py
 python3 tests/fabric_images.py
 python3 tests/fabric_compiler.py
+python3 tests/stream_replay.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do
     # Also compare independently translated seed examples against the fixtures.

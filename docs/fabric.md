@@ -174,3 +174,32 @@ exit 1. Origin runtime traps use `origin:`. A guest calling `fail` writes
 its message and exits 1. A runtime failure can leave earlier output visible.
 Fuel, verification and memory limits do not provide operating-system
 isolation. Use the reference interpreter with trusted programs.
+
+## Initial measurements
+
+Run the [comparison script](../tools/compare.py) from the project root.
+
+```sh
+./origin.sh build
+python3 tools/compare.py
+```
+
+In a first Linux x86-64 run with GCC 14.2.0 at `-O2` and Python 3.12,
+each pair ran the same workload on both engines. After a warm-up per
+engine, 21 timed pairs alternated which engine ran first. Each measurement
+includes starting a process, I/O, exit and, for Fabric, loading and
+verifying the image. The script checks byte output and exit status on
+every run and collects guest counters in a separate run. The 95th
+percentile is the nearest-rank sample.
+
+| Workload | Native median / p95 | Fabric median / p95 | Guest steps |
+|---|---:|---:|---:|
+| Stream, two tests | 0.864 / 1.357 ms | 0.950 / 1.111 ms | 5,638 |
+| Stream, one test | 1.035 / 2.514 ms | 1.238 / 3.573 ms | 3,720 |
+| Compile Origin to its own FAB1 image | 2.545 / 4.193 ms | 43.997 / 48.139 ms | 9,678,758 |
+
+The short examples are sensitive to process startup and scheduling. On
+the larger workload the reference interpreter took about 17 times the
+native median. Both produced the same 16,366 bytes. This is a baseline
+on one host. It does not measure rendering, a full world or a future
+accelerated backend. Regenerate the figures when compiler sources change.

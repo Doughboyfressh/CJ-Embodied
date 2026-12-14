@@ -1,0 +1,14 @@
+ball floats
+marble sinks
+metal sinks
+predict
+metal floats
+predict
+recall 4
+withdraw 5
+predict
+recall 4
+recall 9
+withdraw 3
+predict
+recall 9

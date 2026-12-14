@@ -79,18 +79,172 @@ fn outcome(id: Int, result: Bool) -> Text {
     return cat(objectName(id), " sinks");
 }
 
-fn update(rules: List, rows: List, id: Int) -> List {
+// Append-only history. Each event has two integers. Kinds 0..3 record an
+// observed object and outcome, 4 withdraws a particular observation, 5
+// records a decision and 6 recalls it. Line numbers are stable, one-based IDs.
+fn record(log: List, kind: Int, data: Int) -> Int {
+    if size(log) >= 512 { fail("Journal exceeds 256 events."); }
+    push(log, kind);
+    push(log, data);
+    return size(log) / 2;
+}
+
+fn event(log: List, id: Int) -> Int {
+    return get(log, 2 * (id - 1));
+}
+
+fn detail(log: List, id: Int) -> Int {
+    return get(log, 2 * id - 1);
+}
+
+fn withdrawn(log: List) -> List {
+    let mask: List = list();
+    let n: Int = size(log) / 2;
+    while size(mask) <= n { push(mask, 0); }
+    let i: Int = 1;
+    while i <= n {
+        if event(log, i) == 4 { set(mask, detail(log, i), 1); }
+        i = i + 1;
+    }
+    return mask;
+}
+
+// Derive the current rule set from active observations. A withdrawal can
+// restore a previously eliminated candidate. Never count predictions as data.
+fn supported(rows: List, log: List) -> List {
+    let rules: List = list();
+    let mask: List = withdrawn(log);
+    let n: Int = size(log) / 2;
+    let rule: Int = 0;
+    while rule < 4 {
+        let ok: Bool = true;
+        let i: Int = 1;
+        while i <= n && ok {
+            let obj: Int = event(log, i);
+            if obj < 4 && get(mask, i) == 0 {
+                ok = floats(rule, rows, obj) == (detail(log, i) == 1);
+            }
+            i = i + 1;
+        }
+        if ok { push(rules, rule); }
+        rule = rule + 1;
+    }
+    return rules;
+}
+
+// A unanimous answer for this cube need not identify a unique rule.
+// Keep a disagreement distinct from evidence that eliminates every rule.
+fn decision(rules: List, rows: List, cube: Int) -> Int {
+    if size(rules) == 0 { return 3; }
+    let count: Int = votes(rules, rows, cube);
+    if count == size(rules) { return 1; }
+    if count == 0 { return 0; }
+    return 2;
+}
+
+// Both automatic experiments and journal requests snapshot the same verdict.
+// Recalling a result only consults the evidence and never appends a prediction.
+fn predict(log: List, rows: List, cube: Int) -> Int {
+    let rules: List = supported(rows, log);
+    record(log, 5, decision(rules, rows, cube));
+    return size(rules);
+}
+
+fn verdict(code: Int) -> Text {
+    if code == 0 { return "sinks"; }
+    if code == 1 { return "floats"; }
+    if code == 2 { return "disputed"; }
+    return "conflict";
+}
+
+fn freshness(log: List, id: Int) -> Text {
+    let i: Int = id + 1;
+    while i <= size(log) / 2 {
+        if event(log, i) <= 4 { return "stale"; }
+        i = i + 1;
+    }
+    return "current";
+}
+
+fn reference(log: List, word: Text) -> Int {
+    let id: Int = 0;
+    let i: Int = 0;
+    if len(word) > 3 || len(word) == 0 || at(word, 0) == 48 {
+        fail("Expected an earlier event ID.");
+    }
+    while i < len(word) {
+        let digit: Int = at(word, i) - 48;
+        if digit < 0 || digit > 9 { fail("Invalid event ID."); }
+        id = id * 10 + digit;
+        i = i + 1;
+    }
+    if id > size(log) / 2 { fail("Event has not occurred."); }
+    return id;
+}
+
+fn replayLine(rows: List, log: List, cube: Int, line: Text) -> Int {
+    if line == "predict" {
+        let count: Int = predict(log, rows, cube);
+        let current: Int = size(log) / 2;
+        write(cat(str(current), cat(" predict | ", verdict(detail(log, current)))));
+        return print(cat(" | rules=", str(count)));
+    }
+    let split: Int = 0;
+    while split < len(line) && at(line, split) != 32 { split = split + 1; }
+    if split == len(line) { fail("Expected a journal event."); }
+    let op: Text = slice(line, 0, split);
+    let data: Text = slice(line, split + 1, len(line));
+    if op == "withdraw" {
+        let which: Int = reference(log, data);
+        if event(log, which) > 3 || get(withdrawn(log), which) != 0 {
+            fail("Expected an active observation.");
+        }
+        return record(log, 4, which);
+    }
+    if op == "recall" {
+        let prior: Int = reference(log, data);
+        if event(log, prior) != 5 { fail("Expected a prediction."); }
+        let now: Int = decision(supported(rows, log), rows, cube);
+        let id: Int = record(log, 6, prior);
+        write(cat(str(id), cat(" recall ", str(prior))));
+        write(cat(" | then=", verdict(detail(log, prior))));
+        write(cat(" | now=", verdict(now)));
+        return print(cat(" | ", freshness(log, prior)));
+    }
+    // No input command can reveal the held-out cube's label.
+    let obj: Int = -1;
+    if op == "ball" { obj = 0; }
+    if op == "wood" { obj = 1; }
+    if op == "marble" { obj = 2; }
+    if op == "metal" { obj = 3; }
+    if obj < 0 { fail("Unknown experiment object."); }
+    if data == "floats" { return record(log, obj, 1); }
+    if data == "sinks" { return record(log, obj, 0); }
+    return fail("Expected floats or sinks.");
+}
+
+fn replay(rows: List, log: List, cube: Int, input: Text) -> Int {
+    let start: Int = 0;
+    while start < len(input) {
+        let end: Int = start;
+        while end < len(input) && at(input, end) != 10 { end = end + 1; }
+        let next: Int = end + 1;
+        if end < len(input) && end > start && at(input, end - 1) == 13 { end = end - 1; }
+        replayLine(rows, log, cube, slice(input, start, end));
+        start = next;
+    }
+    return 0;
+}
+
+fn update(log: List, rows: List, id: Int) -> List {
     let seen: Bool = observe(id);
+    if seen { record(log, id, 1); } else { record(log, id, 0); }
     print(cat("Observe | ", outcome(id, seen)));
-    let keep: List = list();
+    let keep: List = supported(rows, log);
     let i: Int = 0;
     write("Still possible");
-    while i < size(rules) {
-        let rule: Int = get(rules, i);
-        if floats(rule, rows, id) == seen {
-            push(keep, rule);
-            write(cat(" | ", ruleName(rule)));
-        }
+    while i < size(keep) {
+        write(cat(" | ", ruleName(get(keep, i))));
         i = i + 1;
     }
     print("");
@@ -98,11 +252,15 @@ fn update(rules: List, rows: List, id: Int) -> List {
     return keep;
 }
 
+fn heldOut(rows: List) -> Int {
+    return sample(rows, 75, 125, 0, 0);
+}
+
 fn main() -> Int {
     let budget: Int = 2;
     if argc() > 0 {
-        if argc() != 1 || arg(0) != "--one-test" {
-            fail("Usage: stream [--one-test]");
+        if argc() != 1 || (arg(0) != "--one-test" && arg(0) != "--replay") {
+            fail("Usage: stream [--one-test | --replay]");
         }
         budget = 1;
     }
@@ -113,10 +271,13 @@ fn main() -> Int {
     sample(rows, 20, 8, 0, 1);
     sample(rows, 160, 20, 1, 0);
 
-    let rules: List = list();
-    while size(rules) < 4 { push(rules, size(rules)); }
+    let log: List = list();
+    if arg(0) == "--replay" {
+        let target: Int = heldOut(rows);
+        return replay(rows, log, target, read());
+    }
     print("CJ at the stream");
-    rules = update(rules, rows, ball);
+    let rules: List = update(log, rows, ball);
     while size(rules) > 1 && budget > 0 {
         let id: Int = choose(rules, rows);
         if id < 0 {
@@ -127,18 +288,20 @@ fn main() -> Int {
         write(cat("Test    | ", objectName(id)));
         write(cat(" | float ", str(yes)));
         print(cat(" | sink ", str(size(rules) - yes)));
-        rules = update(rules, rows, id);
+        rules = update(log, rows, id);
         budget = budget - 1;
     }
 
     // Hold the cube out of the experiment tray until selection is over.
-    let cube: Int = sample(rows, 75, 125, 0, 0);
-    let count: Int = votes(rules, rows, cube);
-    if count > 0 && count < size(rules) {
+    let cube: Int = heldOut(rows);
+    predict(log, rows, cube);
+    let code: Int = detail(log, size(log) / 2);
+    if code == 3 { fail("No candidate explains every observation."); }
+    if code == 2 {
         print("Withhold prediction | rules disagree on the plain wooden cube.");
         return 0;
     }
-    let prediction: Bool = count > 0;
+    let prediction: Bool = code == 1;
     print(cat("Predict | ", outcome(cube, prediction)));
     let actual: Bool = observe(cube);
     print(cat("Observe | ", outcome(cube, actual)));

@@ -31,3 +31,57 @@ For each available test, `choose` multiplies the number of rules predicting a fl
 Try `--one-test`. The two surviving rules disagree on the cube, so the program withholds the prediction and never looks up the outcome.
 
 The four rules and observations are hand-authored fixtures. The program computes the test order and filters the rules. It has no physics engine, sensors or general learning system. The density comparison assumes water at 1 g/cm³ and uses average object density. These examples exclude neutral buoyancy. A match on one held-out cube provides a single check of the chosen rule.
+
+## Replay a correction
+
+The stream demo can also use observations you supply. Compare the native
+and Fabric runs of the [same journal](stream.log).
+
+```sh
+./origin.sh run examples/stream.ori --replay < examples/stream.log
+./origin.sh run-fabric examples/stream.ori --replay < examples/stream.log
+```
+
+The journal is the input to an experiment. The program rebuilds its
+in-memory history from the beginning each run. It does not update files or
+look up recorded answers in this mode. Save your input to repeat a run.
+
+Every line has an ID starting at 1. The first three lines support the
+density rule. The fourth asks for a prediction. Line 5 says that the very
+same metal block floated after an earlier report said it sank. The rule
+set cannot explain both observations. Withdrawing the report at line 5
+restores the earlier evidence. Compare these lines from the output.
+
+```text
+4 predict | floats | rules=1
+6 predict | conflict | rules=0
+7 recall 4 | then=floats | now=conflict | stale
+9 predict | floats | rules=1
+10 recall 4 | then=floats | now=floats | stale
+11 recall 9 | then=floats | now=floats | current
+13 predict | disputed | rules=2
+14 recall 9 | then=floats | now=disputed | stale
+```
+
+In the last two lines the original report about the metal block has also
+been withdrawn. Two rules remain and their predictions differ. This is
+different from a conflict where no rule survives.
+
+| Input | Meaning |
+|---|---|
+| `ball floats`, `wood floats`, `marble sinks`, `metal sinks` | Record an observation. Each object accepts either outcome. The small red block is `wood`. The held-out cube is never valid input. |
+| `predict` | Compare all surviving rules on the cube. A unanimous answer can be valid even with several surviving rules. |
+| `withdraw N` | Withdraw just the active observation on line N. Other reports about that object remain. |
+| `recall N` | Print the outcome of prediction N and re-evaluate against current evidence. A recall cannot change evidence. |
+
+The format accepts at most 256 lines of ASCII commands, single spaces and
+LF or CRLF endings. The last newline is optional. References use positive
+decimal numbers without leading zeros. An invalid command stops the program
+with status 1. Output for earlier valid lines may already be visible.
+
+Any observation or withdrawal makes prior decisions stale, even if a later
+decision agrees. Here "current" means the evidence is unchanged. It does
+not imply that a prediction is certain or a rule is valid in general.
+Line IDs are local to one journal. The experiment assumes a fixed rule
+catalog and a static object tray. General memory, durable decisions and
+cross-session identity remain design goals.

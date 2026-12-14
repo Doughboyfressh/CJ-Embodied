@@ -17,7 +17,7 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
 | **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Next engineering step** | Give the stream experiment a single evidence history. Check what happens when observations conflict or a report is withdrawn. |
+| **Next engineering step** | Give evidence and skills stable identities across sessions. Test a newly introduced rival rule, an interrupted write and a replayed decision before adding more readers. |
 | **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
@@ -69,6 +69,18 @@ The [stream program](examples/stream.ori) chooses the test that separates the mo
 |---|---|
 | One test | Two candidates disagree about the cube. The program withholds a prediction and never reads the answer. |
 | Two tests | One rule survives. The program predicts that the cube floats, then checks the held-out observation. |
+
+### What if a report turns out to be wrong?
+
+Replay a [journal of observations and corrections](examples/README.md#replay-a-correction) on Fabric.
+
+```sh
+./origin.sh run-fabric examples/stream.ori --replay < examples/stream.log
+```
+
+The history first supports a prediction that the cube floats. A second report contradicts the first account of the metal block. Every rule now fails. Withdraw the conflicting report and a new prediction becomes possible. The original prediction remains in history, marked stale. Withdrawing both reports leaves two rules that disagree.
+
+The automatic and replay modes use one procedure to derive the surviving rules and record a prediction. The journal holds up to 256 events and replays from input. It is a first test of the memory design. It has no persistent profile or autonomous perception.
 
 The program computes the experiment order. We supplied the rules and fictional observations. The next research challenge is to generate candidate explanations, choose measurements through the body and handle noise or a missing correct rule.
 
@@ -205,7 +217,7 @@ The compiler can rebuild its program image. A complete guest system with its own
 
 Fabric should make useful work cheaper through batching, compiling stable code, sharing read-only pages until a write, saving changed pages, reusing verified results and forking plans at the first different action. The physical host still sets the resource limits.
 
-Run [`python3 tools/compare.py`](tools/compare.py) after building to compare the stream program and compiler on both engines. Timed runs include process launch, I/O and guest verification. The script checks outputs, alternates the order and measures guest steps separately. A guest step measures work in this particular instruction set and does not correspond to a fixed time on the host.
+See the [initial timing results](docs/fabric.md#initial-measurements). Run [`python3 tools/compare.py`](tools/compare.py) after building to compare the stream program and compiler on both engines. Timed runs include process launch, I/O and guest verification. The script checks outputs, alternates the order and measures guest steps separately. A guest step measures work in this particular instruction set and does not correspond to a fixed time on the host.
 
 **Performance target to test.** For selected body routines, aim for a median time within 1.25 times optimized native execution with equal input, precision, thread count, algorithm and checking duties. This target is unmeasured. Report cold starts, whole-turn latency, tail latency and memory. Verify outputs, faults and work accounting against the interpreter. Count profile revisions, world ticks, guest work and elapsed host time separately.
 
@@ -234,7 +246,9 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] Define the first Fabric instruction subset, resource counters and trap behavior.
 - [x] Run the Origin compiler inside Fabric and reproduce the FAB1 compiler image and C11 translation.
 - [x] Execute the same small Origin program on the host and the Fabric interpreter. Compare results and costs.
-- [ ] Establish one decision and memory path for the stream experiment, including conflicting evidence and withdrawal.
+- [x] Establish one decision and memory path for the stream experiment, including conflicting evidence and withdrawal.
+- [ ] Give records stable identities, version the rule catalog and reject stale decisions after restart.
+- [ ] Verify that a reader can explain a withdrawn decision without treating it as current.
 - [ ] Extend that path across every live reader and writer before leaving Phase 1.
 
 ### How to keep the project honest

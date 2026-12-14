@@ -4,7 +4,10 @@
 The [stream experiment](../examples/README.md#cj-at-the-stream) uses four
 handwritten rules and fictional observations. Give it one test and it
 withholds a prediction about a wooden cube. Give it two and it can predict
-the outcome. The larger design extends this check to decisions about when
+the outcome. [Journal replay](../examples/README.md#replay-a-correction)
+can withdraw observations and compare old and current decisions. Its
+line IDs are meaningful only in that single input history. The larger
+design extends this check to decisions about when
 CJ has enough evidence to act, remember a conclusion or reuse a skill.
 
 The examples run natively and on the [Fabric reference VM](fabric.md).
