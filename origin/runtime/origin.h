@@ -75,6 +75,9 @@ static inline void *rt_alloc(int64_t count, size_t width) {
     n = n ? (n + align - 1) / align * align : align;
     if (!rt_arena || n > rt_arena->free) {
         const size_t room = n > 16384 ? n : 16384;
+#ifdef ORIGIN_RESERVE
+        ORIGIN_RESERVE(sizeof(rt_Block) + room);
+#endif
         rt_Block *b = malloc(sizeof *b + room);
         if (!b) rt_trap("out of memory");
         b->next = rt_arena;
@@ -190,17 +193,20 @@ static int rt_argc;
 static char **rt_argv;
 static inline int64_t o_argc(void) { return rt_argc; }
 static inline OText o_arg(int64_t n) {
-    return o_text(n < 0 || n >= rt_argc ? "" : rt_argv[n + 1]);
+    return o_text(n < 0 || n >= rt_argc ? "" : rt_argv[n]);
 }
+
+#ifndef ORIGIN_EMBEDDED
 static int64_t o_main(void);
 
 int main(int argc, char **argv) {
     rt_argc = argc ? argc - 1 : 0;
-    rt_argv = argv;
+    rt_argv = argc ? argv + 1 : argv;
     if (atexit(rt_release) != 0) rt_trap("cannot register cleanup");
     int64_t status = o_main();
     if (fflush(stdout) == EOF) rt_trap("stdout write failed");
     if (status < 0 || status > 255) rt_trap("exit status out of range");
     return (int)status;
 }
+#endif
 #endif

@@ -1,10 +1,13 @@
 #!/bin/sh
 set -eu
+unset FABRIC_FUEL FABRIC_STATS
 work=$(mktemp -d build/test.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
 python3 tests/suite.py
+python3 tests/fabric_images.py
+python3 tests/fabric_compiler.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do
     # Also compare independently translated seed examples against the fixtures.
@@ -14,10 +17,17 @@ for src in examples/*.ori; do
     cmp "$work/seed.out" "${src%.ori}.out"
     ./origin.sh run "$src" >"$work/self.out"
     cmp "$work/self.out" "$work/seed.out"
-    printf 'PASS %s (seed, self-hosted, fixture)\n' "$src"
+    build/originc --fabric <"$src" >"$work/host.fab"
+    build/fabric build/originc.fab --fabric <"$src" >"$work/guest.fab"
+    cmp "$work/host.fab" "$work/guest.fab"
+    build/fabric "$work/guest.fab" >"$work/guest.out"
+    cmp "$work/self.out" "$work/guest.out"
+    printf 'PASS %s (seed, native, guest compiler, Fabric, fixture)\n' "$src"
 done
 
 ./origin.sh run examples/stream.ori --one-test >"$work/limited"
+./origin.sh run-fabric examples/stream.ori --one-test >"$work/limited.fab.out"
+cmp "$work/limited" "$work/limited.fab.out"
 grep -q '^Withhold prediction' "$work/limited"
 if grep -Eq '^(Predict |Observe .*cube)' "$work/limited"; then
     echo 'The limited experiment leaked a prediction or held-out outcome.' >&2

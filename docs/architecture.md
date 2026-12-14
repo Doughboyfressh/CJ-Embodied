@@ -7,8 +7,9 @@ withholds a prediction about a wooden cube. Give it two and it can predict
 the outcome. The larger design extends this check to decisions about when
 CJ has enough evidence to act, remember a conclusion or reuse a skill.
 
-Fabric, CJ and the embodied simulation below are **proposed systems**.
-The current examples run as native programs on the host.
+The examples run natively and on the [Fabric reference VM](fabric.md).
+CJ, the embodied simulation and the guest operating system are proposed
+systems.
 
 ## Build the language once
 
@@ -19,10 +20,14 @@ Origin source again. Comparing successive generations checks that the build
 stabilizes. Self-hosting applies to the Origin compiler. The native build still
 depends on the C toolchain.
 
-The proposed second backend would emit Fabric bytecode. First build the VM
-for the physical host, then use it to boot a guest kernel and Origin runtime.
-A later milestone is to run the compiler as a guest and reproduce the guest
-image from source inside Fabric.
+The second backend emits FAB1 bytecode. The host builds the C11 reference
+interpreter. The native compiler emits its own guest image. That guest
+compiles the same source inside Fabric, reproducing both the image and the
+C11 translation. This tests both backends. They share one parser and the
+same primitive runtime, so agreement cannot rule out a shared mistake.
+
+The current VM executes one program at a time. The guest kernel, device
+model and recovery path below describe future work.
 
 ## Where the work runs
 

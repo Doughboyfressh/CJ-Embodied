@@ -1,8 +1,9 @@
 #!/bin/sh
-# Driver for Origin's native C11 target. Source and output names are caller-relative.
+# Driver for the native C11 and Fabric targets. Paths are caller-relative.
 set -eu
 root=$(CDPATH= cd -P "$(dirname -- "$0")" && pwd)
 compiler="$root/build/originc"
+fabric="$root/build/fabric"
 
 # Anchor relative paths before bootstrapping or testing in the project root.
 # A bare CC name still resolves through PATH.
@@ -12,21 +13,44 @@ case ${TMPDIR:-/tmp} in /*) ;; *) export TMPDIR="$PWD/$TMPDIR" ;; esac
 usage() {
     cat <<'HELP'
 Origin 0.1
-  ./origin.sh build                Bootstrap the compiler and check reproducibility
-  ./origin.sh check FILE           Parse and type check an Origin program
-  ./origin.sh emit-c FILE          Print generated C11 source
-  ./origin.sh compile FILE OUTPUT  Build a native executable
-  ./origin.sh run FILE [ARG...]    Compile and run, forwarding arguments and stdin
-  ./origin.sh test                 Rebuild the compiler and run the tests
+  ./origin.sh build                       Bootstrap Origin and Fabric
+  ./origin.sh check FILE                  Parse and type check an Origin program
+  ./origin.sh emit-c FILE                 Print generated C11 source
+  ./origin.sh compile FILE OUTPUT         Build a native executable
+  ./origin.sh run FILE [ARG...]           Compile and run natively
+  ./origin.sh emit-fabric FILE            Write binary FAB1 bytecode to stdout
+  ./origin.sh run-fabric FILE [ARG...]    Compile and run on Fabric
+  ./origin.sh exec-fabric IMAGE [ARG...]  Run an existing FAB1 image on Fabric
+  ./origin.sh test                        Rebuild and run the tests
 
-The compiler builds automatically on first use or after source changes.
-Set CC to one C11 compiler executable. Example: ./origin.sh run examples/hello.ori
+Tools build automatically on first use or after source changes.
+Set CC to one C11 compiler executable. Use FABRIC_FUEL to limit guest steps
+and FABRIC_STATS=1 to report counts. Example: ./origin.sh run-fabric examples/hello.ori
 HELP
 }
 
 die() { printf 'origin: %s\n' "$1" >&2; exit 1; }
 bad_usage() { usage >&2; exit 2; }
 bootstrap() (cd "$root" && sh "$root/tools/bootstrap.sh" </dev/null)
+
+fresh() {
+    binary=$1
+    shift
+    [ -x "$binary" ] || return 1
+    for file in "$@" "$root/origin/runtime/origin.h" "$root/tools/bootstrap.sh"; do
+        [ -e "$file" ] || return 1
+        [ ! "$file" -nt "$binary" ] || return 1
+    done
+}
+
+compiler_ready() {
+    fresh "$compiler" "$root/origin/compiler" "$root"/origin/compiler/*.ori \
+        "$root/origin/bootstrap/seed.py"
+}
+
+fabric_ready() {
+    fresh "$fabric" "$root/fabric" "$root"/fabric/*.c "$root"/fabric/*.h
+}
 
 command=${1:-}
 case "$command" in
@@ -39,9 +63,9 @@ case "$command" in
             exec sh tools/test.sh
         fi
         exit 0 ;;
-    check|emit-c) [ "$#" -eq 2 ] || bad_usage ;;
+    check|emit-c|emit-fabric) [ "$#" -eq 2 ] || bad_usage ;;
     compile) [ "$#" -eq 3 ] || bad_usage ;;
-    run) [ "$#" -ge 2 ] || bad_usage ;;
+    run|run-fabric|exec-fabric) [ "$#" -ge 2 ] || bad_usage ;;
     *) bad_usage ;;
 esac
 
@@ -58,14 +82,17 @@ if [ "$command" = compile ]; then
     workspace=${output%/*}
 fi
 
-# Include the directory to notice removed or renamed compiler units.
-for file in "$root/origin/compiler" "$root"/origin/compiler/*.ori "$root/origin/runtime/origin.h" \
-            "$root/origin/bootstrap/seed.py" "$root/tools/bootstrap.sh"; do
-    if [ ! -x "$compiler" ] || [ ! -e "$file" ] || [ "$file" -nt "$compiler" ]; then
-        bootstrap >/dev/null
-        break
-    fi
-done
+# Once Fabric is built, running an image has no compiler dependency.
+case "$command" in
+    exec-fabric)
+        fabric_ready || bootstrap >/dev/null
+        exec "$fabric" "$source_file" "$@"
+        ;;
+    run-fabric)
+        if ! compiler_ready || ! fabric_ready; then bootstrap >/dev/null; fi
+        ;;
+    *) compiler_ready || bootstrap >/dev/null ;;
+esac
 
 if [ "$command" = check ]; then
     exec "$compiler" < "$source_file" >/dev/null
@@ -78,6 +105,17 @@ trap 'rm -rf -- "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
+case "$command" in
+    emit-fabric|run-fabric)
+        "$compiler" --fabric < "$source_file" > "$tmp/program.fab"
+        if [ "$command" = emit-fabric ]; then
+            cat "$tmp/program.fab"
+        else
+            "$fabric" "$tmp/program.fab" "$@"
+        fi
+        exit 0
+        ;;
+esac
 "$compiler" < "$source_file" > "$tmp/program.c"
 if [ "$command" = emit-c ]; then
     cat "$tmp/program.c"

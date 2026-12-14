@@ -1,12 +1,13 @@
-// The few mutable fields needed while compiling one function are kept in
-// a cursor [token index, last temporary, nesting depth, emit flag].
-fn cursor(pos: Int, output: Bool) -> List {
+// Cursor fields 0..3 are the token position, temporary, nesting and mode.
+// Modes 0/1 check/emit C and 2/3 check/emit FAB1. The second backend also
+// measures per-function space in fields 4..7 (see 25_fabric.ori).
+fn cursor(pos: Int, mode: Int) -> List {
     let c: List = list();
     push(c, pos);
     push(c, 0);
     push(c, 0);
-    push(c, 0);
-    if output { set(c, 3, 1); }
+    push(c, mode);
+    while size(c) < 8 { push(c, 0); }
     return c;
 }
 
@@ -63,19 +64,42 @@ fn cType(k: Text) -> Text {
     return "OList";
 }
 
-// Builtin signatures give the result type first, then the arguments.
+// FAB1 host indices are stable across compiler versions.
+fn builtinId(name: Text) -> Int {
+    if name == "print" { return 0; }
+    if name == "write" { return 1; }
+    if name == "fail" { return 2; }
+    if name == "read" { return 3; }
+    if name == "arg" { return 4; }
+    if name == "argc" { return 5; }
+    if name == "len" { return 6; }
+    if name == "at" { return 7; }
+    if name == "slice" { return 8; }
+    if name == "cat" { return 9; }
+    if name == "str" { return 10; }
+    if name == "chr" { return 11; }
+    if name == "list" { return 12; }
+    if name == "push" { return 13; }
+    if name == "get" { return 14; }
+    if name == "set" { return 15; }
+    if name == "size" { return 16; }
+    return -1;
+}
+
+// The first letter is the return type. Following letters are arguments.
 fn builtin(name: Text) -> Text {
-    if name == "write" || name == "print" || name == "fail" || name == "len" { return "IT"; }
-    if name == "arg" || name == "chr" || name == "str" { return "TI"; }
-    if name == "read" { return "T"; }
-    if name == "argc" { return "I"; }
-    if name == "at" { return "ITI"; }
-    if name == "slice" { return "TTII"; }
-    if name == "cat" { return "TTT"; }
-    if name == "list" { return "L"; }
-    if name == "get" || name == "push" { return "ILI"; }
-    if name == "set" { return "ILII"; }
-    if name == "size" { return "IL"; }
+    let id: Int = builtinId(name);
+    if id == 0 || id == 1 || id == 2 || id == 6 { return "IT"; }
+    if id == 3 { return "T"; }
+    if id == 4 || id == 10 || id == 11 { return "TI"; }
+    if id == 5 { return "I"; }
+    if id == 7 { return "ITI"; }
+    if id == 8 { return "TTII"; }
+    if id == 9 { return "TTT"; }
+    if id == 12 { return "L"; }
+    if id == 13 || id == 14 { return "ILI"; }
+    if id == 15 { return "ILII"; }
+    if id == 16 { return "IL"; }
     return "";
 }
 
@@ -96,7 +120,7 @@ fn cName(name: Text) -> Text {
 fn local(s: Text, t: List, vars: List, name: Text) -> Int {
     let i: Int = get(vars, 0);
     while i > 0 {
-        if token(s, t, get(vars, i)) == name { return get(vars, i); }
+        if token(s, t, get(vars, i)) == name { return i; }
         i = i - 1;
     }
     return -1;
@@ -112,11 +136,11 @@ fn bind(s: Text, t: List, vars: List, pos: Int) -> Int {
     return set(vars, slot, pos);
 }
 
-fn localType(s: Text, t: List, vars: List, pos: Int) -> Text {
+fn resolveSlot(s: Text, t: List, vars: List, pos: Int) -> Int {
     let word: Text = token(s, t, pos);
     let found: Int = local(s, t, vars, word);
     if found < 0 { errorAt(s, t, pos, cat("unknown local ", word)); }
-    return token(s, t, found + 2);
+    return found;
 }
 
 // Function table records: name token, arity, return type token.
@@ -137,7 +161,7 @@ fn parameter(fns: List, f: Int, i: Int) -> Int {
 
 fn signatures(s: Text, t: List) -> List {
     let fns: List = list();
-    let c: List = cursor(0, false);
+    let c: List = cursor(0, 0);
     while peek(s, t, c) != "" {
         want(s, t, c, "fn");
         let pos: Int = nextName(s, t, c);

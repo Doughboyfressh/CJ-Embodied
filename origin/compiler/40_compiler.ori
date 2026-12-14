@@ -6,22 +6,28 @@ fn statement(s: Text, t: List, c: List, fns: List, vars: List, result: Text) -> 
     advance(c);
     if word == "if" {
         let condition: Text = typedExpr(s, t, c, fns, vars, "Bool");
+        fabOp(c, 24, -1);
         emit(c, cat("if (", cat(condition, ") ")));
         block(s, t, c, fns, vars, result);
         if peek(s, t, c) == "else" {
             advance(c);
+            fabOp(c, 25, 0);
             emit(c, "else ");
             block(s, t, c, fns, vars, result);
         }
+        fabOp(c, 26, 0);
         return false;
     }
     if word == "while" {
         // Place the condition's temporaries inside the loop so that they
         // are recomputed, in order, every time the condition is tested.
+        fabOp(c, 27, 0);
         emit(c, "while (true) {\n");
         let test: Text = typedExpr(s, t, c, fns, vars, "Bool");
+        fabOp(c, 28, -1);
         emit(c, cat("if (!", cat(test, ") break;\n")));
         block(s, t, c, fns, vars, result);
+        fabOp(c, 29, 0);
         emit(c, "}\n");
         return false;
     }
@@ -37,16 +43,20 @@ fn statement(s: Text, t: List, c: List, fns: List, vars: List, result: Text) -> 
     } else {
         if word == "return" {
             let ret: Text = typedExpr(s, t, c, fns, vars, result);
+            fabOp(c, 10, -1);
             emit(c, cat("return ", cat(ret, ";\n")));
         } else {
             if !identifier(word) { errorAt(s, t, pos, "expected statement"); }
             if peek(s, t, c) == "=" {
                 advance(c);
-                let kind: Text = localType(s, t, vars, pos);
+                let slot: Int = resolveSlot(s, t, vars, pos);
+                let kind: Text = token(s, t, get(vars, slot) + 2);
                 let val: Text = typedExpr(s, t, c, fns, vars, kind);
+                fabLocal(c, slot, true);
                 emit(c, cat(cat("v_", word), cat(" = ", cat(val, ";\n"))));
             } else {
                 call(s, t, c, fns, vars, pos);
+                fabOp(c, 7, -1);
                 emit(c, cat("(void)", cat(latest(c), ";\n")));
             }
         }
@@ -66,25 +76,41 @@ fn block(s: Text, t: List, c: List, fns: List, vars: List, result: Text) -> Bool
     }
     advance(c);
     emit(c, "}\n");
+    // RET discards an entire function frame. A nested block instead
+    // discards just its own locals so every branch rejoins at equal depth.
+    if fabric(c) && get(c, 2) > 1 {
+        let excess: Int = get(vars, 0) - saved;
+        while excess > 0 {
+            fabOp(c, 7, -1);
+            excess = excess - 1;
+        }
+    }
     set(vars, 0, saved);
     leave(c);
     return returned;
 }
 
-fn function(s: Text, t: List, fns: List, f: Int, prototype: Bool, output: Bool) -> Int {
+fn function(s: Text, t: List, fns: List, f: Int, prototype: Bool, mode: Int, totals: List) -> Int {
     let result: Text = token(s, t, get(fns, f + 2));
-    let c: List = cursor(get(fns, f + 2) + 1, output);
+    let c: List = cursor(get(fns, f + 2) + 1, mode);
     let vars: List = list();
     push(vars, 0);
     emit(c, cat("static ", cat(cType(result), " ")));
     emit(c, cat(cName(token(s, t, get(fns, f))), "("));
     let n: Int = get(fns, f + 1);
+    if fabric(c) {
+        if n > 255 { errorAt(s, t, get(fns, f), "Fabric parameter limit exceeded"); }
+        set(c, 4, n);
+        fabByte(c, fabType(result));
+        fabWord(c, n, 4);
+    }
     if n == 0 { emit(c, "void"); }
     let i: Int = 0;
     while i < n {
         let pos: Int = parameter(fns, f, i);
         bind(s, t, vars, pos);
         if i > 0 { emit(c, ", "); }
+        if fabric(c) { fabByte(c, fabType(token(s, t, pos + 2))); }
         emit(c, cType(token(s, t, pos + 2)));
         emit(c, cat(" v_", token(s, t, pos)));
         i = i + 1;
@@ -94,31 +120,42 @@ fn function(s: Text, t: List, fns: List, f: Int, prototype: Bool, output: Bool) 
     if !block(s, t, c, fns, vars, result) {
         errorAt(s, t, get(c, 0) - 1, "function must end with return");
     }
+    if fabric(c) { fabEnd(s, t, get(fns, f), c, totals); }
+    return 0;
+}
+
+fn translate(s: Text, t: List, fns: List, mode: Int, prototype: Bool) -> Int {
+    let totals: List = list();
+    push(totals, 0);
+    push(totals, 12);
+    let f: Int = 0;
+    while f < size(fns) {
+        function(s, t, fns, f, prototype, mode, totals);
+        f = f + 3;
+    }
     return 0;
 }
 
 fn main() -> Int {
+    if argc() > 1 || (argc() == 1 && arg(0) != "--fabric") {
+        return fail("usage: originc [--fabric] < source.ori");
+    }
     let s: Text = read();
     let t: List = lex(s);
     let fns: List = signatures(s, t);
-
-    // Validate the entire program before writing anything. Reusing the same
-    // lowering pass keeps validation and emitted code in lockstep.
-    let f: Int = 0;
-    while f < size(fns) {
-        function(s, t, fns, f, false, false);
-        f = f + 3;
+    // Validate the complete program before writing any bytes. Both targets
+    // use the same expression order, symbol resolution and type checking.
+    if argc() == 1 {
+        if size(fns) / 3 > 4096 { errorAt(s, t, 0, "Fabric function limit exceeded"); }
+        translate(s, t, fns, 2, false);
+        let header: List = cursor(0, 3);
+        write("FAB1");
+        fabWord(header, size(fns) / 3, 4);
+        fabWord(header, findFn(s, t, fns, "main") / 3, 4);
+        return translate(s, t, fns, 3, false);
     }
+    translate(s, t, fns, 0, false);
     print("#include \"origin.h\"");
-    f = 0;
-    while f < size(fns) {
-        function(s, t, fns, f, true, true);
-        f = f + 3;
-    }
-    f = 0;
-    while f < size(fns) {
-        function(s, t, fns, f, false, true);
-        f = f + 3;
-    }
-    return 0;
+    translate(s, t, fns, 1, true);
+    return translate(s, t, fns, 1, false);
 }

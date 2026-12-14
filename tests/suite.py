@@ -1,4 +1,4 @@
-"""Black-box Origin conformance tests. Run python3 tests/suite.py after a build."""
+"""Run the same black-box Origin conformance cases on native and Fabric."""
 
 import os
 import re
@@ -9,12 +9,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = ROOT / "build" / "originc"
+VM = ROOT / "build" / "fabric"
 CLI = ROOT / "origin.sh"
 CC = os.environ.get("CC") or "cc"
+ENV = {k: v for k, v in os.environ.items() if k not in ("FABRIC_STATS", "FABRIC_FUEL")}
 
 
 def invoke(*args, data=b""):
-    return subprocess.run(args, cwd=ROOT, input=data, capture_output=True, timeout=30)
+    return subprocess.run(args, cwd=ROOT, input=data, capture_output=True, timeout=30,
+                          env=ENV)
 
 
 def main(body):
@@ -32,15 +35,27 @@ class Origin(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
         return result.stdout
 
-    def native(self, source):
-        code = self.success(COMPILER, data=source.encode("ascii"))
+    def targets(self, source):
+        data = source.encode("ascii")
+        code = self.success(COMPILER, data=data)
         exe = self.tmp / "native"
         self.success(CC, "-std=c11", "-O2", "-Iorigin/runtime", "-x", "c", "-",
                      "-o", exe, data=code)
-        return exe
+        image = self.tmp / "guest.fab"
+        image.write_bytes(self.success(COMPILER, "--fabric", data=data))
+        return exe, image
+
+    def compare(self, targets, *args, data=b""):
+        exe, image = targets
+        native = invoke(exe, *args, data=data)
+        guest = invoke(VM, image, *args, data=data)
+        self.assertEqual(guest.returncode, native.returncode, guest.stderr)
+        self.assertEqual(guest.stderr, native.stderr)
+        self.assertEqual(guest.stdout, native.stdout)
+        return native
 
     def check_output(self, source, expected, *args, data=b""):
-        result = invoke(self.native(source), *args, data=data)
+        result = self.compare(self.targets(source), *args, data=data)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, expected)
         self.assertEqual(result.stderr, b"")
@@ -49,6 +64,10 @@ class Origin(unittest.TestCase):
         result = invoke(COMPILER, data=data)
         self.assertGreater(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, b"", "partial C output after failure")
+        guest = invoke(COMPILER, "--fabric", data=data)
+        self.assertEqual(guest.returncode, result.returncode)
+        self.assertEqual(guest.stdout, b"", "partial Fabric image after failure")
+        self.assertEqual(guest.stderr, result.stderr)
         location = re.search(rb"\b([1-9][0-9]*):([1-9][0-9]*)\b", result.stderr)
         self.assertIsNotNone(location, result.stderr)
         if position:
@@ -122,6 +141,41 @@ class Origin(unittest.TestCase):
                 return xs;
             }
         """, b"99\n4194\n")
+
+    def test_branch_slots_and_early_return(self):
+        # Reuse a slot for different types across a join. A return from
+        # inside a loop must preserve the caller's pending argument.
+        self.check_output("""
+            fn choose(i: Int, left: Text, right: Text) -> Text {
+                while i > 0 {
+                    let b: Bool = (i % 2 == 0);
+                    if b {
+                        let x: List = list();
+                        if push(x, i) == 2 { return left; }
+                    } else {
+                        let x: Text = cat(right, str(i));
+                        if i == 1 { return x; }
+                    }
+                    i = i - 1;
+                }
+                return "none";
+            }
+        """ + main("""
+            print(cat(choose(1, "A", "B"), choose(3, "C", "D")));
+            print(choose(0, "", ""));
+            if false { return 99; }
+        """), b"B1C\nnone\n")
+
+    def test_multibyte_operands(self):
+        # Slot 256 must not alias slot 0. Likewise a 256-byte literal
+        # needs more than the low byte of its encoded length.
+        declarations = "".join(f"let x{i}: Int = {i};\n" for i in range(257))
+        self.check_output(main(declarations + f"""
+            x256 = x256 + 1;
+            print(str(x0));
+            print(str(x256));
+            print(str(len("{'a' * 256}")));
+        """), b"0\n257\n256\n")
 
     def test_text_and_trigraphs(self):
         # Strict C11 can transform ??/ or ??= before interpreting string literals.
@@ -235,38 +289,47 @@ class Origin(unittest.TestCase):
         body = "let hi: Int = 9223372036854775807; let lo: Int = -hi - 1;\n"
         for i, statement in enumerate(cases):
             body += f'if arg(0) == "{i}" {{ {statement} }}\n'
-        exe = self.native(main(body + 'if argc() == 0 { fail("expected"); }'))
+        targets = self.targets(main(body + 'if argc() == 0 { fail("expected"); }'))
         for i, statement in enumerate(cases):
             with self.subTest(statement=statement):
-                result = invoke(exe, str(i))
+                result = self.compare(targets, str(i))
                 self.assertEqual(result.returncode, 1, result)
                 self.assertTrue(result.stderr)
                 self.assertEqual(result.stdout, b"")
-        failed = invoke(exe)
+        failed = self.compare(targets)
         self.assertEqual(failed.returncode, 1)
         self.assertEqual(failed.stderr, b"expected\n")
 
     def test_cli(self):
         src = self.tmp / "hello world.ori"
         exe = self.tmp / "hello world"
+        image = self.tmp / "hello world.fab"
         src.write_bytes(b'fn main() -> Int { print(cat(arg(0), read())); return 23; }//EOF')
         self.success(CLI, "check", src)
         emitted = self.success(CLI, "emit-c", src)
         self.assertEqual(emitted, self.success(COMPILER, data=src.read_bytes()))
+        guest = self.success(CLI, "emit-fabric", src)
+        self.assertEqual(guest[:4], b"FAB1")
+        self.assertEqual(guest, self.success(COMPILER, "--fabric", data=src.read_bytes()))
+        image.write_bytes(guest)
         self.success(CLI, "compile", src, exe)
-        for command in ([exe], [CLI, "run", src]):
+        for command in ([exe], [CLI, "run", src], [CLI, "run-fabric", src],
+                        [CLI, "exec-fabric", image]):
             with self.subTest(command=command):
-                result = invoke(*command, "two words", data=b"!")
+                result = invoke(*command, "two words", data=b"!\0\xff")
                 self.assertEqual(result.returncode, 23, result.stderr)
-                self.assertEqual(result.stdout, b"two words!\n")
+                self.assertEqual(result.stdout, b"two words!\0\xff\n")
+                self.assertEqual(result.stderr, b"")
         src.write_bytes(b"fn main() -> Int { return false; }")
+        image.write_bytes(guest[:-1])
         for command in (["check", src], ["emit-c", src], ["unknown"],
+                        ["emit-fabric", src], ["run-fabric", src], ["exec-fabric", image],
                         ["check", self.tmp / "missing.ori"]):
             with self.subTest(command=command):
                 result = invoke(CLI, *command)
                 self.assertGreater(result.returncode, 0)
                 self.assertTrue(result.stderr)
-                if command[0] == "emit-c":
+                if command[0] != "unknown":
                     self.assertEqual(result.stdout, b"")
 
 

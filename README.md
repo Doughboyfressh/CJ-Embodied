@@ -6,7 +6,7 @@
 
 *Terra, as we imagine it. All eight illustrations in this guide are generated concept art. The runnable project begins with the language underneath this world.*
 
-[Start here](#run-origin) · [First experiment](#cj-at-the-stream) · [Nine systems](#the-nine-systems) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
+[Start here](#run-origin) · [First experiment](#cj-at-the-stream) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
 
 ## Where we are
 
@@ -15,15 +15,16 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | Milestone | Evidence |
 |---|---|
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
+| **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Next engineering step** | Specify a portable instruction format, then run a small subset of Origin in Fabric's reference interpreter and compare it with native execution. |
-| **Proposed** | Fabric, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
+| **Next engineering step** | Give the stream experiment a single evidence history. Check what happens when observations conflict or a report is withdrawn. |
+| **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
 
 ## Run Origin
 
-Start in the project root on Linux with Python 3.9+, a C11 compiler available as `cc`, a POSIX shell and standard command-line utilities. The build uses the Python standard library. No model weights, external services or packages are required. Use trusted source files. Origin currently produces native programs with the permissions of the host process.
+Start in the project root on Linux with Python 3.9+, a C11 compiler available as `cc`, a POSIX shell and standard command-line utilities. The build uses the Python standard library. No model weights, external services or packages are required. Use trusted source files. Native programs have the permissions of the host process. Fabric checks program structure and limits resources, but does not provide operating-system isolation.
 
 ```sh
 ./origin.sh test
@@ -49,6 +50,9 @@ fn main() -> Int {
 | `./origin.sh emit-c examples/stream.ori` | Inspect the generated C11 source |
 | `./origin.sh compile examples/stream.ori build/stream` | Create a standalone native executable |
 | `./origin.sh run examples/stream.ori` | Compile and run, passing through any arguments and standard input |
+| `./origin.sh emit-fabric examples/stream.ori > build/stream.fab` | Save a binary image after building |
+| `./origin.sh exec-fabric build/stream.fab` | Run a saved image without invoking a compiler |
+| `./origin.sh run-fabric examples/stream.ori` | Compile and run directly on Fabric |
 | `./origin.sh test` | Rebuild, test language behavior and errors, compare arithmetic with Python and verify examples |
 
 Read the [language reference](docs/origin.md) and [example walkthrough](examples/README.md). Origin 0.1 supports functions, forward calls, recursion, local variables, conditions, loops, short-circuit logic, checked signed arithmetic, byte strings and mutable integer lists. Runtime allocations live until process exit. A long-running world will require a different memory strategy.
@@ -102,7 +106,7 @@ flowchart TD
     V -->|accepted versions| M
 ```
 
-Origin is the implementation language. Fabric is the planned execution environment beneath these systems. See the [technical design](docs/architecture.md) for boundaries, responsibilities and recovery.
+Origin is the implementation language. Fabric already runs Origin programs. The remaining systems are intended to run on it. See the [technical design](docs/architecture.md) for boundaries, responsibilities and recovery.
 
 ## How CJ would think
 
@@ -161,7 +165,7 @@ Before adding expensive detail, compare the learner's decisions with and without
 
 ![Conceptual display of Fabric's virtual processor, memory banks, storage and interconnect inside Terra](docs/vision/fabric.png)
 
-*The cabinet is how CJ might inspect Fabric from inside Terra. Fabric itself is planned as software running on a physical host.*
+*The cabinet is how CJ might inspect Fabric from inside Terra. The current VM runs in software on the host.*
 
 ### Building the language
 
@@ -171,12 +175,25 @@ Origin is the language. CJ is the intelligence we want to build with it. Self-ho
 2. Stage 1 compiles the same Origin source to C. The host builds stage 2. Stage 2 repeats the process to produce stage 3.
 3. The [bootstrap script](tools/bootstrap.sh) requires the stage 2 and 3 C files to match byte for byte, then checks a stage 3 replay. It reports whether native binaries also match on this host. Stable output alone cannot prove compiler correctness.
 4. The [test driver](tools/test.sh) checks independent expectations for valid programs, rejection, runtime faults, arithmetic and example output. Python is used for initial bootstrapping and tests. The built compiler runs without Python. Generating a new native executable still requires the C toolchain.
+5. The native compiler translates itself into a portable FAB1 program. Fabric runs that guest compiler twice, first to reproduce its own image, then to regenerate the native C source. Both comparisons must match byte for byte.
 
 The language roadmap includes an intermediate representation shared across backends, modules, data types for richer records, a standard library, memory management for long-running programs, optimization, a debugger, profiler, interactive shell and package management. Keep ahead-of-time execution for stable programs, an interpreter for checking semantics, and consider just-in-time compilation for frequent guest code after measuring it.
 
 ### Building a virtual computer
 
-Build Fabric's host runtime first. Teach Origin to emit guest instructions and assemble a bootable image. A later self-hosting milestone is to run the compiler *inside* Fabric and reproduce the guest image. Soma, Terra and the cognitive systems should each have initialization, diagnostics and recovery routines. They share one language toolchain.
+The [FAB1 instruction set](docs/fabric.md) covers Origin 0.1. Its 32 executable operations include arithmetic, calls, typed slot access and structured branches. The C11 interpreter checks every function before its first instruction runs. It limits steps, memory, stack, call depth and output. Set `FABRIC_STATS=1` to inspect the work a program performs.
+
+Here is the full guest compiler loop. After the first build these commands only need the interpreter, the compiler image and their inputs.
+
+```sh
+./origin.sh build
+build/fabric build/originc.fab --fabric < build/combined.ori > build/replay.fab
+cmp build/originc.fab build/replay.fab
+build/fabric build/replay.fab --fabric < examples/stream.ori > build/stream.fab
+FABRIC_STATS=1 build/fabric build/stream.fab
+```
+
+The compiler can rebuild its program image. A complete guest system with its own kernel, loader, storage and recovery remains future work. Soma, Terra and the cognitive systems would each have initialization, diagnostics and recovery routines while sharing one language toolchain.
 
 | Proposed layer | What it owns |
 |---|---|
@@ -187,6 +204,8 @@ Build Fabric's host runtime first. Teach Origin to emit guest instructions and a
 | Origin runtime | Types, allocation, errors and the interface between Origin programs and guest services |
 
 Fabric should make useful work cheaper through batching, compiling stable code, sharing read-only pages until a write, saving changed pages, reusing verified results and forking plans at the first different action. The physical host still sets the resource limits.
+
+Run [`python3 tools/compare.py`](tools/compare.py) after building to compare the stream program and compiler on both engines. Timed runs include process launch, I/O and guest verification. The script checks outputs, alternates the order and measures guest steps separately. A guest step measures work in this particular instruction set and does not correspond to a fixed time on the host.
 
 **Performance target to test.** For selected body routines, aim for a median time within 1.25 times optimized native execution with equal input, precision, thread count, algorithm and checking duties. This target is unmeasured. Report cold starts, whole-turn latency, tail latency and memory. Verify outputs, faults and work accounting against the interpreter. Count profile revisions, world ticks, guest work and elapsed host time separately.
 
@@ -212,8 +231,9 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] Build the Origin compiler, seed, runtime and command-line tools.
 - [x] Rebuild Origin with itself and compare successive generations.
 - [x] Run the first bounded experiment and its insufficient-evidence control.
-- [ ] Define the first Fabric instruction subset, resource counters and trap behavior.
-- [ ] Execute the same small Origin program on the host and the Fabric interpreter. Compare results and costs.
+- [x] Define the first Fabric instruction subset, resource counters and trap behavior.
+- [x] Run the Origin compiler inside Fabric and reproduce the FAB1 compiler image and C11 translation.
+- [x] Execute the same small Origin program on the host and the Fabric interpreter. Compare results and costs.
 - [ ] Establish one decision and memory path for the stream experiment, including conflicting evidence and withdrawal.
 - [ ] Extend that path across every live reader and writer before leaving Phase 1.
 

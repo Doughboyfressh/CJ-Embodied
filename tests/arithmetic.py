@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Differential checks against exact Python integers, without floating point."""
+"""Check native and Fabric arithmetic against exact Python integers."""
 import os
 import subprocess
 import tempfile
@@ -69,22 +69,34 @@ def source():
     yield "j = j + 1; } i = i + 1; } return 0; }"
 
 
+def check(target, actual, expected):
+    if len(actual) != len(expected):
+        raise AssertionError(f"{target}: expected {len(expected)} values, received {len(actual)}")
+    for (x, y, expr, value), got in zip(expected, actual):
+        if got != str(value).encode("ascii"):
+            raise AssertionError(f"{target}: {expr} with x={x}, y={y}: expected {value}, got {got!r}")
+
+
 def main():
     program = "\n".join(source()).encode("ascii")
     cc = os.environ.get("CC") or "cc"
+    compiler = ROOT / "build/originc"
+    expected = list(cases())
     with tempfile.TemporaryDirectory() as directory:
         binary = Path(directory) / "check"
-        c = subprocess.check_output([ROOT / "build/originc"], input=program, timeout=20)
+        image = Path(directory) / "check.fab"
+        c = subprocess.check_output([compiler], input=program, timeout=20)
         subprocess.run([cc, "-std=c11", "-O2", "-Iorigin/runtime", "-x", "c", "-",
                         "-o", binary], input=c, cwd=ROOT, check=True, timeout=30)
-        actual = subprocess.check_output([binary], timeout=10).splitlines()
-    expected = list(cases())
-    if len(actual) != len(expected):
-        raise AssertionError(f"expected {len(expected)} values, received {len(actual)}")
-    for (x, y, expr, value), got in zip(expected, actual):
-        if got != str(value).encode("ascii"):
-            raise AssertionError(f"{expr} with x={x}, y={y}: expected {value}, got {got!r}")
-    print(f"Arithmetic: {len(expected)} checks passed")
+        image.write_bytes(subprocess.check_output([compiler, "--fabric"], input=program, timeout=20))
+        native = subprocess.check_output([binary], timeout=10)
+        env = {k: v for k, v in os.environ.items() if k not in ("FABRIC_STATS", "FABRIC_FUEL")}
+        guest = subprocess.check_output([ROOT / "build/fabric", image], timeout=10, env=env)
+        check("native", native.splitlines(), expected)
+        check("Fabric", guest.splitlines(), expected)
+        if native != guest:
+            raise AssertionError("Arithmetic results differ in their output formatting")
+    print(f"Arithmetic: {len(expected)} checks passed on each of native and Fabric")
 
 
 if __name__ == "__main__":

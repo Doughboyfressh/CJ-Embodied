@@ -1,0 +1,135 @@
+// FAB1 is a structured stack machine. The parser always visits operations
+// in evaluation order. A let simply keeps its initializer on the stack.
+// Mode 2 measures a complete translation before mode 3 writes any bytes.
+// Cursor slots 4..7 hold stack height, instruction count, bytes and peak.
+fn fabric(c: List) -> Bool {
+    return get(c, 3) >= 2;
+}
+
+fn fabByte(c: List, n: Int) -> Int {
+    set(c, 6, get(c, 6) + 1);
+    if get(c, 3) == 3 { write(chr(n)); }
+    return 0;
+}
+
+fn fabWord(c: List, n: Int, width: Int) -> Int {
+    let i: Int = 0;
+    while i < width {
+        fabByte(c, n % 256);
+        n = n / 256;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn fabOp(c: List, opcode: Int, effect: Int) -> Int {
+    if !fabric(c) { return 0; }
+    let height: Int = set(c, 4, get(c, 4) + effect);
+    if height > get(c, 7) { set(c, 7, height); }
+    set(c, 5, get(c, 5) + 1);
+    return fabByte(c, opcode);
+}
+
+fn fabType(k: Text) -> Int {
+    if k == "Int" { return 1; }
+    if k == "Bool" { return 2; }
+    if k == "Text" { return 3; }
+    return 4;
+}
+
+fn fabEnd(s: Text, t: List, pos: Int, c: List, totals: List) -> Int {
+    fabByte(c, 0);
+    if get(c, 7) > 4096 {
+        return errorAt(s, t, pos, "Fabric function exceeds 4096 slots");
+    }
+    if set(totals, 0, get(totals, 0) + get(c, 5)) > 262144 {
+        return errorAt(s, t, pos, "Fabric instruction limit exceeded");
+    }
+    if set(totals, 1, get(totals, 1) + get(c, 6)) > 4194304 {
+        return errorAt(s, t, pos, "Fabric image exceeds 4 MiB");
+    }
+    return 0;
+}
+
+fn fabInteger(c: List, word: Text) -> Int {
+    if !fabric(c) { return 0; }
+    // The lexer already checked every digit and the upper bound.
+    let n: Int = 0;
+    let i: Int = 0;
+    while i < len(word) {
+        n = n * 10 + (at(word, i) - 48);
+        i = i + 1;
+    }
+    fabOp(c, 1, 1);
+    return fabWord(c, n, 8);
+}
+
+fn fabEscape(code: Int) -> Int {
+    if code == 110 { return 10; }
+    if code == 114 { return 13; }
+    if code == 116 { return 9; }
+    return code;
+}
+
+fn fabText(c: List, word: Text) -> Int {
+    let end: Int = len(word) - 1;
+    let length: Int = end - 1;
+    let i: Int = 1;
+    while i < end {
+        if at(word, i) == 92 {
+            length = length - 1;
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    fabOp(c, 4, 1);
+    fabWord(c, length, 4);
+    set(c, 6, get(c, 6) + length);
+    if get(c, 3) == 3 {
+        // Copy literal runs directly, decoding only the escape sequences.
+        i = 1;
+        let start: Int = 1;
+        while i < end {
+            if at(word, i) == 92 {
+                write(slice(word, start, i));
+                i = i + 1;
+                write(chr(fabEscape(at(word, i))));
+                start = i + 1;
+            }
+            i = i + 1;
+        }
+        write(slice(word, start, end));
+    }
+    return 0;
+}
+
+fn fabLocal(c: List, slot: Int, store: Bool) -> Int {
+    if !fabric(c) { return 0; }
+    if store { fabOp(c, 6, -1); } else { fabOp(c, 5, 1); }
+    return fabWord(c, slot - 1, 4);
+}
+
+fn fabCall(c: List, name: Text, f: Int, n: Int) -> Int {
+    if !fabric(c) { return 0; }
+    if f < 0 {
+        fabOp(c, 9, 1 - n);
+        return fabByte(c, builtinId(name));
+    }
+    fabOp(c, 8, 1 - n);
+    return fabWord(c, f / 3, 4);
+}
+
+fn fabBinary(op: Text) -> Int {
+    if op == "+" { return 13; }
+    if op == "-" { return 14; }
+    if op == "*" { return 15; }
+    if op == "/" { return 16; }
+    if op == "%" { return 17; }
+    if op == "==" { return 18; }
+    if op == "!=" { return 19; }
+    if op == "<" { return 20; }
+    if op == "<=" { return 21; }
+    if op == ">" { return 22; }
+    if op == ">=" { return 23; }
+    return fail("compiler lost binary operator");
+}
