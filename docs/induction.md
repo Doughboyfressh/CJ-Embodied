@@ -123,13 +123,15 @@ pinned scope expires for that probe.
 - An unresolved cut gets a separating experiment when possible. A region
   with one observed input can prompt a request for a second. Only after
   those questions have been checked can a one-region fit prompt a
-  `check`. CJ tests the midpoint of the widest internal gap with room for
-  two new measurements and two distinct observations on each side.
-  He needs a different reportable result from a rival at that point.
+  `check`. A gap must have room for two new measurements and two
+  distinct observations on each side. CJ favors the widest gap where
+  two skills can give different reportable results. Within that gap
+  he prefers the input closest to the midpoint, choosing the lower
+  input on a tie. For example, `x` and `4` agree at the center of the
+  gap from 1 to 7. CJ asks about 3, where the answers differ.
 - A short explanation can still be wrong. A check can miss a narrow
-  exception, a difference away from the midpoint or a switch beyond the
-  observed range. It leaves current permissions intact. Only supplied
-  measurements can change the evidence.
+  exception or a switch beyond the observed range. It leaves current
+  permissions intact. Only supplied measurements can change the evidence.
 
 Run `python3 tests/induction_trials.py --full` after `./origin.sh build`
 to repeat the [100 generated trials](../tests/induction_trials.py).

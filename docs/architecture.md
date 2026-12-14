@@ -31,8 +31,8 @@ each numeric name. Its revision and the revision of the target observations
 together identify a discovery model. [Pinned discovery](recursive.md)
 binds two to four current scalar lessons for ordered pairs.
 [Conditional discovery](induction.md) binds two to eight. Both can
-include earlier discoveries. Every source must predate its binding. Axiom also checks
-that the proposed sources do not depend on the target name.
+include earlier discoveries. Every source must predate its binding.
+Axiom also checks that the proposed sources do not depend on the target name.
 
 There are two different questions about a saved procedure.
 
@@ -80,10 +80,10 @@ never becomes a measurement.
 
 A new observation can force a longer program, so conditional discovery
 recomputes the splits. Other catalogs can filter the preceding version.
-Withdrawing or correcting a
-report can restore a candidate, as can changing a catalog or the eligible
-lessons. Axiom rebuilds that subject from active observations. A correction retires the previous
-observation and supplies its replacement in the same event. A probe runs
+Withdrawing or correcting a report can restore a candidate, as can
+changing a catalog or the eligible lessons. Axiom rebuilds that subject
+from active observations. A correction retires the previous observation
+and supplies its replacement in the same event. A probe runs
 the same calculation with one observation left out. This removes any
 dependent source lesson from every stage of the hypothetical search.
 Its result never enters the journal.

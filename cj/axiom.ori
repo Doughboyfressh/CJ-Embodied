@@ -1146,6 +1146,21 @@ fn routeTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
     return false;
 }
 
+// A stress test needs both the current forecast and a different
+// observable forecast. A crossing at the midpoint settles neither.
+fn rivalAt(log: List, scope: List, winner: Int, x: Int) -> Int {
+    let y: Int = lessonValue(log, winner, x);
+    if y < 0 || y > 9999 { return 0; }
+    let i: Int = 0;
+    while i < size(scope) {
+        let rival: Int = get(scope, i);
+        let z: Int = lessonValue(log, rival, x);
+        if z != y && z >= 0 && z <= 9999 { return rival; }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Agreement at both ends can hide a change in the middle. Try to
 // falsify a unique one-region rule by inserting a different skill in a
 // gap. Require room for two new witnesses and two distinct observations
@@ -1160,37 +1175,43 @@ fn testInterior(log: List, name: Int, winner: Int) -> Bool {
         }
         id = get(log, slot(id) + 90);
     }
+    let scope: List = scopeFor(log, bindingAt(log, name, logSize(log)), logSize(log), 0);
     let width: Int = 2;
-    let mid: Int = 0;
+    let point: Int = 0;
+    let rival: Int = 0;
     let i: Int = 2;
     while i + 1 < size(xs) {
-        let left: Int = get(xs, i - 1);
-        let gap: Int = get(xs, i) - left;
-        if gap > width {
-            width = gap;
-            mid = left + gap / 2;
+        let lo: Int = get(xs, i - 1);
+        let hi: Int = get(xs, i);
+        let gap: Int = hi - lo;
+        // Keep the widest testable gap. Walk from its center toward
+        // both edges, visiting each unobserved input at most once.
+        let left: Int = lo + gap / 2;
+        let right: Int = hi - gap / 2;
+        while gap > width && left > lo {
+            let x: Int = left;
+            let choice: Int = rivalAt(log, scope, winner, x);
+            if choice == 0 && right != left {
+                x = right;
+                choice = rivalAt(log, scope, winner, x);
+            }
+            if choice > 0 {
+                width = gap;
+                point = x;
+                rival = choice;
+            }
+            left = left - 1;
+            right = right + 1;
         }
         i = i + 1;
     }
-    if mid == 0 { return false; }
-    let y: Int = lessonValue(log, winner, mid);
-    if y < 0 || y > 9999 { return false; }
-    let scope: List = scopeFor(log, bindingAt(log, name, logSize(log)), logSize(log), 0);
-    i = 0;
-    while i < size(scope) {
-        let rival: Int = get(scope, i);
-        let z: Int = lessonValue(log, rival, mid);
-        if z != y && z >= 0 && z <= 9999 {
-            write(nameText(name));
-            write(cat(":", str(mid)));
-            write(cat(":", str(y)));
-            write(cat(":", str(z)));
-            write(cat(":check:", str(rival)));
-            return true;
-        }
-        i = i + 1;
-    }
-    return false;
+    if rival == 0 { return false; }
+    write(nameText(name));
+    write(cat(":", str(point)));
+    write(cat(":", str(lessonValue(log, winner, point))));
+    write(cat(":", str(lessonValue(log, rival, point))));
+    write(cat(":check:", str(rival)));
+    return true;
 }
 
 // Suggest only an observation for which two distinct predictions can

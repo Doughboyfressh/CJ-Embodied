@@ -693,6 +693,32 @@ class _History:
             for ref, y in zip(selected(route, stage["input"]), route["outputs"]):
                 self._output(ref, stage["input"], y)
 
+    def _check_interior(self, stage: dict, challenge: dict, observed: set[int]) -> None:
+        winner, = stage["routes"][0]["lessons"]
+        x, rival = challenge["input"], challenge["rival"]
+        a, b = challenge["outputs"]
+        self._output(winner, x, a, record=False)
+        self._output(rival, x, b, record=False)
+        # Leave two witnesses on each side. Stable sorts preserve earlier
+        # gaps and lower inputs on ties. Only witnessed outputs can prove
+        # that an earlier experiment would distinguish two lessons.
+        points = sorted(observed)
+        gaps = zip(points[1:-2], points[2:-1])
+        for lo, hi in sorted(gaps, key=lambda gap: gap[1] - gap[0], reverse=True):
+            if hi - lo < 3:
+                break
+            for q in sorted(range(lo + 1, hi), key=lambda n: abs(2 * n - lo - hi)):
+                y = a if q == x else self._known(winner, q)
+                if y is None or not 0 <= y <= 9999:
+                    continue
+                for ref in stage["scope"]:
+                    if q == x and ref == rival:
+                        return
+                    other = self._known(ref, q)
+                    if other is not None and 0 <= other <= 9999 and other != y:
+                        raise ValueError("Skipped a known induction check")
+        raise ValueError("Invalid induction check input")
+
     def check_challenge(self, proof: dict, challenge: Optional[dict]) -> None:
         if not challenge:
             return
@@ -704,25 +730,7 @@ class _History:
             if x in observed:
                 raise ValueError("Induction challenge repeats an observation")
             if challenge.get("kind") == "check":
-                # The two outermost measurements cannot bound a gap with
-                # two witnesses on each side. Equal widths favor the left.
-                points = sorted(observed)
-                gaps = zip(points[1:-2], points[2:-1])
-                lo, hi = max(gaps, key=lambda gap: gap[1] - gap[0], default=(0, 0))
-                if hi - lo < 3 or x != (lo + hi) // 2:
-                    raise ValueError("Invalid induction check midpoint")
-                winner, = stage["routes"][0]["lessons"]
-                rival = challenge["rival"]
-                a, b = challenge["outputs"]
-                self._output(winner, x, a, record=False)
-                self._output(rival, x, b, record=False)
-                for ref in stage["scope"]:
-                    if ref == rival:
-                        break
-                    y = self._known(ref, x)
-                    if y is not None and 0 <= y <= 9999 and y != a:
-                        raise ValueError("Skipped a known induction rival")
-                return
+                return self._check_interior(stage, challenge, observed)
             # A proposed experiment may make new claims, but cannot
             # contradict the saved lessons at an already witnessed input.
             refs = {ref for route in stage["routes"] for ref in selected(route, x)}

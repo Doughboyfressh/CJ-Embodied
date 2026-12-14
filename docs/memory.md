@@ -399,11 +399,12 @@ and as a native executable. Add `--native` to run the native target first.
 
 During replay, each event row has space in memory for a snapshot of the
 rules for the relation it changed. Axiom builds that snapshot on first
-use. The first numeric example establishes candidate rules. Each additional
-observation filters the previous snapshot, keeping the rules that match the
-new report. Corrections, withdrawals, catalog switches and changes to
-eligible lessons can bring rules back, so Axiom rebuilds the affected
-model from active evidence. A probe
+use. For ordinary calculations a new example filters the previous
+snapshot. For conditional discovery a new example can require a different
+program. Axiom reuses comparisons between lessons and previous reports
+and searches again for the shortest fit. Corrections, withdrawals,
+catalog switches and changes to eligible lessons can bring rules back,
+so Axiom rebuilds the affected model from active evidence. A probe
 builds a temporary model with the selected report omitted.
 
 To answer a question at a given revision, Axiom looks up the latest

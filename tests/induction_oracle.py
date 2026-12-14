@@ -139,13 +139,27 @@ class InductionOracle(unittest.TestCase):
                          dict(name="z", kind="check", input=2, outputs=[2, 4], rival=8))
         for xs in ([1, 1, 7, 8], [0, 1, 7, 7], [0, 1, 3, 4]):
             self.assertIsNone(trial(xs))  # repeated anchors or only one unseen input
-        self.assertIsNone(trial([0, 1, 7, 8], dict(a=skills["a"], b=skills["b"])))
+        # When every rival intersects the fit, search outward from the
+        # actual center. At 4 choose 3 before 5, but at 4.5 choose 5 next.
+        crossing = dict(a=skills["a"], b=skills["b"])
+        self.assertEqual(trial([0, 1, 7, 8], crossing),
+                         dict(name="z", kind="check", input=3, outputs=[3, 4], rival=8))
+        self.assertEqual(trial([0, 1, 8, 9], crossing),
+                         dict(name="z", kind="check", input=5, outputs=[5, 4], rival=8))
         self.assertIsNone(trial([0, 1, 7, 8], dict(skills, alias=skills["a"])))
         # Ignore larger gaps with too little support on one side, and
         # ignore a rival whose forecast does not fit a teachable report.
         pool = dict(a=Formula(1), b=Formula(0, 0, 1), c=Formula(2))
         self.assertEqual(trial([0, 100, 103, 115, 999], pool),
                          dict(name="z", kind="check", input=109, outputs=[109, 218], rival=14))
+        # x² cannot be reported after 99. Exhaust the widest gap before
+        # trying a narrower one, and abstain when every candidate fails.
+        del pool["c"]
+        self.assertEqual(trial([93, 94, 98, 112, 113], pool),
+                         dict(name="z", kind="check", input=99, outputs=[99, 9801], rival=10))
+        self.assertEqual(trial([95, 96, 100, 110, 111], pool),
+                         dict(name="z", kind="check", input=98, outputs=[98, 9604], rival=10))
+        self.assertIsNone(trial([99, 100, 120, 121], pool))
         # Resolving an actual dispute takes priority over checking a fit.
         log = lessons(skills) + ["catalog z v3", "scope z induce"]
         log += [f"teach z {x} {x}" for x in (0, 1, 7, 8)]

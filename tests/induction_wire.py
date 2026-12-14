@@ -93,6 +93,27 @@ class InductionWire(unittest.TestCase):
             "z:3:13:33:check:12", "z:3:23:13:check:8", "z:3:13:23:check", "z:3:13:23",
         ], view=21, audit=True)
 
+    def test_interior_check_skips_agreement_before_testing_another_gap(self):
+        # a is constant. The cycle b agrees at 2 and 3. In (1, 6) try
+        # 4 after 3. In (1, 4) no point separates them, so move to (4, 7).
+        base = [
+            "teach a 0 10", "teach a 1 10", "predict a 9", "learn 3",
+            "catalog b v4", "teach b 0 20", "teach b 1 20", "teach b 2 10",
+            "teach b 3 10", "predict b 9", "learn 10",
+        ]
+        for points, x in [((0, 1, 6, 7), 4), ((0, 1, 4, 7, 8), 5)]:
+            commands = base + [f"predict b {x}", "catalog z v3", "scope z induce"]
+            commands += [f"teach z {i} 10" for i in points] + [f"predict z {x}"]
+            n = len(commands)
+            rows = self.output(commands, "--view", str(n), "--audit")
+            audit = self.receive(commands, rows, view=n, audit=True)[-1]
+            self.assertEqual(audit["challenge"], dict(name="z", input=x, outputs=[10, 20],
+                                                      kind="check", rival=11))
+            # The separate prediction of b(x) makes both values known.
+            self.reject_edits(commands, rows, f"z:{x}:10:20:check:11", [
+                "z:3:10:20:check:11", f"z:{x}:10:21:check:11", f"z:{x+1}:10:20:check:11",
+            ], view=n, audit=True)
+
     def test_agreement_does_not_authorize_a_tie_gap_or_singleton(self):
         base = self.library(2) + ["catalog z v3", "scope z induce", "teach z 1 11"]
         aliases = base.copy()
