@@ -74,6 +74,19 @@ def follow(program, log, value, key, root):
     raise ValueError("Unsolved schedule")
 
 
+def check_grouped_tree(header, past, examples, evo, earlier):
+    """Verify a later representation without crediting it to an older learner."""
+    from representation_trials import oracle
+
+    report = oracle(past, examples, RULES, evo["trials"], evo["weights"], earlier)
+    weights = list(map(int, header.split(":representation:4:")[1].split(":")[0].split(",")))
+    tree = [list(map(int, node.split(","))) for node in header.split(":")[10].split("/")]
+    routes = [[x[1] for x in tree if len(x) > 1 and x[0] & (1 << j)] for j in range(4)]
+    if (report["status"] != "active" or weights != report["weights"]
+            or routes != paths(tuple(weights)) or int(header.split(":")[1]) != routes[0][0]):
+        raise ValueError("Unverified representation intervention")
+
+
 def compare(case):
     current, previous, family, seq = case
     past, key = seq[:-1], seq[-1]
@@ -88,7 +101,10 @@ def compare(case):
     code, weights, law, _ = section.split(":", 3)
     active = ref["status"] == "active"
     root = ref["input"] if active else control[0][0]
-    if (learn or int(header.split(":")[1]) != root or STATES[int(code)] != ref["status"]
+    grouped = ":representation:4:" in header
+    if grouped:
+        check_grouped_tree(header, past, examples, evo, superseded or active)
+    if (learn or (not grouped and int(header.split(":")[1]) != root) or STATES[int(code)] != ref["status"]
             or list(map(int, weights.split(","))) != ref["weights"]):
         raise ValueError("Native plan differs from independent evaluation")
     program = ref["program"]
@@ -103,7 +119,8 @@ def compare(case):
     old = list(map(len, control))
     now = DEPTHS[root] if active else old
     tree = [list(map(int, node.split(","))) for node in header.split(":")[10].split("/")]
-    if [sum(len(node) > 1 and bool(node[0] & (1 << i)) for node in tree) for i in range(4)] != now:
+    if not grouped and [sum(len(node) > 1 and bool(node[0] & (1 << i))
+                            for node in tree) for i in range(4)] != now:
         raise ValueError("Unexpected path lengths")
     i = RULES.index(key)
     counts = Counter(histories=1, fitted=int(bool(program)), active=int(active),

@@ -52,6 +52,10 @@ python3 tests/utility_wire.py
 python3 tests/utility_limits.py
 python3 tests/utility_trials.py
 python3 tests/profile_utility.py
+python3 tests/representation_wire.py
+python3 tests/representation_limits.py
+python3 tests/representation_trials.py
+python3 tests/profile_representation.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

@@ -244,6 +244,24 @@ does not take effect. [Independent tests](../tests/utility_trials.py)
 enumerate complete trees and exercise the difference between the
 predicted cost and the cost of responding to real measurements.
 
+### Learning how to represent solved tasks
+
+[The representation learner](representation.md) uses exactly the eligible
+lesson sequence from the search review. Origin tries partitions of
+candidate identities and fits an ordered binary operation on each reduced
+alphabet. The same code represents the two previous outcomes and the
+predicted outcome. A missing result can be forced by row and column
+constraints. An operation that breaks those constraints needs evidence
+in every cell. The current model is a derived view of active lessons,
+so correcting one observation can change the entire representation.
+
+A prediction changes candidate weights in the existing search optimizer.
+Every alternative remains available. The host enumerates admissible
+completions independently, reconstructs the winning code and checks the
+question tree for each predicted state. [The wire tests](../tests/representation_wire.py)
+include a fitted alternative that would do better on validation. Rejecting
+that substitution keeps the validation data out of the design step.
+
 ### Revising a decision
 
 A new observation can force a longer program or a different search

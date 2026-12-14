@@ -190,6 +190,7 @@ After the [nested discovery](recursive.md) example, try these forms.
 | `"How did you revise the search for PROFILE:N?"` | Show the [proposed change](revision.md), the separate validation results and the lesson that retired it, if any. |
 | `"How did you improve the search for PROFILE:N?"` | Show [how CJ trained the strategy](evolution.md), each generation’s scores and whether one result accounts for the gain. |
 | `"How did you invent the search for PROFILE:N?"` | Explain the [estimated saving from a different first question](utility.md), the equation and the evidence for each term. |
+| `"How did you represent experience for PROFILE:N?"` | Explain [which solutions share a state](representation.md), how two states combine, the evidence for each result and the effect on the search. |
 | `"What would change without PROFILE:M for PROFILE:N?"` | Probe prediction N without report M. |
 
 Named lookups require exactly one match for each reference. Use IDs if
@@ -386,7 +387,7 @@ candidates, which may still tie.
 With at least three comparable solutions, `strategy.evaluation` gives
 the winning baseline `policy`, its `weights` in candidate order and
 question totals in `scores`. For the weights used in `strategy.cost`
-look first in `strategy.utility`, then `strategy.evolution`,
+look first in `strategy.representation`, then `strategy.utility`, `strategy.evolution`,
 `strategy.revision` and `strategy.evaluation` in that order.
 Use the first section present. Each method
 can ignore some or all of the matches in `sources`.
@@ -430,10 +431,24 @@ fresh planning.
 | Field | Meaning |
 |---|---|
 | `status` | `none` when no formula fits, `outscored` for a failed initial or single-case comparison, `rejected` for failed validation, `retired` after a later loss, `superseded` when an active earlier program keeps priority or `active` for a deployed formula. |
-| `uniform`, `weights` | Opening input of the ordinary equal-weight search and the actual weights for the displayed tree. Only an active formula can override the first question chosen by those weights. |
+| `uniform`, `weights` | Opening input of the ordinary equal-weight search and the weights before considering the learned representation. Only an active formula can override the first question chosen by those weights. |
 | `program` | Two `probes` with a lag and input, an `alternative` opening, four case `counts`, four signed `savings` totals, four `coefficients` in constant, A, B, A×B order and their common `denominator`. Groups are ordered 00, 01, 10, 11. |
 | `context`, `score`, `input` | The two current bits, the signed numerator of estimated savings and the proposed opening. These and `program` are null when no formula fits. Read `challenge.input` for the actual first question. |
 | `trials`, `retired` | Each withheld `lesson`, its `phase`, `context` and `score`, the observed `gain` of forcing the alternative, the rolling `baseline` and `uniform` question counts and the evaluator’s `cost`. Retirement identifies the first disqualifying monitoring lesson, otherwise null. |
+
+The same 28 solutions also open `strategy.representation`. CJ can
+[learn a grouping and an operation](representation.md) from the sequence
+of earlier solutions. The program and trials remain visible after a failed
+comparison. A search requiring only one question skips the fit.
+
+| Field | Meaning |
+|---|---|
+| `status` | `none` when no grouping qualifies, `outscored` on a failed first check, `rejected` on failed validation, `retired` after a subsequent failure, `superseded` when an earlier active program takes priority or `active` when deployed. |
+| `program` | `classes` assigns each candidate a state numbered from zero. The two `lags` select a row and column in `table`. The corresponding entry in `counts` is the number of fit examples. Zero indicates a deduction. The program is `null` when no fit qualifies. |
+| `operands`, `predicted`, `members` | The two states used today, the proposed next state and the one-based candidate numbers that belong to it. Without a program the lists are empty and the prediction is `null`. |
+| `weights` | Actual search weights in candidate order. Only an active representation replaces the previous recommendation. |
+| `trials` | The `lesson`, its `phase` (check, validation or monitor), `operands`, `predicted` and `actual` states, whether the entry was `inferred`, the proposal's `cost` and the `baseline` and `uniform` question counts. |
+| `retired` | First monitoring lesson with the wrong state or a higher cost than either control, otherwise `null`. |
 
 These are read-time suggestions. A later lesson can influence their
 order even when the target's scope is frozen. It cannot add a new

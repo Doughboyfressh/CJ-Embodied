@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from collections import Counter
-from itertools import chain, combinations, combinations_with_replacement
+from itertools import chain, combinations, combinations_with_replacement, permutations, product
 from math import prod
 from pathlib import Path
 from typing import Callable, Optional
@@ -554,7 +554,7 @@ _LAGS = tuple(combinations_with_replacement(range(7), 2))
 _REVISION_STATES = ("none", "rejected", "retired", "ready", "active")
 _SINGLE_LAGS = range(1, 5)
 _EVOLUTION_STATES = ("none", "outscored", "rejected", "retired", "active", "provisional")
-_UTILITY_STATES = ("none", "outscored", "rejected", "retired", "active", "superseded")
+_PROPOSAL_STATES = ("none", "outscored", "rejected", "retired", "active", "superseded")
 
 
 def _policy_scores(paths: dict, end: int) -> dict:
@@ -936,10 +936,88 @@ def _check_utility(bank: dict, sequence: list, uniform: int, forced: dict,
                        program["denominator"], proposed))
         encoded = ",".join(map(str, fields))
 
-    if claims != [str(_UTILITY_STATES.index(status)), ",".join(map(str, weights)), encoded]:
+    if claims != [str(_PROPOSAL_STATES.index(status)), ",".join(map(str, weights)), encoded]:
         raise ValueError("Inconsistent search utility")
     return dict(status=status, weights=weights, uniform=uniform, program=program, context=context,
                 score=score, input=proposed, retired=retired, trials=trials)
+
+
+def _fit_table(states: tuple, latin: list, pairs: list, outputs: list) -> Optional[tuple]:
+    """Only a unique cancellative operation may supply an unwitnessed cell."""
+    size = len(states)
+    cells = dict(zip(pairs, outputs))
+    if len(cells) < (3 if size == 2 else 6):
+        return None
+    if any(cells[pair] != y for pair, y in zip(pairs, outputs)):
+        return None
+    if len(cells) == size * size:
+        # A fully witnessed table needs no cancellation assumption.
+        # Distinct rows and columns keep both arguments informative.
+        rows = tuple(tuple(cells[i, j] for j in states) for i in states)
+        if len(set(rows)) == size and len(set(zip(*rows))) == size:
+            return rows
+        return None
+    matches = [table for table in latin
+               if all(table[i][j] == y for (i, j), y in cells.items())]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _fit_representation(history: list, n: int) -> Optional[dict]:
+    """Fit a code and operation jointly from six prior cases and twelve examples."""
+    # Every candidate must occur in a fit triple. The earlier operand
+    # starts at 6 - b and overlaps the output window for every allowed lag.
+    lags = [(a, b) for a, b in combinations(range(1, 7), 2)
+            if len(set(history[6 - b:])) == n]
+    if not lags:
+        return None
+    best = program = None
+    for size in (2, 3):
+        states = tuple(range(size))
+        # Enumerate Latin squares independently of Origin's completion procedure.
+        latin = [rows for rows in product(permutations(states), repeat=size)
+                 if all(len(set(column)) == size for column in zip(*rows))]
+        for tail in product(states, repeat=n - 1):
+            classes = (0, *tail)
+            if tuple(dict.fromkeys(classes)) != states:
+                continue  # Number classes by first appearance in candidate order.
+            trace = [classes[i - 1] for i in history]
+            outputs = trace[6:]
+            if any(outputs.count(state) < 2 for state in states):
+                continue
+            for a, b in lags:
+                pairs = [(trace[t - a], trace[t - b]) for t in range(6, 18)]
+                table = _fit_table(states, latin, pairs, outputs)
+                if table is None:
+                    continue
+                counts = Counter(pairs)
+                rank = table not in latin, size, -len(counts), a, b, classes
+                if best is not None and rank >= best:
+                    continue
+                best = rank
+                program = dict(classes=list(classes), lags=[a, b],
+                               table=[list(row) for row in table],
+                               counts=[[counts[i, j] for j in states] for i in states])
+        if best is not None and not best[0]:
+            break
+    return program
+
+
+def _representation_status(trials: list, reports: dict) -> tuple:
+    def wins(rows):
+        total = sum(r["cost"] for r in rows)
+        return (all(r["predicted"] == r["actual"] for r in rows)
+                and all(total < sum(r[key] for r in rows) for key in ("baseline", "uniform")))
+
+    if not wins(trials[:6]):
+        return "outscored", None
+    if not wins(trials[6:10]):
+        return "rejected", None
+    for row in trials[10:]:
+        if row["predicted"] != row["actual"] or row["cost"] > min(row["baseline"], row["uniform"]):
+            return "retired", row["lesson"]
+    if any(reports[key]["status"] == "active" for key in ("revision", "evolution", "utility")):
+        return "superseded", None
+    return "active", None
 
 
 class _SearchReview:
@@ -1035,6 +1113,50 @@ class _SearchReview:
             singles[pos] = {lag: options[0, lag] for lag in _SINGLE_LAGS}
         return _check_evolution(episodes, singles, revision, fields[1:5])
 
+    def _representation(self, sequence: list, base: dict, reports: dict, claims: list) -> dict:
+        weights = reports["utility"]["weights"]
+        n = len(weights)
+        prior = reports["evolution"]["trials"]
+        first = len(sequence) - len(prior)
+        program = None
+        if max(base.values()) > 1:
+            program = _fit_representation(sequence[first - 18:first], n)
+        status, encoded, trials = "none", "-", []
+        operands, members = [], []
+        predicted = retired = None
+        if program:
+            classes, table, counts = program["classes"], program["table"], program["counts"]
+            a, b = program["lags"]
+            trace = [classes[i - 1] for i in sequence]
+            # A predicted class changes weights throughout the tree. Verify
+            # each distinct plan once and reuse its depths on every trial.
+            plans, depths = {}, {}
+            for state in range(len(table)):
+                plans[state] = [n + 1 if code == state else 1 for code in classes]
+                root, forced = self._check_plan(plans[state])
+                depths[state] = forced[root]
+            for pos, old in enumerate(prior, first):
+                left, right = trace[pos - a], trace[pos - b]
+                state = table[left][right]
+                target = sequence[pos]
+                phase = "check" if old["phase"] == "fit" else old["phase"]
+                trials.append(dict(lesson=old["lesson"], phase=phase, operands=[left, right],
+                                   predicted=state, actual=trace[pos], cost=depths[state][target],
+                                   baseline=old["baseline"], uniform=base[target],
+                                   inferred=counts[left][right] == 0))
+            status, retired = _representation_status(trials, reports)
+            operands = [trace[-a], trace[-b]]
+            predicted = table[operands[0]][operands[1]]
+            members = [i for i, code in enumerate(classes, 1) if code == predicted]
+            if status == "active":
+                weights = plans[predicted]
+            fields = [len(table), a, b, *classes, *chain(*table), *chain(*counts), predicted]
+            encoded = ",".join(map(str, fields))
+        if claims != [str(_PROPOSAL_STATES.index(status)), ",".join(map(str, weights)), encoded]:
+            raise ValueError("Inconsistent search representation")
+        return dict(status=status, weights=weights, program=program, operands=operands,
+                    predicted=predicted, members=members, trials=trials, retired=retired)
+
     def read(self, fields: list) -> tuple:
         matches = Counter(chain.from_iterable(self.sources))
         outcomes = Counter(self.signatures.values())
@@ -1057,7 +1179,10 @@ class _SearchReview:
         earliest = start
         evolution = None
         if k >= 28:
-            if len(extra) != 16 or extra[0] != "utility" or extra[4] != "evolve":
+            if len(extra) != 20 or extra[0] != "representation":
+                raise ValueError("Missing or malformed search representation")
+            representation, extra = extra[1:4], extra[4:]
+            if extra[0] != "utility" or extra[4] != "evolve":
                 raise ValueError("Missing or malformed search evolution")
             utility, evolution, extra = extra[1:4], extra[4:10], extra[10:]
             uniform, forced = self._check_plan([1] * len(self.sources))
@@ -1108,6 +1233,9 @@ class _SearchReview:
                 actual = reports["utility"]["weights"]
                 if any(w != 1 for w in actual):
                     self._check_plan(actual)
+                reports["representation"] = self._representation(
+                    sequence, forced[uniform], reports, representation)
+                actual = reports["representation"]["weights"]
         return actual, reports
 
 

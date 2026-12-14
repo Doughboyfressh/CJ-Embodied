@@ -253,6 +253,12 @@ python3 tests/profile_utility.py
 python3 tools/replay_utility.py
 ```
 
+### How the representation can change
+
+A [second experiment](representation.md) lets CJ group earlier solutions
+and learn a binary operation on those groups. It uses the same lesson
+sequence. The formula described here keeps priority when active.
+
 ### Where invention stops
 
 People still specify the two-bit representation, the mathematical

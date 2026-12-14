@@ -2465,6 +2465,287 @@ fn writeUtility(bank: List, law: List, status: Int, weights: List) -> Int {
     return 0;
 }
 
+// Learn a vocabulary and a binary operation together. Each code maps
+// candidates to states. A fit row says op(left, right) = outcome.
+// Cancellation means a result cannot repeat in a row or a column.
+// Each bit in used records a result, first for rows, then columns.
+fn installCell(m: Int, row: Int, col: Int, value: Int, table: List, used: List) -> Bool {
+    let bit: Int = powerOfTwo(value);
+    if get(used, row) / bit % 2 == 1 || get(used, m + col) / bit % 2 == 1 { return false; }
+    set(used, row, get(used, row) + bit);
+    set(used, m + col, get(used, m + col) + bit);
+    set(table, row * m + col, value);
+    return true;
+}
+
+// At most three holes remain. In any nonempty set of at most three
+// holes some row or column has just one, so its value is forced.
+// Preserve zero support for these entries. Never count a deduction
+// as a witnessed solution.
+fn completeTable(m: Int, table: List, used: List, holes: Int) -> Bool {
+    let full: Int = powerOfTwo(m) - 1;
+    while holes > 0 {
+        let before: Int = holes;
+        let i: Int = 0;
+        while i < m * m {
+            if get(table, i) < 0 {
+                let row: Int = i / m;
+                let col: Int = i % m;
+                let missing: Int = shared(full - get(used, row), full - get(used, m + col));
+                if missing == 0 { return false; }
+                if missing == 1 || missing == 2 || missing == 4 {
+                    if !installCell(m, row, col, missing / 2, table, used) { return false; }
+                    holes = holes - 1;
+                }
+            }
+            i = i + 1;
+        }
+        if holes == before { return false; }
+    }
+    return true;
+}
+
+// A fully witnessed operation may even violate cancellation. Require
+// that no two states have identical behavior in either operand slot.
+fn distinctActions(table: List, m: Int) -> Bool {
+    let x: Int = 0;
+    while x < m {
+        let y: Int = x + 1;
+        while y < m {
+            let rows: Bool = false;
+            let cols: Bool = false;
+            let i: Int = 0;
+            while i < m {
+                if get(table, m * x + i) != get(table, m * y + i) { rows = true; }
+                if get(table, m * i + x) != get(table, m * i + y) { cols = true; }
+                i = i + 1;
+            }
+            if !rows || !cols { return false; }
+            y = y + 1;
+        }
+        x = x + 1;
+    }
+    return true;
+}
+
+// Return positive coverage for cancellative laws, negative coverage
+// for fully witnessed exceptions, and zero for inconsistent evidence.
+// Fill from the twelve fit triples only. Reject conflicting rows as
+// soon as they appear. Reuse the same scratch lists across all codes.
+fn fitTable(seq: List, m: Int, a: Int, b: Int, table: List, counts: List, used: List) -> Int {
+    let i: Int = 0;
+    while i < m * m {
+        set(table, i, -1);
+        set(counts, i, 0);
+        i = i + 1;
+    }
+    let seen: Int = 0;
+    let t: Int = 6;
+    while t < 18 {
+        let row: Int = get(seq, t - a);
+        let col: Int = get(seq, t - b);
+        let value: Int = get(seq, t);
+        let cell: Int = row * m + col;
+        if get(table, cell) < 0 {
+            set(table, cell, value);
+            seen = seen + 1;
+        } else {
+            if get(table, cell) != value { return 0; }
+        }
+        set(counts, cell, get(counts, cell) + 1);
+        t = t + 1;
+    }
+    if seen < 3 || (m == 3 && seen < 6) { return 0; }
+    i = 0;
+    while i < 2 * m { set(used, i, 0); i = i + 1; }
+    i = 0;
+    while i < m * m {
+        if get(table, i) >= 0 && !installCell(m, i / m, i % m, get(table, i), table, used) {
+            if seen == m * m && distinctActions(table, m) { return 0 - seen; }
+            return 0;
+        }
+        i = i + 1;
+    }
+    if !completeTable(m, table, used, m * m - seen) { return 0; }
+    return seen;
+}
+
+// Within each family, prefer smaller alphabets, then more witnessed
+// cells, then earlier lag pairs. Traversal breaks ties in code order.
+fn betterCode(best: List, m: Int, seen: Int, a: Int, b: Int) -> Bool {
+    if size(best) == 0 { return true; }
+    if m != get(best, 0) { return m < get(best, 0); }
+    let prior: Int = get(best, size(best) - 1);
+    if seen != prior { return seen > prior; }
+    if a != get(best, 1) { return a < get(best, 1); }
+    return b < get(best, 2);
+}
+
+// Restricted growth order names states on first use. This visits
+// each partition once, including nonadjacent and unequal groups.
+// Best holds m, a, b, code, table, counts and temporarily the coverage.
+fn fitCode(history: List, code: List, pos: Int, states: Int, m: Int, seq: List,
+           table: List, counts: List, used: List, square: List, full: List, minLag: Int) -> Int {
+    let n: Int = size(code);
+    if pos < n {
+        let label: Int = 0;
+        while label <= states && label < m {
+            let next: Int = states;
+            if label == states { next = next + 1; }
+            if next + n - pos - 1 >= m {
+                set(code, pos, label);
+                fitCode(history, code, pos + 1, next, m, seq, table, counts, used, square, full, minLag);
+            }
+            label = label + 1;
+        }
+        return 0;
+    }
+    let i: Int = 0;
+    while i < m { set(counts, i, 0); i = i + 1; }
+    i = 0;
+    while i < 18 {
+        let value: Int = get(code, get(history, i));
+        set(seq, i, value);
+        if i >= 6 { set(counts, value, get(counts, value) + 1); }
+        i = i + 1;
+    }
+    i = 0;
+    while i < m {
+        if get(counts, i) < 2 { return 0; }
+        i = i + 1;
+    }
+    let a: Int = 1;
+    let last: Int = 3 + n + 2 * m * m;
+    while a < 6 {
+        let b: Int = a + 1;
+        if b < minLag { b = minLag; }
+        while b <= 6 {
+            let seen: Int = fitTable(seq, m, a, b, table, counts, used);
+            let best: List = square;
+            if seen < 0 {
+                best = full;
+                seen = 0 - seen;
+            }
+            if seen > 0 && betterCode(best, m, seen, a, b) {
+                while size(best) <= last { push(best, 0); }
+                set(best, 0, m);
+                set(best, 1, a);
+                set(best, 2, b);
+                i = 0;
+                while i < n { set(best, 3 + i, get(code, i)); i = i + 1; }
+                i = 0;
+                while i < m * m {
+                    set(best, 3 + n + i, get(table, i));
+                    set(best, 3 + n + m * m + i, get(counts, i));
+                    i = i + 1;
+                }
+                set(best, last, seen);
+            }
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    return 0;
+}
+
+fn fitRepresentation(episodes: List, first: Int, n: Int) -> List {
+    let square: List = list();
+    let full: List = list();
+    let history: List = list();
+    let code: List = list();
+    let seq: List = list();
+    while size(code) < n { push(code, -1); }
+    let t: Int = first - 18;
+    while t < first {
+        let candidate: Int = get(episodes, 2 * t + 1);
+        set(code, candidate, size(history));
+        push(history, candidate);
+        push(seq, 0);
+        t = t + 1;
+    }
+    // Every candidate must participate in at least one fit triple.
+    // For lag b, the triples cover precisely positions [6-b,18).
+    let minLag: Int = 2;
+    let i: Int = 0;
+    while i < n {
+        if get(code, i) < 0 { return square; }
+        if 6 - get(code, i) > minLag { minLag = 6 - get(code, i); }
+        i = i + 1;
+    }
+    let table: List = list();
+    let counts: List = list();
+    let used: List = list();
+    while size(table) < 9 { push(table, 0); push(counts, 0); push(used, 0); }
+    let m: Int = 2;
+    while m <= 3 && m <= n {
+        fitCode(history, code, 0, 0, m, seq, table, counts, used, square, full, minLag);
+        if size(square) > 0 { return square; }
+        m = m + 1;
+    }
+    return full;
+}
+
+fn nextState(episodes: List, model: List, n: Int, t: Int) -> Int {
+    let x: Int = get(episodes, 2 * (t - get(model, 1)) + 1);
+    let y: Int = get(episodes, 2 * (t - get(model, 2)) + 1);
+    let cell: Int = get(model, 0) * get(model, 3 + x) + get(model, 3 + y);
+    return get(model, 3 + n + cell);
+}
+
+fn stateWeights(model: List, n: Int, predicted: Int) -> List {
+    let weights: List = list();
+    while size(weights) < n {
+        let weight: Int = 1;
+        if get(model, 3 + size(weights)) == predicted { weight = n + 1; }
+        push(weights, weight);
+    }
+    return weights;
+}
+
+// Test a frozen representation. Both independent windows must predict
+// every state AND strictly reduce total questions against both controls.
+fn judgeRepresentation(bank: List, graph: List, episodes: List, model: List,
+                       losses: List, first: Int, n: Int) -> Int {
+    let k: Int = size(episodes) / 2;
+    set(model, size(model) - 1, nextState(episodes, model, n, k));
+    let cache: List = list();
+    let paths: List = list();
+    let base: Int = 0;
+    let uniform: Int = 0;
+    let t: Int = first;
+    while t < k {
+        let predicted: Int = nextState(episodes, model, n, t);
+        let weights: List = stateWeights(model, n, predicted);
+        let cost: Int = recordPath(bank, graph, weights, cache, episodes, t, paths);
+        let missed: Bool = predicted != get(model, 3 + get(episodes, 2 * t + 1));
+        base = base + get(losses, 6 * t + 5) - cost;
+        uniform = uniform + get(losses, 6 * t) - cost;
+        if t >= first + 10 {
+            if missed || base < 0 || uniform < 0 { return 3; }
+            base = 0;
+            uniform = 0;
+        } else {
+            let end: Bool = t == first + 5 || t == first + 9;
+            if missed || (end && (base <= 0 || uniform <= 0)) {
+                if t < first + 6 { return 1; }
+                return 2;
+            }
+            if end { base = 0; uniform = 0; }
+        }
+        t = t + 1;
+    }
+    return 4;
+}
+
+fn writeRepresentation(model: List, status: Int, weights: List) -> Int {
+    write(cat(":representation:", str(status)));
+    write(":");
+    writeNumbers(weights, 0, size(weights));
+    write(":");
+    if size(model) == 0 { write("-"); } else { writeNumbers(model, 0, size(model)); }
+    return 0;
+}
+
 // Review header: winner and four totals over the last eight trials.
 // Append (lesson, four paths) for each replay. Reuse the rolling totals
 // to reconstruct the historical planner with no knowledge of the future.
@@ -2585,7 +2866,8 @@ fn writeTrials(bank: List, n: Int, rows: List, start: Int, end: Int, width: Int)
 // Include the full path witnesses, including rejected alternatives.
 // The existing four-policy review still describes the baseline planner.
 fn writeReview(bank: List, base: List, review: List, weights: List, revision: List,
-               evolved: List, evolution: List, deployed: List, law: List, status: Int) -> Int {
+               evolved: List, evolution: List, prior: List, law: List, status: Int,
+               model: List, verdict: Int, deployed: List) -> Int {
     if size(review) == 0 { return 0; }
     let start: Int = 5;
     if size(revision) > 0 { start = size(review) - 40; }
@@ -2596,7 +2878,8 @@ fn writeReview(bank: List, base: List, review: List, weights: List, revision: Li
     writeNumbers(review, 1, 5);
     writeTrials(bank, size(base), review, start, size(review), 5);
     if size(evolution) > 0 {
-        writeUtility(bank, law, status, deployed);
+        writeRepresentation(model, verdict, deployed);
+        writeUtility(bank, law, status, prior);
         write(cat(":evolve:", str(get(evolution, 0))));
         write(cat(":", str(get(evolution, 1))));
         write(":");
@@ -2655,6 +2938,8 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
     let evolved: List = weights;
     let law: List = list();
     let status: Int = 0;
+    let model: List = list();
+    let verdict: Int = 0;
     let memo: List = searchMemo(mask);
     if size(evolution) > 0 {
         let equal: List = list();
@@ -2676,8 +2961,17 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
                     applyMove(bank, n, memo, mask, get(law, 18));
                 }
             }
+            model = fitRepresentation(episodes, first, n);
+            if size(model) > 0 {
+                verdict = judgeRepresentation(bank, graph, episodes, model, losses, first, n);
+                if verdict == 4 && (status == 4 || get(evolution, 1) == 4 || get(revision, 0) == 4) {
+                    verdict = 5;
+                }
+            }
         }
     }
+    let prior: List = weights;
+    if verdict == 4 { weights = stateWeights(model, n, get(model, size(model) - 1)); }
     let cost: Int = solveSearch(bank, graph, weights, memo, mask);
     let col: Int = get(memo, 3 * mask + 2);
     let a: Int = get(bank, col + 2);
@@ -2730,7 +3024,8 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
             i = i + 1;
         }
     }
-    writeReview(bank, base, review, previous, revision, evolved, evolution, weights, law, status);
+    writeReview(bank, base, review, previous, revision, evolved, evolution, prior, law, status,
+                model, verdict, weights);
     return true;
 }
 

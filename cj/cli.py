@@ -14,7 +14,8 @@ from cj import engine, store
 
 
 QUESTION = "Will the cube float?"
-SEARCH_INTENTS = ("search", "evaluation", "revision", "evolution", "utility")
+REVIEW_INTENTS = ("evaluation", "revision", "evolution", "utility", "representation")
+SEARCH_INTENTS = ("search", *REVIEW_INTENTS)
 HELP = """Start with ./cj.sh PATH init. Give each later change a unique --op KEY.
 
 Read a profile
@@ -34,6 +35,7 @@ Read a profile
   ask "How did you revise the search for PROFILE:N?" --reply
   ask "How did you improve the search for PROFILE:N?" --reply
   ask "How did you invent the search for PROFILE:N?" --reply
+  ask "How did you represent experience for PROFILE:N?" --reply
   ask "What would change without PROFILE:M for PROFILE:N?" --reply
   ask "Why did you predict 2401 for z of 3?" --reply
   ask "What would change without scale of 1 for z of 3?" --reply
@@ -101,6 +103,7 @@ def parse(argv):
         why = re.fullmatch(r"Why did you predict (\S+)\?", text)
         search = re.fullmatch(r"How would you search for (\S+)\?", text)
         review = re.fullmatch(r"How did you (evaluate|revise|improve|invent) the search for (\S+)\?", text)
+        representation = re.fullmatch(r"How did you represent experience for (\S+)\?", text)
         without = re.fullmatch(r"What would change without (\S+) for (\S+)\?", text)
         named_why = re.fullmatch(r"Why did you predict (-?[0-9]+) for ([a-z]{1,8}) of ([0-9]+)\?", text)
         named_without = re.fullmatch(r"What would change without ([a-z]{1,8}) of ([0-9]+) "
@@ -127,6 +130,9 @@ def parse(argv):
             req.intent = {"evaluate": "evaluation", "revise": "revision",
                           "improve": "evolution", "invent": "utility"}[review[1]]
             req.args = [review[2]]
+        elif representation:
+            req.intent = "representation"
+            req.args = [representation[1]]
         elif without:
             req.intent = "without"
             req.action = "probe"
@@ -730,11 +736,14 @@ def utility_note(strategy, view, *, detailed=False):
     program = report["program"]
     status = report["status"]
     weights = ", ".join(map(str, report["weights"]))
-    current = f"Current weights in alternative order are {weights}."
+    replaced = strategy.get("representation", {}).get("status") == "active"
+    current = (f"Before grouping alternatives, the planner proposed weights of {weights}."
+               if replaced else f"Current weights in alternative order are {weights}.")
     if program is None:
+        if not replaced:
+            current = "CJ keeps the existing search. " + current
         return ("No evaluator qualified. Across 14 replay cases, CJ looked for two inputs that "
-                "both affect the choice and consistent savings or losses in all four groups. "
-                f"CJ keeps the existing search. {current}")
+                f"both affect the choice and consistent savings or losses in all four groups. {current}")
 
     uniform = f'{name}({report["uniform"]})'
     alternative = f'{name}({program["alternative"]})'
@@ -802,9 +811,79 @@ def utility_note(strategy, view, *, detailed=False):
         lines.append("The savings against both comparisons survive removing any one of the ten cases.")
         lines.append(f"The earlier planner recommended weights of {prior}. CJ uses the evaluator's first "
                      "question and compares all remaining alternatives with equal weight.")
-    if status in ("retired", "rejected", "outscored"):
+    if not replaced and status in ("retired", "rejected", "outscored"):
         lines.append("CJ keeps the earlier planner's search.")
     lines.append(current)
+    return "\n".join(lines)
+
+
+def representation_note(strategy, view, *, detailed=False):
+    report = strategy.get("representation")
+    if report is None:
+        intro = "Learning how to group solutions requires at least 28 eligible lessons."
+        if "evaluation" in strategy:
+            intro += f' This search has {len(strategy["evaluation"]["episodes"])}.'
+        return intro
+
+    weights = ", ".join(map(str, report["weights"]))
+    current = f"Current weights in alternative order are {weights}."
+    program = report["program"]
+    if program is None:
+        return ("No representation qualified. CJ needs a search with more than one question, "
+                "examples of every alternative and a consistent way to combine two earlier states. "
+                + current)
+
+    status = report["status"]
+    classes = program["classes"]
+    a, b = program["lags"]
+    left, right = report["operands"]
+    lines = [f"The learned representation is {status}. In alternative order, the states are {classes}."]
+    if detailed:
+        table = program["table"]
+        lines.append("CJ can group solutions into two or three states. On 12 cases he looked for "
+                     "a table that combines two earlier states to predict the next one.")
+        if all(len(set(line)) == len(table) for line in (*table, *zip(*table))):
+            lines.append("In this table each state appears exactly once in each row and column. "
+                         "CJ can infer missing entries when only one way to fill them obeys that rule. "
+                         "A count of zero marks an inferred entry.")
+        else:
+            lines.append("This table repeats a state within a row or column. CJ observed every pair "
+                         "during fitting and checked that no two rows or two columns were identical.")
+        for i, row in enumerate(table):
+            lines.append(f'- Row {i} gives {row} in column order, with counts {program["counts"][i]}.')
+        episodes = strategy["evaluation"]["episodes"]
+        lines.append("A lag counts eligible lessons back from the current case.")
+        for lag, state, role in ((a, left, "row"), (b, right, "column")):
+            lesson = episodes[-lag]["lesson"]
+            lines.append(f'At lag {lag}, lesson {view.events[lesson - 1]["id"]} supplies {role} {state}.')
+    source = "inferred" if program["counts"][left][right] == 0 else "observed"
+    members = joined(list(map(str, report["members"])))
+    kind = "alternative" if len(report["members"]) == 1 else "alternatives"
+    lines.append(f'At lags {a} and {b}, the {source} entry ({left}, {right}) predicts state '
+                 f'{report["predicted"]}. The proposal gives weight {len(classes) + 1} to '
+                 f'{kind} {members} and 1 to all others.')
+    if detailed:
+        lines.append("In each replay, the proposal must predict every state correctly and use fewer "
+                     "questions in total than both the rolling baseline and the equal-weight search.")
+        for phase, title in (("check", "Six checks"), ("validation", "Four validation trials")):
+            rows = [row for row in report["trials"] if row["phase"] == phase]
+            correct = sum(row["predicted"] == row["actual"] for row in rows)
+            cost, baseline, uniform = (sum(row[key] for row in rows) for key in ("cost", "baseline", "uniform"))
+            lines.append(f"- {title} gave {correct} correct predictions. Question totals were "
+                         f"proposal {cost}, baseline {baseline}, uniform {uniform}.")
+    if status == "retired":
+        ref = report["retired"]
+        row = next(row for row in report["trials"] if row["lesson"] == ref)
+        lines.append(f'On lesson {view.events[ref - 1]["id"]}, the proposal predicted state {row["predicted"]} '
+                     f'and the solution had state {row["actual"]}. Question counts were proposal {row["cost"]}, '
+                     f'baseline {row["baseline"]}, uniform {row["uniform"]}. '
+                     "A wrong state or a longer search retires the proposal.")
+    elif status == "superseded":
+        lines.append("The proposal passed. An earlier strategy is active and keeps priority.")
+    if status == "active":
+        lines.append("CJ uses these weights to plan the questions. " + current)
+    elif detailed:
+        lines.append("CJ keeps the earlier search. " + current)
     return "\n".join(lines)
 
 
@@ -860,7 +939,9 @@ def search_note(strategy, view=None, *, intent="search"):
             kind = ("rule", "test", "combination of tests")[len(operators[i - 1]["tests"])]
             matches.append(f"Alternative {i} uses the same {kind} as {joined(names)}.")
     notes = []
-    if intent == "evolution" and "evolution" in strategy:
+    if intent == "representation":
+        notes.append(representation_note(strategy, view, detailed=True))
+    elif intent == "evolution" and "evolution" in strategy:
         notes.append(evolution_note(strategy, view, standalone=True))
     elif intent != "utility" or "utility" not in strategy:
         if "evaluation" in strategy or intent != "search":
@@ -869,8 +950,10 @@ def search_note(strategy, view=None, *, intent="search"):
             notes.append(revision_note(strategy, view))
         if "evolution" in strategy or intent == "evolution":
             notes.append(evolution_note(strategy, view))
-    if "utility" in strategy or intent == "utility":
+    if intent != "representation" and ("utility" in strategy or intent == "utility"):
         notes.append(utility_note(strategy, view, detailed=intent == "utility"))
+        if strategy.get("representation", {}).get("program"):
+            notes.append(representation_note(strategy, view))
     if intent == "search":
         lines.extend(notes)
     else:
@@ -1022,7 +1105,7 @@ def read_view(action, view, intent=None):
         strategy = audit["strategy"]
         result["strategy"] = dict(strategy, sources=[
             [events[n - 1]["id"] for n in refs] for refs in strategy["sources"]])
-        for section in ("evaluation", "revision", "evolution", "utility"):
+        for section in REVIEW_INTENTS:
             if section not in strategy:
                 continue
             review = strategy[section].copy()

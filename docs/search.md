@@ -166,6 +166,15 @@ from the cheapest equal-weight choice. Each remaining subtree still
 minimizes uniform path cost. The reported cost counts the full tree
 including the chosen opening.
 
+At the same threshold, CJ can [group solutions into states and learn
+how they combine](representation.md). If the proposal passes both
+comparisons and no earlier program is active, the optimizer gives
+each member of the predicted group weight one plus the total number
+of candidates. Every other candidate keeps weight one. The entire
+tree can change. The audit preserves the previous recommendation
+in `strategy.utility.weights` and reports the final weights in
+`strategy.representation.weights`.
+
 ## Results and limits
 
 Run `python3 tests/strategy_trials.py --full` after `./origin.sh build`.

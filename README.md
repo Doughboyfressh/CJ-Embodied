@@ -19,7 +19,7 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
 | **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), [find a hidden switch between skills](docs/induction.md), [turn a switch into a new test](docs/invention.md), learn a repeating pattern, [evaluate search strategies](docs/assessment.md), [revise a failing search](docs/revision.md), [use a strategy’s mistakes to build its successor](docs/evolution.md), [learn how to value a first question](docs/utility.md), explain a prediction and stop dependent plans when the evidence changes. |
+| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), [find a hidden switch between skills](docs/induction.md), [turn a switch into a new test](docs/invention.md), learn a repeating pattern, [evaluate search strategies](docs/assessment.md), [revise a failing search](docs/revision.md), [use a strategy’s mistakes to build its successor](docs/evolution.md), [learn how to value a first question](docs/utility.md), [learn groups and an operation on them](docs/representation.md), explain a prediction and stop dependent plans when the evidence changes. |
 | **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
@@ -183,6 +183,16 @@ CJ can [learn a formula for how many questions a different opening would save](d
 In a [seven-rule test](tests/utility_limits.py), the correct rule was absent from the four most recent solutions. CJ asked about input 9, learned from the answer 18 and returned **22 at input 11** without seeing that example. A bad opening can still cost extra questions. The formula estimates the cost of a planned tree, and CJ can change that tree after each real reply. Ask `How did you invent the search for PROFILE:N?` to inspect the equation, the four groups of cases behind it and the first measurement CJ actually recommends.
 
 In [4,096 synthetic histories](docs/utility.md#population-comparison), CJ activated a formula 188 times. Planned measurements across the full sample fell from **7,684 to 7,628**. On the 188 activations, reaching a saved rule took 411 real measurements versus 450 for the prior planner. When every next answer was equally represented, identification alone took 12 extra measurements. How much a question helps depends on what comes next.
+
+### Can CJ decide what counts as the same experience?
+
+In a [four-rule experiment](docs/representation.md), two rules give different answers but play the same role in predicting what comes next. CJ learned to group them together. That gave him three states. He learned to combine the state one solution back with the state four solutions back. Reversing their order can change the result.
+
+Only six of the nine possible pairs occurred during fitting. One pair stayed unseen through all ten checks. CJ inferred its result from the other entries, asked one question and identified the right rule. Across the ten checks, the search took **13 questions instead of 20**. On a separate replay, a wrong prediction retired the operation even when it cost no extra questions.
+
+CJ can also [learn an operation with repeated results](tests/representation_trials.py) when he has evidence for every pair. The representation helps him choose what to ask. It grants no permission to act or save a lesson. Ask `How did you represent experience for PROFILE:N?` to see the groups, the table, which entries he inferred and how much the search cost.
+
+Across [4,096 generated histories](docs/representation.md#population-comparison), CJ used a learned representation 838 times. Planned questions across the full sample fell from **7,882 to 7,534**. On 22 activations the next pair had never appeared during fitting or evaluation. CJ predicted its group correctly in all 22. Saving the solution took 171 fewer measurements across the 838 generated continuations. Giving each possible next rule equal weight instead cost 135 extra measurements across 3,352 continuations.
 
 ## CJ at the stream
 
@@ -414,7 +424,8 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] [Learn criteria for changing a search](docs/revision.md), [test new strategies on separate cases](tests/revision_trials.py), [retire failed proposals](tests/profile_revision.py) and [check long dependencies at the journal limit](tests/revision_limits.py).
 - [x] [Compare ways to train a strategy](docs/evolution.md), [reuse the previous strategy’s errors](tests/evolution_trials.py), [keep fragile gains provisional](tests/profile_evolution.py) and [measure the next unseen case](tools/replay_evolution.py).
 - [x] [Learn the value of changing a first question](docs/utility.md), [check new combinations of clues](tests/utility_trials.py), [reject forged formulas](tests/utility_wire.py) and [revisit a decision after withdrawal](tests/profile_utility.py).
-- [ ] Stay in Phase 1. Predict what a strategy will cost as the search changes after each reply, including the work needed to save a solution. Test whether CJ can discover which signals and mathematical operations to combine, and how to select compatible skills by meaning and units.
+- [x] [Learn a representation and a binary operation together](docs/representation.md), [test unseen combinations and incomplete evidence](tests/representation_limits.py), [verify each decision](tests/representation_wire.py) and [rebuild the operation after a withdrawal](tests/profile_representation.py).
+- [ ] Stay in Phase 1. Test whether the same operation transfers to unfamiliar candidates without learning the table again. Predict what a strategy will cost as the search changes after each reply, including the work needed to save a solution. Test whether CJ can discover which signals and mathematical operations to combine, and how to select compatible skills by meaning and units.
 
 ### How to keep the project honest
 
