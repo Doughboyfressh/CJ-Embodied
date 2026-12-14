@@ -14,7 +14,7 @@ def local(reference):
     return int(reference.split(":")[1])
 
 
-class ProfileRecursive(unittest.TestCase):
+class ProfileCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -59,6 +59,8 @@ class ProfileRecursive(unittest.TestCase):
     def learn(self, name):
         return self.save("learn", self.save("predict", name, 3))
 
+
+class ProfileRecursive(ProfileCase):
     def build(self, *, saved=False):
         self.rate = self.examples("scale", 1, 3)
         self.scale = self.learn("scale")

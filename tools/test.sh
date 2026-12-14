@@ -23,6 +23,10 @@ python3 tests/recursive_wire.py
 python3 tests/recursive_oracle.py
 python3 tests/cycle_oracle.py
 python3 tests/profile_recursive.py
+python3 tests/induction_wire.py
+python3 tests/induction_oracle.py
+python3 tests/induction_trials.py
+python3 tests/profile_induction.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

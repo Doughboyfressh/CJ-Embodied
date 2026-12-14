@@ -6,7 +6,7 @@
 
 *Terra, as we imagine it. All eight illustrations in this guide are generated concept art. The runnable project begins with the language underneath this world.*
 
-[Start here](#run-origin) · [Teach CJ](#teach-cj-two-rules) · [Discover a procedure](#discover-a-procedure) · [Reuse a discovery](docs/recursive.md) · [Stream experiment](#cj-at-the-stream) · [What survives a correction?](#what-survives-a-correction) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
+[Start here](#run-origin) · [Teach CJ](#teach-cj-two-rules) · [Discover a procedure](#discover-a-procedure) · [Reuse a discovery](docs/recursive.md) · [Find a hidden switch](docs/induction.md) · [Stream experiment](#cj-at-the-stream) · [What survives a correction?](#what-survives-a-correction) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
 
 ## Where we are
 
@@ -19,7 +19,7 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
 | **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), learn a repeating pattern, explain a prediction and stop dependent plans when the evidence changes. |
+| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), [find a hidden switch between skills](docs/induction.md), learn a repeating pattern, explain a prediction and stop dependent plans when the evidence changes. |
 | **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
@@ -111,7 +111,7 @@ Use [the squares example](docs/memory.md#keep-an-answer-after-losing-the-rule) t
 
 The original prediction stays in memory with its evidence. Omit a measurement behind a source lesson with `probe` and CJ can show how his answer would change. In a [second test](docs/discovery.md#predict-an-unseen-result), he discovers which operation to run first, predicts **49** at a new input and reuses the procedure to predict **81** at another.
 
-Discovery is opt-in for each numeric name. It tests up to 20 formulas and 12 ordered pairs of saved lessons. A fifth eligible name stops the search with `limit`. Existing profiles keep their original settings.
+Discovery is opt-in for each numeric name. The default search tests up to 20 formulas and 12 ordered pairs of saved lessons. A fifth eligible name stops the search with `limit`. Existing profiles keep their original settings.
 
 ### Can a discovery become the next building block?
 
@@ -128,7 +128,15 @@ The resulting rule, `(2*x + 1)^4`, comes from applying `area` and then `square`.
 
 A different [experiment with cycles](docs/recursive.md#try-a-repeating-pattern) lets CJ learn a pattern whose values rise and fall. With `catalog lamp v4`, the readings 8, 3, 5, 8 still fit two periods. A fifth reading of 3 identifies the repeating sequence 8, 3, 5. A saved cycle can become a step in another discovery.
 
-These are small, exact experiments. Each discovery tests pairs drawn from at most four lessons and can expand to eight primitive operations per stage. Cycle lengths are limited to two, three or four. The [question forms](docs/memory.md#read-without-changing-the-profile) have a fixed grammar.
+### Which skills belong together?
+
+In the [hidden switch experiment](docs/induction.md), CJ has six saved skills. Four measurements all fit the same one. That rule predicts **11** at input 5. CJ notices a gap in the measurements and asks to test whether another skill takes over there.
+
+The measurement is **35**. The old plan expires. CJ asks for five more measurements and discovers that the first skill works through input 3, a second takes over from 4 through 8, and the original skill returns at 9. At input 6, which he never measured, CJ predicts **38**.
+
+Use `scope z induce` to let CJ select skills and boundaries. This mode searches for the fewest input regions that fit the evidence. It can consider up to eight saved skills and three regions. A [generated test](tests/induction_trials.py) gives CJ four starting observations per task, follows his requests for new measurements and tests the resulting lesson on every remaining input.
+
+These are small numeric experiments. Each stage can use up to eight operations. Cycle lengths are limited to two, three or four. The [question forms](docs/memory.md#read-without-changing-the-profile) have a fixed grammar.
 
 ## CJ at the stream
 
@@ -353,6 +361,7 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] [Discover ordered procedures](tests/discovery_oracle.py) inside the same decision program. [Check the saved evidence](tests/profile_discovery.py), block plans after new lessons or corrections and reject [invalid receipts](tests/discovery_wire.py).
 - [x] Reuse [nested procedures](tests/recursive_oracle.py), follow the evidence through shared ancestors and check [questions about earlier decisions](tests/profile_recursive.py) after a restart.
 - [x] [Learn repeating patterns](tests/cycle_oracle.py) from measured values, choose a missing observation and transfer the pattern into discovery.
+- [x] [Choose skills and infer switching points](tests/induction_oracle.py), [challenge a simple rule](tests/induction_trials.py) and [retire its dependent plans](tests/profile_induction.py) when a new measurement overturns it.
 - [ ] Stay in Phase 1. Test how CJ can select compatible skills by meaning and units, handle unfamiliar patterns beyond the current catalogs and resolve more questions without guessing. Track the cost of longer histories.
 
 ### How to keep the project honest

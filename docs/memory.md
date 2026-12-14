@@ -180,6 +180,7 @@ After the [nested discovery](recursive.md) example, try these forms.
 
 | Question following `ask` | What CJ checks |
 |---|---|
+| `"Which lessons explain z of 6?"` | Evaluate the current rule and describe the choices and boundaries in the [hidden switch experiment](induction.md). |
 | `"Why did you predict 2401 for z of 3?"` | Find one saved prediction matching the name, input and actual saved value. Explain the calculation then and its status now. |
 | `"What would change without scale of 1 for z of 3?"` | Find one saved prediction for z(3) and one active final measurement of scale(1), following any corrections. Compare the actual and hypothetical outcomes. |
 | `"Why did you predict PROFILE:N?"` | Explain the exact saved prediction. |
@@ -236,7 +237,7 @@ an active observation behind a lesson in the current discovery scope.
 An omitted report disappears from every use, including any lesson it
 supports. The probe leaves the journal, clock, score and permissions unchanged.
 
-For a challenge, CJ checks numeric stages in evaluation order and suggests
+For a challenge, CJ checks numeric stages in evaluation order and usually suggests
 the smallest input at the first stage where two surviving rules predict
 different reportable outputs. At a discovery stage, every surviving
 procedure must also have valid intermediate inputs. For an incomplete
@@ -244,6 +245,13 @@ cycle, CJ asks for the smallest input with an unobserved position. If no such
 final measurement separates the candidates, CJ can suggest a first-step
 measurement instead. A suggestion records no evidence. Record the actual
 result with `teach`, or with `trace` when `challenge.kind` is `first`.
+
+With `scope NAME induce`, CJ tries the middle of the widest uncertain
+cut before scanning for a separating measurement. A `fill` request seeks a
+second distinct input for a region. When ordinary challenges run out,
+a `check` request can test for a hidden switch. Its `outputs` give the
+current prediction and one hypothetical result from the local lesson
+ID in `rival`. The suggestion leaves the current permissions intact.
 
 ### Append one event
 
@@ -260,13 +268,14 @@ using 1–64 ASCII letters, digits, dots, underscores or hyphens. Add
 | `withdraw OBSERVATION` | Retire one active example, trace or stream report by ID. |
 | `catalog VERSION` | Switch the cube between rule sets `v1` and `v2`. |
 | `catalog NAME VERSION` | Choose `v1`, `v2`, `v3` or `v4` for one numeric name. Withdraw active traces before leaving `v3`. |
+| `scope NAME induce` | Freeze two to eight current lessons for a `v3` target and [discover where to switch skills](induction.md). Withdraw active traces first. |
 | `scope NAME saved` | Pin the current set of two to four eligible lessons, including previous discoveries, for a `v3` target. |
 | `scope NAME ID ID [ID [ID]]` | Choose two to four specific current single-name lessons by increasing, profile-qualified IDs. Each needs a different name. CJ searches both orders. |
 | `scope NAME auto` | Release the pin and resume automatic discovery from current primitive lessons. |
 | `recover` | Start a new epoch. Retain the history and invalidate all earlier decisions. |
 | `predict [NAME X]` | Save a numeric or composed verdict, even if withheld. Omit both arguments for the cube. |
 | `renew PREDICTION` | Save a new prediction for the same question and input when `permissions.answer` remains true. |
-| `learn PREDICTION` | Save a lesson when exactly one rule survives at every stage. |
+| `learn PREDICTION` | Save a lesson when every stage has one fully supported rule. |
 | `apply LESSON [X]` | Recheck a lesson and save a fresh prediction. A numeric lesson accepts a new input and stays bound to its original names and order. |
 | `plan PREDICTION` | Save a plan for one action. |
 | `execute PLAN` | Recheck and perform the action once, consuming only that plan. |
@@ -291,27 +300,39 @@ families, `m` is an integer from 0 to 9. The first active example fixes
 an intercept for each candidate. CJ keeps only rules that match every
 active example for that name. A curved rule includes `"square": 1`.
 
-With `v3` (`discovery-v1`), CJ tests the same direct formulas alongside
+By default in `v3` (`discovery-v1`), CJ tests the same direct formulas alongside
 ordered pairs of saved lessons. Automatic discovery takes the earliest
 current single-name lesson for each `v1`, `v2` or `v4` name. A fifth name
 causes `limit` and withholds the answer.
 
 [Pin a set of lessons](recursive.md) to include a discovery as a step.
 The `binding` identifies the scope event. Nested pairs include a `path`
-of primitive results in execution order. Each candidate can expand to
-eight primitive steps per discovery stage. CJ rejects circular dependencies
+of results in execution order. A conditional appears as one result in a
+path. A failed internal step can leave that result `null`. Each candidate
+can use up to eight operations per discovery stage, counting each choice
+plus its most expensive branch. CJ rejects circular dependencies
 and oversized sets. A lost source, including a rejected alternative,
 blocks that scope with `expired` until you choose a new one. The stage
 lists the affected immediate IDs in `expired`. Later lessons cannot
 silently take their place. Changing the catalog clears the binding.
 Recovery leaves the binding in place and invalidates its sources.
 
-Each discovery stage lists the lesson IDs in `scope` and surviving
+Each discovery stage lists the lesson IDs in `scope`. Pair searches give surviving
 procedures in `pairs`. Each pair records `first`, `second`, `intermediate`
 and `value`. If the intermediate falls outside 0–999, the final value
 is `null`. A trace rules out direct formulas and requires the first step
 to match. A final observation is still required. Use a profile whose
 relationships can sensibly be combined. CJ cannot check units.
+
+In `induce` mode, `rules` and `pairs` are empty. The `routes` list
+gives every shortest program. Each has ordered `lessons`, inclusive
+`cuts` intervals, `thin` flags and the possible `outputs` at the
+queried input. Each cut is the last input of the earlier region.
+A flag is true for a region with only one distinct measured input.
+All alternatives must agree for an answer. Learning or acting also
+requires one program, exact cuts and no thin region. More than three
+regions or eight tied programs gives `limit`. Only final measurements
+are accepted. Use `scope NAME auto` to resume the default search.
 
 With `v4` (`cycle-v1`), CJ compares the direct formulas from `v2` with
 repeating sequences of length two, three and four. The readings supply
@@ -350,8 +371,9 @@ Earlier plans and lessons tied to those predictions stay stale.
 
 Renewal checks the entire interval since the prediction. A change to an
 intermediate value breaks continuity even if the final value is unchanged.
-A previously identified procedure must retain the same two lessons in
-the same order. Changing the available primitive lessons breaks continuity
+A previously identified pair must retain both lessons in order.
+A settled conditional must retain its chosen lessons, exact cuts and
+support in every region. Changing the available primitive lessons breaks continuity
 for automatic discovery. A pinned search depends on the chosen IDs and
 their own dependencies. Every rebinding breaks continuity. A relevant
 catalog switch also breaks continuity. Recovery does the same for all topics.

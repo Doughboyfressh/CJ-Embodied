@@ -10,7 +10,7 @@ and natively. The two executions must agree byte for byte.
 ## What is unified today
 
 1. The [command line](../cj/cli.py) translates a fixed question form or a structured command into a request. The [profile store](../cj/store.py) checks the profile ID, event IDs and operation key under a lock.
-2. Origin replays events in order. The same update function narrows the surviving stream rules, numeric formulas or ordered procedures for one subject. A composed question evaluates the inner calculation first. The outer calculation can use the intermediate answer only when the inner step supports it.
+2. Origin replays events in order. Axiom updates the executable rules for the affected subject from the evidence available at that revision. A composed question evaluates the inner calculation first. The outer calculation can use the intermediate answer only when the inner step supports it.
 3. Every question uses the same decision header with its verdict, result and whether a unique explanation survives. Origin checks the intended use against this decision. Answering one question needs agreement at that input. Generalization needs a unique rule at each step. Acting on a saved prediction also requires current evidence and a unique explanation at each discovery stage.
 4. The [runner](../cj/engine.py) checks the output against the requested subjects and inputs. The store verifies every previous receipt and publishes at most one new record. A retry returns the original receipt alongside current evidence for its question. The most recent event may concern something else.
 
@@ -20,22 +20,27 @@ An observation belongs to one subject. In memory, its journal row has room
 for an executable version of that subject’s rules. A stream rule has an ID.
 A numeric candidate occupies two integers. For a direct formula they
 encode its shape, slope and intercept. For a cycle they hold the period
-tag and up to four observed values. For a procedure they are the negated
-first lesson ID and the second lesson ID. The receipt records every
+tag and up to four observed values. An ordered pair stores the negated
+first lesson ID and the second lesson ID. A conditional stores up to three
+lesson IDs in order, two cut intervals and flags for regions with just
+one distinct observation. The receipt records every
 surviving alternative, including alternatives that disagree.
 
 Automatic discovery indexes the earliest current primitive lesson for
 each numeric name. Its revision and the revision of the target observations
 together identify a discovery model. [Pinned discovery](recursive.md)
-binds two to four current scalar lessons, which can include other
-discoveries. Every source must predate its binding. Axiom also checks
+binds two to four current scalar lessons for ordered pairs.
+[Conditional discovery](induction.md) binds two to eight. Both can
+include earlier discoveries. Every source must predate its binding. Axiom also checks
 that the proposed sources do not depend on the target name.
 
 There are two different questions about a saved procedure.
 
-- **How did it run?** The winning pair determines the ordered execution
-  path. During replay, Axiom expands it to at most eight primitive
-  operations and checks every intermediate input. Each immutable lesson
+- **How did it run?** Pairs record execution order. Conditionals select
+  a lesson by input. Axiom counts a branch decision as one operation
+  plus the cost of its most expensive branch. A pair adds both costs.
+  A stage may use at most eight operations. Axiom checks every
+  intermediate input during execution. Each immutable lesson
   can reuse its last computed value. This cache never grants permissions.
 - **Why was it accepted?** Every considered lesson is a dependency, even
   one whose order failed. One chronological pass propagates a lost
@@ -49,14 +54,33 @@ measurement. A complete repeating pattern that duplicates a constant
 or shorter cycle adds no independent alternative. Cycle values can
 decrease, so separating experiments scan the common input domain.
 
-A discovery starts from the first active final measurement. It tests all
+The default discovery search starts from the first active final measurement. It tests all
 20 direct formulas and both orders of each pair of eligible lessons.
 The first four distinct names permit up to 12 pairs. A fifth signals an
 incomplete search and blocks a decision. A first-step measurement filters
 the same list, excluding direct formulas and procedures whose intermediate
 result disagrees. Traces can arrive before the first final measurement.
 
-A new observation filters the preceding version. Withdrawing or correcting a
+In conditional discovery, each observed input has a set of lessons that
+explain its output. Axiom caches those comparisons, sorts inputs and
+merges exact duplicates. A lesson covering the whole sequence is a
+one-region explanation. Otherwise a fitting prefix and suffix may meet
+at a split. If even the longest prefix and suffix leave a gap, any
+three-region solution must cover the entire gap with its middle lesson.
+Axiom extends each such middle region in both directions and enumerates
+all legal splits. This makes a return to a previous skill possible.
+
+Only the shortest explanations compete. Every possible cut between
+adjacent observations is preserved. Axiom withholds a decision if
+the search needs more than three regions or eight tied assignments.
+A unique program needs exact cuts and two distinct inputs per region
+before it can authorize a lesson or action. An optional experiment
+can question even a unique one-region fit. Its hypothetical rival
+never becomes a measurement.
+
+A new observation can force a longer program, so conditional discovery
+recomputes the splits. Other catalogs can filter the preceding version.
+Withdrawing or correcting a
 report can restore a candidate, as can changing a catalog or the eligible
 lessons. Axiom rebuilds that subject from active observations. A correction retires the previous
 observation and supplies its replacement in the same event. A probe runs
@@ -68,7 +92,7 @@ When CJ recalls a prediction, Axiom looks up the versions in force when
 it was made. It then examines each relevant change in order. As long as
 the preceding steps still yield their original results, only the changed
 step needs to be checked. A changed intermediate result or the loss of a previously
-identified ordered pair breaks continuity even if the final answer stays
+identified ordered pair or settled conditional breaks continuity even if the final answer stays
 the same. Changing a relevant catalog, the set of eligible lessons for a
 discovery or the recovery epoch also breaks continuity. The first loss
 is permanent for that prediction. Historical checks
@@ -90,8 +114,10 @@ the command line. The [independent oracle](../tests/reasoning_oracle.py)
 enumerates rival rules and subsets of reports on small cases. The
 [discovery tests](../tests/discovery_oracle.py) independently enumerate
 ordered pairs and check revisions, omitted evidence and competing tests.
-Separate checks cover [recursive procedures](../tests/recursive_oracle.py)
-and [cycle identification](../tests/cycle_oracle.py).
+Separate checks cover [recursive procedures](../tests/recursive_oracle.py),
+[cycle identification](../tests/cycle_oracle.py) and [conditional programs](../tests/induction_oracle.py).
+The [closed-loop trials](../tests/induction_trials.py) let CJ choose
+measurements before scoring the saved rule on the remaining inputs.
 
 The durable profile contains the commands and their receipts. Each cold
 request rebuilds the in-memory versions and checks every saved receipt.

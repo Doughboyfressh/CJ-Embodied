@@ -19,6 +19,9 @@ _CATALOGS = {"v1": _V1, "v2": _V1 + ["light-red-v1"]}
 DISCOVERY = "discovery-v1"
 CYCLE = "cycle-v1"
 DISCOVERY_LIMIT = 4
+INDUCTION_LIMIT = 8
+ROUTE_LIMIT = 8
+RUN_LIMIT = 3
 STEP_LIMIT = 8
 _MODES = {"v1": "affine-v1", "v2": "curve-v1", "v3": DISCOVERY, "v4": CYCLE}
 NUMERIC_CATALOGS = frozenset(_MODES.values()) | frozenset(
@@ -110,6 +113,43 @@ def numeric_modes(catalog: str, names: list[str]) -> list[str]:
     return modes
 
 
+def selected(route: dict, x: int) -> list[int]:
+    """Return the possible lessons at x, in region order."""
+    for i, (lo, hi) in enumerate(route["cuts"]):
+        if x <= hi:
+            return route["lessons"][i:i + (2 if x > lo else 1)]
+    return route["lessons"][-1:]
+
+
+def _routes(encoded: str, scope: list[int], x: int) -> list[dict]:
+    routes = []
+    seen = set()
+    for record in encoded.split("/") if encoded else []:
+        ids, boundaries, flags, outputs = record.split(".")
+        lessons = [_number(ref, 256, 1) for ref in ids.split(",")]
+        runs = len(lessons)
+        if (not 1 <= runs <= RUN_LIMIT or len(routes) >= ROUTE_LIMIT
+                or (routes and len(routes[0]["lessons"]) != runs)
+                or not set(lessons).issubset(scope)
+                or any(a == b for a, b in zip(lessons, lessons[1:]))
+                or (ids, boundaries) in seen):
+            raise ValueError("Invalid induction lessons")
+        seen.add((ids, boundaries))
+        bounds = [_number(c, 998) for c in boundaries.split(",")] if boundaries else []
+        cuts = [bounds[i:i + 2] for i in range(0, len(bounds), 2)]
+        thin = [bool(_number(flag, 1)) for flag in flags.split(",")]
+        if (len(bounds) != 2 * (runs - 1) or len(thin) != runs
+                or any(lo > hi for lo, hi in cuts)
+                or any(a[1] >= b[0] for a, b in zip(cuts, cuts[1:]))):
+            raise ValueError("Invalid induction regions")
+        values = [_number(y, 1016991, -1006992) if y else None for y in outputs.split(",")]
+        route = dict(lessons=lessons, cuts=cuts, thin=thin, outputs=values)
+        if len(values) != len(selected(route, x)):
+            raise ValueError("Invalid induction outputs")
+        routes.append(route)
+    return routes
+
+
 def _pairs(encoded: str, scope: list[int], pinned: bool) -> list[dict]:
     # Each path ends at the first unusable input or the last leaf output.
     # The journal check below also verifies the exact lesson boundaries.
@@ -126,16 +166,20 @@ def _pairs(encoded: str, scope: list[int], pinned: bool) -> list[dict]:
         value = _number(end, 1016991, -1006992) if end else None
         pair = dict(first=first, second=second, intermediate=intermediate, value=value)
         if steps:
-            path = [_number(step, 1016991, -1006992) for step in steps]
-            if (not pinned or len(path) > STEP_LIMIT or any(not 0 <= y <= 999 for y in path[:-1])
+            path = [_number(step, 1016991, -1006992) if step else None for step in steps]
+            if (not pinned or len(path) > STEP_LIMIT
+                    or any(y is None or not 0 <= y <= 999 for y in path[:-1])
                     or (value is not None and (
                         len(path) < 3 or path[-1] != value or intermediate not in path[:-1]))
                     or (value is None and (
-                        len(path) == STEP_LIMIT or 0 <= path[-1] <= 999
+                        len(path) == STEP_LIMIT or (path[-1] is not None and 0 <= path[-1] <= 999)
                         or (intermediate is not None and intermediate not in path)))):
                 raise ValueError("Invalid discovery path")
             pair["path"] = path
-        elif intermediate is None or bool(end) != (0 <= intermediate <= 999):
+        elif value is not None:
+            if intermediate is None or not 0 <= intermediate <= 999:
+                raise ValueError("Invalid discovery intermediate")
+        elif not pinned and (intermediate is None or 0 <= intermediate <= 999):
             raise ValueError("Invalid discovery intermediate")
         pairs.append(pair)
     return pairs
@@ -171,11 +215,16 @@ def _stage(encoded: str, expected: str, mode: str, generation: int) -> dict:
         sources, recipes, *binding = extension
         scope = _event_ids(sources, generation)
         if binding:
+            if len(binding) == 3:
+                if rules or recipes:
+                    raise ValueError("Unexpected direct rule or pair in induction")
+                stage["routes"] = _routes(binding.pop(), scope, stage["input"])
             ref, lost = binding
-            if not 2 <= len(scope) <= DISCOVERY_LIMIT:
+            limit = INDUCTION_LIMIT if "routes" in stage else DISCOVERY_LIMIT
+            if not 2 <= len(scope) <= limit:
                 raise ValueError("Invalid pinned discovery scope")
             expired = _event_ids(lost, generation)
-            if expired and (rules or recipes or not set(expired).issubset(scope)):
+            if expired and (rules or recipes or stage.get("routes") or not set(expired).issubset(scope)):
                 raise ValueError("Invalid expired discovery scope")
             stage.update(binding=_number(ref, generation, scope[-1] + 1), expired=expired)
         elif len(scope) > DISCOVERY_LIMIT + 1 or (len(scope) > DISCOVERY_LIMIT and (rules or recipes)):
@@ -187,12 +236,27 @@ def _stage(encoded: str, expected: str, mode: str, generation: int) -> dict:
 
 
 def _count(stage: dict) -> int:
-    return len(stage["rules"]) + len(stage.get("pairs", ()))
+    return len(stage["rules"]) + len(stage.get("pairs", ())) + len(stage.get("routes", ()))
+
+
+def _definite(stage: dict) -> bool:
+    if _count(stage) != 1:
+        return False
+    if "routes" not in stage:
+        return True
+    route, = stage["routes"]
+    return not any(route["thin"]) and all(lo == hi for lo, hi in route["cuts"])
 
 
 def _gap(stage: dict) -> Optional[int]:
     return min((rule["cycle"].index(None) for rule in stage["rules"]
                 if None in rule.get("cycle", ())), default=None)
+
+
+def _outputs(stage: dict) -> list[Optional[int]]:
+    if "routes" in stage:
+        return [y for route in stage["routes"] for y in route["outputs"]]
+    return [pair["value"] for pair in stage.get("pairs", ())]
 
 
 def _numeric(catalog: str, verdict: str, subject: str, argument: str, value: str, encoded: str,
@@ -212,28 +276,29 @@ def _numeric(catalog: str, verdict: str, subject: str, argument: str, value: str
     if stages[0]["input"] != x or any(not _count(s) or _gap(s) is not None for s in stages[:-1]):
         raise ValueError("Invalid numeric stage data")
     last = stages[-1]
+    # Induction can hit its bound on runs or ties even with a small pool.
     limited = len(last.get("scope", [])) == DISCOVERY_LIMIT + 1
-    bad_mid = any(pair["value"] is None for pair in last.get("pairs", []))
-    if (limited != (verdict == "limit")
+    outputs = set(_outputs(last))
+    bad_mid = None in outputs
+    if (("routes" not in last and limited != (verdict == "limit"))
             or bool(last.get("expired")) != (verdict == "expired")
             or (_gap(last) is not None) != (verdict == "partial")
             or (not _count(last)) != (verdict in ("missing", "conflict", "limit", "expired"))
             or (bad_mid and verdict != "range")
             or (verdict == "range" and not bad_mid and len(stages) == len(names))
-            or (verdict == "disputed" and _count(last) < 2)):
+            or (verdict == "disputed" and _count(last) < 2 and len(outputs) < 2)):
         raise ValueError("Inconsistent numeric alternatives")
-    if last.get("pairs") and not bad_mid:
-        outputs = {pair["value"] for pair in last["pairs"]}
+    if outputs and not bad_mid:
         if verdict == "range" and (len(outputs) != 1 or 0 <= next(iter(outputs)) <= 999):
             raise ValueError("Invalid discovery range failure")
         if verdict == "disputed" and not last["rules"] and len(outputs) == 1:
             raise ValueError("Invalid discovery disagreement")
     # A surviving composition must agree with the recorded output of an
     # answered stage. Check the receipt itself, without evaluating any rule.
-    if len(stages) > 1 and any(pair["value"] != last["input"] for pair in stages[0].get("pairs", [])):
+    if len(stages) > 1 and any(y != last["input"] for y in _outputs(stages[0])):
         raise ValueError("Invalid discovery stage binding")
     result = _number(value, high, low) if value else None
-    if value and any(pair["value"] != result for pair in last.get("pairs", [])):
+    if value and outputs and outputs != {result}:
         raise ValueError("Invalid discovery result")
     for stage, output in zip(stages, [s["input"] for s in stages[1:]] + [result]):
         if output is not None and any("cycle" in rule and output not in rule["cycle"]
@@ -260,8 +325,8 @@ def _proof(line: str, revision: int) -> dict:
     if catalog in NUMERIC_CATALOGS:
         # Point agreement across several recipes never identifies a
         # procedure. Ordinary stages retain their original action policy.
-        unique = all(_count(stage) == 1 for stage in data["stages"])
-        definite = all(_count(stage) == 1 for stage in data["stages"] if "scope" in stage)
+        unique = all(_definite(stage) for stage in data["stages"])
+        definite = all(_definite(stage) for stage in data["stages"] if "scope" in stage)
         if ((act == "1") != (answer == "1" and definite)
                 or (learn == "1") != (answer == "1" and unique)):
             raise ValueError("Inconsistent discovery permissions")
@@ -310,20 +375,39 @@ def _challenge(field: str, current: dict) -> Optional[dict]:
     if field.endswith(":fill"):
         name, x, _ = field.split(":")
         stage = next((s for s in current.get("stages", []) if s["name"] == name), None)
+        if stage and "routes" in stage:
+            argument = _number(x, 999)
+            route, = stage["routes"]
+            region = sum(argument > hi for _, hi in route["cuts"])
+            if any(lo != hi for lo, hi in route["cuts"]) or not route["thin"][region]:
+                raise ValueError("Invalid induction challenge")
+            return dict(name=name, input=argument, kind="fill")
         argument = _number(x, 3)
         if stage is None or _gap(stage) != argument:
             raise ValueError("Invalid cycle challenge")
         return dict(name=name, input=argument, kind="fill")
     name, x, first, second, *kind = field.split(":")
-    if kind and kind != ["first"]:
-        raise ValueError("Invalid challenge kind")
-    limit = 999 if kind else 9999
+    limit = 999 if kind == ["first"] else 9999
     outputs = [_number(first, limit), _number(second, limit)]
     stage = next((s for s in current.get("stages", []) if s["name"] == name), None)
-    if (outputs[0] == outputs[1] or not stage or _count(stage) < 2 or _gap(stage) is not None
-            or (kind and len(stage.get("pairs", [])) < 2)):
+    argument = _number(x, 999)
+    if outputs[0] == outputs[1] or not stage or _gap(stage) is not None:
         raise ValueError("Invalid challenge for current stages")
-    result = dict(name=name, input=_number(x, 999), outputs=outputs)
+    if len(kind) == 2 and kind[0] == "check":
+        rival = _number(kind[1], current["generation"], 1)
+        if (current["verdict"] == "partial" or "routes" not in stage or not _definite(stage)
+                or stage["routes"][0]["cuts"] or rival not in stage["scope"]
+                or rival in stage["routes"][0]["lessons"]):
+            raise ValueError("Invalid induction rival")
+        return dict(name=name, input=argument, outputs=outputs, kind="check", rival=rival)
+    if kind and (kind != ["first"] or len(stage.get("pairs", [])) < 2):
+        raise ValueError("Invalid challenge kind")
+    if "routes" in stage:
+        if len({ref for route in stage["routes"] for ref in selected(route, argument)}) < 2:
+            raise ValueError("Invalid induction challenge")
+    elif _count(stage) < 2:
+        raise ValueError("Invalid challenge for current stages")
+    result = dict(name=name, input=argument, outputs=outputs)
     if kind:
         result["kind"] = "first"
     return result
@@ -341,8 +425,8 @@ def _check_continuity(original: dict, current: dict, lesson: bool = False) -> No
     for old, new in zip(original.get("stages", []), current.get("stages", [])):
         if old.get("scope") != new.get("scope") or old.get("binding") != new.get("binding"):
             raise ValueError("Inconsistent discovery scope continuity")
-        if old.get("pairs") and _count(old) == 1:
-            if _count(new) != 1 or new["pairs"] != old["pairs"]:
+        if (old.get("pairs") or old.get("routes")) and _definite(old):
+            if new != old:
                 raise ValueError("Inconsistent discovery recipe continuity")
     if lesson and any(original.get(key) != current.get(key) for key in ("rules", "stages")):
         raise ValueError("Inconsistent lesson continuity")
@@ -384,6 +468,8 @@ def _target(proof: dict) -> str:
 
 
 def _recipe(stage: dict) -> tuple:
+    if "routes" in stage:
+        return tuple((route["lessons"], route["cuts"], route["thin"]) for route in stage["routes"])
     return stage["rules"], [(pair["first"], pair["second"]) for pair in stage.get("pairs", [])]
 
 
@@ -393,14 +479,17 @@ class _History:
     def __init__(self, proofs: list[dict]):
         self.proofs = proofs
         self.versions = {"cube": "v1"}
-        self.bindings = {}  # name -> (scope command ID, immutable lesson IDs)
+        self.bindings = {}  # name -> (scope command ID, immutable lesson IDs, induce)
         self.live = {}  # current single-name numeric lessons, including duplicates
-        self.steps = {}  # ordered leaf IDs for each saved lesson
-        self.outputs = {}  # previously reported (leaf ID, input) -> output
+        self.steps = {}  # flattened pair paths, with each conditional as one step
+        self.costs = {}  # worst-case steps, including conditional internals
+        self.outputs = {}  # previously reported (lesson ID, input) -> output
         self.recipes = {}
         self.decisions = {}
         self.active = {}
         self.reported = {}
+        self.inputs = {}
+        self.traces = set()
         self.changes = {}
         self.barriers = {}
         self.executed = set()
@@ -431,15 +520,19 @@ class _History:
             if self.bindings.pop(name, None) is None:
                 raise ValueError("Expected a pinned discovery scope")
             return
-        refs = self._first(name) if words == ["saved"] else _event_ids(",".join(words), number - 1)
-        if (not 2 <= len(refs) <= DISCOVERY_LIMIT or any(ref not in self.live for ref in refs)
+        induce = words == ["induce"]
+        if induce and any(self.active.get(n) == name for n in self.traces):
+            raise ValueError("Cannot induce with active traces")
+        limit = INDUCTION_LIMIT if induce else DISCOVERY_LIMIT
+        refs = self._first(name) if induce or words == ["saved"] else _event_ids(",".join(words), number - 1)
+        if (not 2 <= len(refs) <= limit or any(ref not in self.live for ref in refs)
                 or len({self.live[ref] for ref in refs}) != len(refs)
                 or any(self.live[ref] == name for ref in self._ancestry(refs))):
             raise ValueError("Invalid discovery scope references")
-        widths = sorted(len(self.steps[ref]) for ref in refs)
-        if sum(widths[-2:]) > STEP_LIMIT:
+        costs = sorted(self.costs[ref] for ref in refs)
+        if (1 + costs[-1] if induce else sum(costs[-2:])) > STEP_LIMIT:
             raise ValueError("Discovery scope exceeds step limit")
-        self.bindings[name] = number, refs
+        self.bindings[name] = number, refs, induce
 
     def advance(self, number: int, op: str, words: list[str], target: str) -> None:
         name = target.partition(" ")[0]
@@ -454,6 +547,11 @@ class _History:
             self.active[number] = name
             if name != "cube":
                 self.reported[number] = int(words[-1])
+                self.inputs[number] = int(target.partition(" ")[2])
+                if op == "trace" or (op == "correct" and int(words[0]) in self.traces):
+                    if name in self.bindings and self.bindings[name][2]:
+                        raise ValueError("Cannot trace an induced subject")
+                    self.traces.add(number)
         if op == "recover":
             self.epoch += 1
             self.live.clear()
@@ -469,9 +567,18 @@ class _History:
             if stage.get("pairs"):
                 pair = stage["pairs"][0]
                 self.steps[number] = self.steps[pair["first"]] + self.steps[pair["second"]]
+                self.costs[number] = self.costs[pair["first"]] + self.costs[pair["second"]]
             else:
                 self.steps[number] = (number,)
-                self.outputs[number, stage["input"]] = self.proofs[number]["value"]
+                self.costs[number] = 1
+                if stage.get("routes"):
+                    self.costs[number] += max(self.costs[ref] for ref in stage["routes"][0]["lessons"])
+            # Save all witnessed endpoints, not just the input at which
+            # the lesson was granted. A trace constrains an intermediate.
+            self._output(number, stage["input"], self.proofs[number]["value"])
+            for n in self.proofs[number]["active"]:
+                if n not in self.traces:
+                    self._output(number, self.inputs[n], self.reported[n])
             self.live[number] = name
         elif changed:
             ambient = any(owner == name and self.proofs[ref]["catalog"] != DISCOVERY
@@ -488,7 +595,7 @@ class _History:
                         or retired.intersection(self.proofs[ref]["stages"][0].get("scope", ()))):
                     retired.add(ref)
                     del self.live[ref]
-            hard.update(owner for owner, (_, refs) in self.bindings.items() if retired.intersection(refs))
+            hard.update(owner for owner, (_, refs, _) in self.bindings.items() if retired.intersection(refs))
             self.changes[number] = changed | hard
             for owner in self.changes[number]:
                 self.recipes.pop(owner, None)
@@ -498,7 +605,43 @@ class _History:
     def revisions(self, proof: dict, after: int = 0, hard: bool = False) -> list[int]:
         names = {"*", *proof.get("subject", "cube").split("/")}
         index = self.barriers if hard else self.changes
-        return [n for n, changed in index.items() if n > after and names.intersection(changed)]
+        revisions = [n for n, changed in index.items() if n > after and names.intersection(changed)]
+        if hard:
+            # Losing a once-authorized route is permanent even if later
+            # evidence restores exactly the same cuts, labels and answer.
+            fixed = {s["name"]: _recipe(s) for s in proof.get("stages", [])
+                     if s.get("routes") and _definite(s)}
+            if fixed:
+                for n, changed in self.changes.items():
+                    if n > after and changed.intersection(fixed) and any(
+                            s["name"] in fixed and _recipe(s) != fixed[s["name"]]
+                            for s in self.proofs[n].get("stages", [])):
+                        revisions.append(n)
+                revisions = sorted(set(revisions))
+        return revisions
+
+    def _known(self, ref: int, x: int, default=None):
+        if (ref, x) in self.outputs:
+            return self.outputs[ref, x]
+        # The source may also have answered this question directly, at
+        # the same evidence revision, before or after it was learned.
+        source = self.proofs[ref]
+        prior = self.decisions.get((f'{source["subject"]} {x}', source["generation"]))
+        return prior["value"] if prior else default
+
+    def _output(self, ref: int, x: int, y: Optional[int], record: bool = True) -> None:
+        # An immutable lesson must make the same claim in every route,
+        # nested pair, and hypothetical probe, including failures.
+        if self._known(ref, x, y) != y:
+            raise ValueError("Inconsistent discovery recipe continuity")
+        if record:
+            self.outputs[ref, x] = y
+        stage = self.proofs[ref]["stages"][0]
+        if stage.get("routes"):
+            branch, = selected(stage["routes"][0], x)
+            self._output(branch, x, y, record)
+        elif y is None and not stage.get("pairs"):
+            raise ValueError("Missing primitive lesson output")
 
     def _check_path(self, pair: dict, argument: int) -> None:
         first = self.steps[pair["first"]]
@@ -509,19 +652,86 @@ class _History:
             raise ValueError("Wrong path for discovery lesson pair")
         if path:
             mid = path[boundary - 1] if len(path) >= boundary else None
-            if (len(path) > count or (len(path) == count) != (pair["value"] is not None)
+            if (len(path) > count or (len(path) == count and path[-1] != pair["value"])
+                    or (len(path) < count and pair["value"] is not None)
                     or pair["intermediate"] != mid):
                 raise ValueError("Wrong discovery path boundary")
         else:
-            path = [pair["intermediate"], pair["value"]]
-        # Compare repeated claims about an immutable leaf, including when
-        # it reappears under a different parent or inside a probe.
+            mid = pair["intermediate"]
+            path = [mid, pair["value"]] if mid is not None and 0 <= mid <= 999 else [mid]
+        self._output(pair["first"], argument, mid)
+        if mid is not None and 0 <= mid <= 999:
+            self._output(pair["second"], mid, pair["value"])
         for ref, value in zip(steps, path):
-            if value is None:
-                break
-            if self.outputs.setdefault((ref, argument), value) != value:
-                raise ValueError("Inconsistent discovery recipe continuity")
+            self._output(ref, argument, value)
             argument = value
+
+    def _check_routes(self, stage: dict, verdict: str, omitted: int) -> None:
+        if stage["expired"]:
+            return
+        # A cut describes the entire gap between adjacent measurements.
+        # Duplicates at one input provide only one witness for a region.
+        points = {}
+        for n, owner in self.active.items():
+            if owner == stage["name"] and n != omitted:
+                x, y = self.inputs[n], self.reported[n]
+                if points.setdefault(x, y) != y and verdict != "conflict":
+                    raise ValueError("Contradictory induction evidence")
+        if (not points) != (verdict == "missing") or (verdict == "limit" and len(points) < 2):
+            raise ValueError("Inconsistent induction evidence")
+        for route in stage["routes"]:
+            support = [0] * len(route["lessons"])
+            for lo, hi in route["cuts"]:
+                if lo not in points or hi + 1 not in points or any(lo < x <= hi for x in points):
+                    raise ValueError("Unwitnessed induction cut")
+            for x, y in points.items():
+                region = sum(x > hi for _, hi in route["cuts"])
+                support[region] += 1
+                self._output(route["lessons"][region], x, y)
+            if route["thin"] != [count == 1 for count in support]:
+                raise ValueError("Invalid induction support")
+            for ref, y in zip(selected(route, stage["input"]), route["outputs"]):
+                self._output(ref, stage["input"], y)
+
+    def check_challenge(self, proof: dict, challenge: Optional[dict]) -> None:
+        if not challenge:
+            return
+        name, x = challenge["name"], challenge["input"]
+        for stage in proof.get("stages", []):
+            if stage["name"] != name or "routes" not in stage:
+                continue
+            observed = {self.inputs[n] for n, owner in self.active.items() if owner == name}
+            if x in observed:
+                raise ValueError("Induction challenge repeats an observation")
+            if challenge.get("kind") == "check":
+                # The two outermost measurements cannot bound a gap with
+                # two witnesses on each side. Equal widths favor the left.
+                points = sorted(observed)
+                gaps = zip(points[1:-2], points[2:-1])
+                lo, hi = max(gaps, key=lambda gap: gap[1] - gap[0], default=(0, 0))
+                if hi - lo < 3 or x != (lo + hi) // 2:
+                    raise ValueError("Invalid induction check midpoint")
+                winner, = stage["routes"][0]["lessons"]
+                rival = challenge["rival"]
+                a, b = challenge["outputs"]
+                self._output(winner, x, a, record=False)
+                self._output(rival, x, b, record=False)
+                for ref in stage["scope"]:
+                    if ref == rival:
+                        break
+                    y = self._known(ref, x)
+                    if y is not None and 0 <= y <= 9999 and y != a:
+                        raise ValueError("Skipped a known induction rival")
+                return
+            # A proposed experiment may make new claims, but cannot
+            # contradict the saved lessons at an already witnessed input.
+            refs = {ref for route in stage["routes"] for ref in selected(route, x)}
+            missing = object()
+            known = [y for ref in refs if (y := self._known(ref, x, missing)) is not missing]
+            unknown = len(refs) - len(known)
+            if (None in known or len(set(challenge.get("outputs", ())).difference(known)) > unknown
+                    or (challenge.get("kind") == "fill" and known and not 0 <= known[0] <= 9999)):
+                raise ValueError("Inconsistent induction challenge")
 
     def depends_on(self, refs: list[int], omitted: int) -> bool:
         return any(omitted in self.proofs[ref]["active"]
@@ -543,10 +753,11 @@ class _History:
             if "scope" not in stage:
                 continue
             if name in self.bindings:
-                binding, scope = self.bindings[name]
+                binding, scope, induce = self.bindings[name]
                 expired = [ref for ref in scope if ref not in self.live
                            or (omitted and self.depends_on([ref], omitted))]
-                if stage.get("binding") != binding or stage.get("expired") != expired:
+                if (stage.get("binding") != binding or stage.get("expired") != expired
+                        or ("routes" in stage) != induce):
                     raise ValueError("Wrong discovery binding or expired references")
             else:
                 scope = self._first(self.active.get(omitted), primitives=True)[:DISCOVERY_LIMIT + 1]
@@ -554,6 +765,9 @@ class _History:
                     raise ValueError("Unexpected discovery binding")
             if stage["scope"] != scope:
                 raise ValueError("Wrong lesson references in discovery stage")
+            if "routes" in stage:
+                verdict = proof["verdict"] if stage is proof["stages"][-1] else "value"
+                self._check_routes(stage, verdict, omitted)
             for pair in stage["pairs"]:
                 self._check_path(pair, stage["input"])
 
@@ -748,6 +962,7 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
                     raise ValueError("Invalid profile authority")
         if audit:
             details.update(_audit(audit_row, details, view, proofs[view], proofs[-1]))
+            history.check_challenge(proofs[-1], details["challenge"])
             required = {n for n in proofs[-1]["active"]
                         if history.versions.get(history.active[n]) in (DISCOVERY, CYCLE)}
             for ids in details["support"].values():

@@ -63,6 +63,8 @@ REQUESTS = [
     ("scope units auto", "scope units auto"),
     ("catalog lamp v4", "catalog lamp v4"),
     ("teach lamp 0 8", "teach lamp 0 8"),
+    ("catalog z v3", "catalog z v3"),
+    ("scope z induce", "scope z induce"),
 ]
 
 

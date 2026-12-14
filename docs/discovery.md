@@ -160,7 +160,15 @@ rules. Only an independent measurement can confirm them.
   for a measured final result or `trace` when `kind` is `first`. CJ favors
   final measurements over internal ones. A suggestion never adds evidence.
 
-## Boundaries of the search
+## When different skills apply to different inputs
+
+In the [hidden switch experiment](induction.md), `scope NAME induce`
+asks a different question. CJ can select one skill at low inputs, a
+different one in the middle and the original one again at high inputs.
+He can search up to eight lessons using final observations alone.
+A conditional saved this way is also available to a pinned pair search.
+
+## Boundaries of the pair search
 
 The default search uses current, saved `v1`, `v2` and `v4` lessons for a
 single numeric name. Repeated lessons for one name count once. Use

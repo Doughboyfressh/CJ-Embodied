@@ -171,14 +171,18 @@ of its intermediate discoveries too.
 
 ## Search limits
 
-- Only `v3` accepts `scope`. A pinned set needs two to four current numeric
+- Only `v3` accepts `scope`. A pinned pair search needs two to four current numeric
   lessons with distinct names. `saved` takes the earliest current lesson
   per name, excluding the target. For an explicit set, pass complete
   `PROFILE:N` lesson IDs in increasing order. CJ rejects lessons for
   two-name questions, the target itself and any lesson that depends
   on the target, however indirectly.
-- Every possible pair must fit within **eight primitive steps** after
-  expanding nested lessons. An oversized set is rejected in full.
+- [Conditional discovery](induction.md) uses `scope NAME induce` to
+  choose which of two to eight saved lessons belongs in each input
+  region. A conditional lesson can itself become a step in a pair.
+- Every possible pair must fit within **eight operations** after
+  expanding nested lessons. Count a choice plus the most expensive
+  branch of a conditional. An oversized set is rejected in full.
 - Every source must stay current, including alternatives that lost.
   A single expired source blocks the entire pinned search. Rebinding,
   even to identical IDs, retires earlier decisions for that name.

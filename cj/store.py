@@ -22,7 +22,7 @@ OP_ID = re.compile(r"[a-zA-Z0-9._-]{1,64}")
 _INPUT = re.compile(r"0|[1-9][0-9]{0,2}")
 _OUTPUT = re.compile(r"0|[1-9][0-9]{0,3}")
 _COMMAND = re.compile(r"[a-z]+(?: [a-z0-9/]+){0,3}")
-_SCOPE = re.compile(r"scope [a-z]{1,8} (?:saved|auto|[1-9][0-9]{0,2}(?: [1-9][0-9]{0,2}){1,3})")
+_SCOPE = re.compile(r"scope [a-z]{1,8} (?:saved|auto|induce|[1-9][0-9]{0,2}(?: [1-9][0-9]{0,2}){1,3})")
 
 # Arity is part of the public interface. Never pass a raw CLI string to Origin.
 READS = {"status": 0, "history": 0, "topics": 0, "ask": 0,
@@ -46,8 +46,11 @@ _WITHHELD = {**_NUMERIC, "value": type(None)}
 _STAGE = {"name": str, "input": int, "rules": list}
 _DISCOVERY = {**_STAGE, "scope": list, "pairs": list}
 _PINNED = {**_DISCOVERY, "binding": int, "expired": list}
+_INDUCED = {**_PINNED, "routes": list}
+_ROUTE = {"lessons": list, "cuts": list, "thin": list, "outputs": list}
 _PAIR = {"first": int, "second": int, "intermediate": int, "value": int}
 _OUT_OF_RANGE = {**_PAIR, "value": type(None)}
+_FAILED_FIRST = {**_OUT_OF_RANGE, "intermediate": type(None)}
 _PATH = {**_PAIR, "path": list}
 _PARTIAL_PATH = {**_PATH, "value": type(None)}
 _PARTIAL_FIRST = {**_PARTIAL_PATH, "intermediate": type(None)}
@@ -64,11 +67,32 @@ def _shape(record, fields):
 def _valid_pair(pair, pinned):
     if _shape(pair, _PAIR) or _shape(pair, _OUT_OF_RANGE):
         return True
-    # A nested recipe can stop inside the first lesson, before the
-    # intermediate at the boundary between lessons is available.
-    if not pinned or not any(_shape(pair, fields) for fields in (_PATH, _PARTIAL_PATH, _PARTIAL_FIRST)):
+    if not pinned:
         return False
-    return 1 <= len(pair["path"]) <= engine.STEP_LIMIT and all(type(n) is int for n in pair["path"])
+    if _shape(pair, _FAILED_FIRST):
+        return True
+    # A nested recipe can stop inside the first lesson, before the
+    # intermediate at the boundary between lessons is available. A
+    # conditional is one step and may itself fail without a scalar result.
+    if not any(_shape(pair, fields) for fields in (_PATH, _PARTIAL_PATH, _PARTIAL_FIRST)):
+        return False
+    path = pair["path"]
+    return (1 <= len(path) <= engine.STEP_LIMIT and all(type(n) is int for n in path[:-1])
+            and (type(path[-1]) is int or (path[-1] is None and pair["value"] is None)))
+
+
+def _valid_route(route, scope):
+    if not _shape(route, _ROUTE):
+        return False
+    size = len(route["lessons"])
+    return (1 <= size <= engine.RUN_LIMIT
+            and all(type(n) is int and n in scope for n in route["lessons"])
+            and len(route["thin"]) == size and all(type(flag) is bool for flag in route["thin"])
+            and len(route["cuts"]) == size - 1
+            and all(type(cut) is list and len(cut) == 2 and all(type(x) is int for x in cut)
+                    and 0 <= cut[0] <= cut[1] < 999 for cut in route["cuts"])
+            and 1 <= len(route["outputs"]) <= min(2, size)
+            and all(x is None or type(x) is int for x in route["outputs"]))
 
 
 def _valid_rule(rule, mode):
@@ -88,17 +112,24 @@ def _valid_stage(stage, mode):
     # values. Origin will verify their meaning on replay, including any
     # candidate that failed to produce a legal input to the second lesson.
     if mode == engine.DISCOVERY:
-        pinned = _shape(stage, _PINNED)
+        induced = _shape(stage, _INDUCED)
+        pinned = induced or _shape(stage, _PINNED)
         if not pinned and not _shape(stage, _DISCOVERY):
             return False
         if not all(type(n) is int for n in stage["scope"]):
             return False
         count = len(stage["scope"])
         if pinned:
-            if not 2 <= count <= engine.DISCOVERY_LIMIT:
+            if not 2 <= count <= (engine.INDUCTION_LIMIT if induced else engine.DISCOVERY_LIMIT):
                 return False
             if not all(type(n) is int for n in stage["expired"]):
                 return False
+            if induced:
+                routes = stage["routes"]
+                return (not stage["rules"] and not stage["pairs"]
+                        and (not stage["expired"] or not routes)
+                        and len(routes) <= engine.ROUTE_LIMIT
+                        and all(_valid_route(route, stage["scope"]) for route in routes))
             if stage["expired"] and (stage["rules"] or stage["pairs"]):
                 return False
         elif count > engine.DISCOVERY_LIMIT:
@@ -329,8 +360,8 @@ def _canonical(action, args, profile, events):
         if len(engine.subjects(name)) != 1:
             raise ValueError("expected a single name for a scope change")
         if len(members) == 1:
-            if members[0] not in ("saved", "auto"):
-                raise ValueError("expected saved, auto or two to four lesson IDs")
+            if members[0] not in ("saved", "auto", "induce"):
+                raise ValueError("expected saved, auto, induce or two to four lesson IDs")
             return f"scope {name} {members[0]}"
         ids = [_reference(member, profile, events) for member in members]
         if ids != sorted(set(ids)):

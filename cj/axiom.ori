@@ -110,15 +110,18 @@ fn outcome(id: Int, result: Bool) -> Text {
 // Slots 72..74 memoize prediction continuity. Slots 75..77 index the last
 // evidence change, last catalog change and retirement event. Slot 78
 // links to the current lesson scope, with up to five IDs at 79..83 (the
-// fifth signals overflow). A scope event keeps its pinned IDs at 79..82.
+// fifth signals overflow). Slot 72 of a scope records induction mode.
 // Slot 84 marks the primitive representative. 85 keys cached models.
 // 86 tracks binding or retirement events since the first binding, 87
 // the first scalar lesson. Lessons store the executable node at 6..7,
-// leaf count at 8, ambient dependency at 9, source IDs at 10..13 and
+// leaf count at 8, ambient dependency at 9, worst-case cost at 32,
 // flattened steps at 14..29, a one-input cache at 30..31 and retirement
 // date at 77. The journal order is a topological ordering.
+// Slots 88..95 hold pinned or learned source IDs. For observations,
+// slot 90 links ordered inputs and 91..92 cache a matching lesson mask.
+// Row one reserves 88..89 for the head and processed prefix of this index.
 // These derived slots are rebuilt from events, never trusted from disk.
-fn rowWidth() -> Int { return 88; }
+fn rowWidth() -> Int { return 96; }
 fn slot(id: Int) -> Int { return rowWidth() * (id - 1); }
 fn logSize(log: List) -> Int { return size(log) / rowWidth(); }
 
@@ -250,6 +253,7 @@ fn teach(log: List, data: Text, trace: Bool) -> Int {
     let x: Int = natural(slice(pair, 0, right), 3);
     if trace {
         if catalogFor(log, name) != 3 { fail("Trace requires a discovery subject."); }
+        if inducing(log, bindingAt(log, name, logSize(log))) { fail("Induction accepts final measurements only."); }
         let mid: Int = natural(slice(pair, right + 1, len(pair)), 3);
         return appendEvent(log, 15, mid, name, 0, x);
     }
@@ -298,15 +302,15 @@ fn scopeAt(log: List, revision: Int, omit: Int) -> List {
 // even if two procedures share most of their evidence.
 fn dependsOn(log: List, id: Int, name: Int) -> Bool {
     if outerOf(log, id) == name { return true; }
-    if get(log, slot(id) + 10) == 0 { return false; }
+    if get(log, slot(id) + 88) == 0 { return false; }
     let seen: List = list();
     while size(seen) <= id { push(seen, 0); }
     set(seen, id, 1);
     while id > 0 {
         if get(seen, id) == 1 {
             if outerOf(log, id) == name { return true; }
-            let pos: Int = slot(id) + 10;
-            let end: Int = pos + 4;
+            let pos: Int = slot(id) + 88;
+            let end: Int = pos + 8;
             while pos < end && get(log, pos) != 0 {
                 set(seen, get(log, pos), 1);
                 pos = pos + 1;
@@ -337,7 +341,7 @@ fn scopeFor(log: List, binding: Int, revision: Int, omit: Int) -> List {
     if binding == 0 { return scopeAt(log, revision, omit); }
     let ids: List = list();
     while size(ids) < detail(log, binding) {
-        push(ids, get(log, slot(binding) + 79 + size(ids)));
+        push(ids, get(log, slot(binding) + 88 + size(ids)));
     }
     return ids;
 }
@@ -356,9 +360,18 @@ fn expiredIds(log: List, ids: List, revision: Int, omit: Int) -> List {
     return expired;
 }
 
+fn hasTrace(log: List, name: Int) -> Bool {
+    let i: Int = 1;
+    while i <= logSize(log) {
+        if event(log, i) == 15 && outerOf(log, i) == name && active(log, i) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
 // Bind the set of possible sources, never the order of execution. A
 // frozen search must remain complete. Reject ambiguous names, cycles
-// and any set whose longest ordered pair exceeds eight primitive steps.
+// and any set whose most expensive candidate exceeds eight operations.
 fn selectScope(log: List, data: Text) -> Int {
     let space: Int = separator(data, 32);
     if space == len(data) { fail("Expected a discovery scope."); }
@@ -369,7 +382,9 @@ fn selectScope(log: List, data: Text) -> Int {
         if bindingAt(log, name, logSize(log)) == 0 { fail("Scope is already automatic."); }
         return appendEvent(log, 16, 0, name, 0, 0);
     }
-    let saved: Bool = args == "saved";
+    let infer: Bool = args == "induce";
+    if infer && hasTrace(log, name) { fail("Withdraw traces before induction."); }
+    let saved: Bool = args == "saved" || infer;
     let ids: List = list();
     let id: Int = 0;
     let more: Bool = true;
@@ -392,11 +407,16 @@ fn selectScope(log: List, data: Text) -> Int {
             if i < size(ids) {
                 if !saved { fail("Expected distinct lesson names."); }
             } else {
-                if size(ids) == 4 { fail("Scope exceeds four names."); }
+                if infer {
+                    if size(ids) == 8 { fail("Induction exceeds eight names."); }
+                    if get(log, slot(id) + 32) >= 8 { fail("Induced branch exceeds eight steps."); }
+                } else {
+                    if size(ids) == 4 { fail("Scope exceeds four names."); }
+                }
                 if dependsOn(log, id, name) { fail("A discovery cannot depend on itself."); }
                 let j: Int = 0;
-                while j < size(ids) {
-                    if get(log, slot(id) + 8) + get(log, slot(get(ids, j)) + 8) > 8 {
+                while !infer && j < size(ids) {
+                    if get(log, slot(id) + 32) + get(log, slot(get(ids, j)) + 32) > 8 {
                         fail("A candidate exceeds eight steps.");
                     }
                     j = j + 1;
@@ -409,12 +429,64 @@ fn selectScope(log: List, data: Text) -> Int {
     }
     if size(ids) < 2 { fail("Expected at least two eligible lessons."); }
     let binding: Int = appendEvent(log, 16, size(ids), name, 0, 0);
+    if infer { set(log, slot(binding) + 72, 1); }
     let i: Int = 0;
     while i < size(ids) {
-        set(log, slot(binding) + 79 + i, get(ids, i));
+        set(log, slot(binding) + 88 + i, get(ids, i));
         i = i + 1;
     }
     return binding;
+}
+
+// A cut means "use the preceding lesson through this input". Return
+// one or two possible lessons at x, preserving uncertainty across gaps.
+fn choices(tag: Int, param: Int, x: Int) -> Int {
+    let a: Int = tag / 66049;
+    let b: Int = tag / 257 % 257;
+    let c: Int = tag % 257;
+    let cuts: Int = param / 8;
+    if b == 0 || x <= cuts / 1000000000 { return a * 257; }
+    if x <= cuts / 1000000 % 1000 { return a * 257 + b; }
+    if c == 0 || x <= cuts / 1000 % 1000 { return b * 257; }
+    if x <= cuts % 1000 { return b * 257 + c; }
+    return c * 257;
+}
+
+fn settled(param: Int) -> Bool {
+    let cuts: Int = param / 8;
+    return param % 8 == 0 && cuts / 1000000000 == cuts / 1000000 % 1000 &&
+        cuts / 1000 % 1000 == cuts % 1000;
+}
+
+fn writeRoute(log: List, tag: Int, param: Int, x: Int) -> Int {
+    let b: Int = tag / 257 % 257;
+    let c: Int = tag % 257;
+    write(str(tag / 66049));
+    if b > 0 { write(cat(",", str(b))); }
+    if c > 0 { write(cat(",", str(c))); }
+    write(".");
+    let cuts: Int = param / 8;
+    if b > 0 {
+        write(str(cuts / 1000000000));
+        write(cat(",", str(cuts / 1000000 % 1000)));
+    }
+    if c > 0 {
+        write(cat(",", str(cuts / 1000 % 1000)));
+        write(cat(",", str(cuts % 1000)));
+    }
+    write(cat(".", str(param % 2)));
+    if b > 0 { write(cat(",", str(param / 2 % 2))); }
+    if c > 0 { write(cat(",", str(param / 4 % 2))); }
+    write(".");
+    let options: Int = choices(tag, param, x);
+    let value: Int = lessonValue(log, options / 257, x);
+    if value != 2000000 { write(str(value)); }
+    if options % 257 > 0 {
+        write(",");
+        value = lessonValue(log, options % 257, x);
+        if value != 2000000 { write(str(value)); }
+    }
+    return 0;
 }
 
 // The tree remains the proof. Cache its leaves once in execution order
@@ -453,8 +525,18 @@ fn runLesson(log: List, id: Int, x: Int, emit: Bool) -> Int {
     pos = pos + 14;
     while pos < end {
         if x < 0 || x > 999 { return 2000000; }
-        x = evaluate(get(log, pos), get(log, pos + 1), x);
-        if emit { write(","); write(str(x)); }
+        let tag: Int = get(log, pos);
+        let param: Int = get(log, pos + 1);
+        if tag >= 66049 {
+            // A learned conditional always has exact, supported cuts.
+            x = lessonValue(log, choices(tag, param, x) / 257, x);
+        } else {
+            x = evaluate(tag, param, x);
+        }
+        if emit {
+            write(",");
+            if x != 2000000 { write(str(x)); }
+        }
         pos = pos + 2;
     }
     return x;
@@ -539,7 +621,24 @@ fn captureLesson(log: List, id: Int, name: Int) -> Int {
     set(log, start + 6, tag);
     set(log, start + 7, param);
     let length: Int = 1;
-    if tag < 0 { length = get(log, slot(-tag) + 8) + get(log, slot(param) + 8); }
+    let cost: Int = 1;
+    if tag < 0 {
+        length = get(log, slot(-tag) + 8) + get(log, slot(param) + 8);
+        cost = get(log, slot(-tag) + 32) + get(log, slot(param) + 32);
+    }
+    if tag >= 66049 {
+        let route: Int = tag;
+        while route > 0 {
+            let part: Int = route % 257;
+            if part > 0 {
+                let branch: Int = 1 + get(log, slot(part) + 32);
+                if branch > cost { cost = branch; }
+            }
+            route = route / 257;
+        }
+    }
+    if cost > 8 { fail("Lesson exceeds eight steps."); }
+    set(log, start + 32, cost);
     set(log, start + 8, length);
     cacheSteps(log, id);
     if catalogFor(log, name) == 3 {
@@ -548,7 +647,7 @@ fn captureLesson(log: List, id: Int, name: Int) -> Int {
         if binding == 0 { set(log, start + 9, 1); }
         let i: Int = 0;
         while i < size(ids) {
-            set(log, start + 10 + i, get(ids, i));
+            set(log, start + 88 + i, get(ids, i));
             i = i + 1;
         }
     }
@@ -586,8 +685,8 @@ fn indexLessons(log: List, id: Int) -> Int {
         if event(log, i) == 11 && get(log, row + 8) > 0 && get(log, row + 77) == 0 {
             let lost: Bool = kind == 8 || (kind != 11 && outerOf(log, i) == name) ||
                 (ambient && get(log, row + 9) == 1);
-            let pos: Int = row + 10;
-            while !lost && pos < row + 14 && get(log, pos) != 0 {
+            let pos: Int = row + 88;
+            while !lost && pos < row + 96 && get(log, pos) != 0 {
                 lost = get(log, slot(get(log, pos)) + 77) == id;
                 pos = pos + 1;
             }
@@ -607,7 +706,7 @@ fn scopeKey(log: List, name: Int, revision: Int) -> Int {
     let binding: Int = bindingAt(log, name, revision);
     if binding == 0 { return scopeRevision(log, revision); }
     let key: Int = binding;
-    let pos: Int = slot(binding) + 79;
+    let pos: Int = slot(binding) + 88;
     let end: Int = pos + detail(log, binding);
     while pos < end {
         let loss: Int = get(log, slot(get(log, pos)) + 77);
@@ -782,7 +881,19 @@ fn runStage(log: List, model: List, name: Int, x: Int, result: List) -> Int {
                 if value == 2000000 { code = 5; }
             }
         } else {
-            value = evaluate(tag, intercept, x);
+            if tag >= 66049 {
+                if !settled(intercept) { set(result, 2, 0); }
+                let options: Int = choices(tag, intercept, x);
+                value = lessonValue(log, options / 257, x);
+                if value == 2000000 { code = 5; }
+                if options % 257 > 0 {
+                    let other: Int = lessonValue(log, options % 257, x);
+                    if other == 2000000 { code = 5; }
+                    if code != 5 && value != other { code = 2; }
+                }
+            } else {
+                value = evaluate(tag, intercept, x);
+            }
         }
         if i == 2 {
             set(result, 1, value);
@@ -807,7 +918,7 @@ fn writeStages(log: List, result: List, omit: Int) -> Int {
         let end: Int = i + 3 + 2 * get(result, i + 2);
         i = i + 3;
         let sep: Text = "";
-        while i < end && get(result, i) >= 0 {
+        while i < end && get(result, i) >= 0 && get(result, i) < 66049 {
             write(sep);
             let tag: Int = get(result, i);
             let param: Int = get(result, i + 1);
@@ -834,7 +945,7 @@ fn writeStages(log: List, result: List, omit: Int) -> Int {
             writeIds(ids);
             write(":");
             sep = "";
-            while i < end {
+            while i < end && get(result, i) < 0 {
                 let first: Int = -get(result, i);
                 let second: Int = get(result, i + 1);
                 write(sep);
@@ -846,6 +957,15 @@ fn writeStages(log: List, result: List, omit: Int) -> Int {
                 write(cat(":", str(binding)));
                 write(":");
                 writeIds(expiredIds(log, ids, logSize(log), omit));
+                if inducing(log, binding) {
+                    write(":");
+                    while i < end {
+                        write(sep);
+                        writeRoute(log, get(result, i), get(result, i + 1), x);
+                        i = i + 2;
+                        sep = "/";
+                    }
+                }
             }
         }
     }
@@ -934,6 +1054,145 @@ fn separate(log: List, result: List, stage: Int) -> Bool {
     return true;
 }
 
+// Test an input only if the surviving programs can all run there.
+// Report two different observable predictions, never a guessed outcome.
+fn distinguishRoutes(log: List, result: List, stage: Int, end: Int, x: Int) -> Bool {
+    let a: Int = -1;
+    let b: Int = -1;
+    let i: Int = stage + 3;
+    while i < end {
+        let options: Int = choices(get(result, i), get(result, i + 1), x);
+        let id: Int = options / 257;
+        while id > 0 {
+            let y: Int = lessonValue(log, id, x);
+            if y == 2000000 { return false; }
+            if y >= 0 && y <= 9999 {
+                if a < 0 { a = y; }
+                if b < 0 && y != a { b = y; }
+            }
+            id = options % 257;
+            options = 0;
+        }
+        i = i + 2;
+    }
+    if b < 0 { return false; }
+    write(nameText(get(result, stage)));
+    write(cat(":", str(x)));
+    write(cat(":", str(a)));
+    write(cat(":", str(b)));
+    return true;
+}
+
+fn routeTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
+    let first: Int = stage + 3;
+    let best: Int = 0;
+    let pivot: Int = 0;
+    let i: Int = first;
+    while i < end {
+        let cuts: Int = get(result, i + 1) / 8;
+        let divisor: Int = 1000000;
+        while divisor > 0 {
+            let lo: Int = cuts / divisor / 1000 % 1000;
+            let hi: Int = cuts / divisor % 1000;
+            if hi - lo > best {
+                best = hi - lo;
+                pivot = (lo + hi + 1) / 2;
+            }
+            divisor = divisor / 1000000;
+        }
+        i = i + 2;
+    }
+    // Bisect the widest uncertainty. If that point cannot distinguish
+    // the skills, search for an observable disagreement elsewhere.
+    if best > 0 && distinguishRoutes(log, result, stage, end, pivot) { return true; }
+    if best > 0 || end > first + 2 {
+        let x: Int = 0;
+        while x <= 999 {
+            if distinguishRoutes(log, result, stage, end, x) { return true; }
+            x = x + 1;
+        }
+        return false;
+    }
+    // A single example in a region cannot authorize a reusable program.
+    // Seek a second distinct measurement in that same region, if possible.
+    let param: Int = get(result, first + 1);
+    if param % 8 == 0 { return false; }
+    let seen: List = list();
+    while size(seen) < 1000 { push(seen, 0); }
+    let n: Int = 1;
+    while n <= logSize(log) {
+        if outerOf(log, n) == get(result, stage) && active(log, n) {
+            set(seen, inputOf(log, n), 1);
+        }
+        n = n + 1;
+    }
+    let tag: Int = get(result, first);
+    let x: Int = 0;
+    while x <= 999 {
+        let bit: Int = 1;
+        if tag / 257 % 257 != 0 && x > param / 8 / 1000000000 { bit = 2; }
+        if tag % 257 != 0 && x > param / 8 % 1000 { bit = 4; }
+        if param / bit % 2 == 1 && get(seen, x) == 0 {
+            let y: Int = lessonValue(log, choices(tag, param, x) / 257, x);
+            if y >= 0 && y <= 9999 {
+                write(nameText(get(result, stage)));
+                write(cat(":", str(x)));
+                write(":fill");
+                return true;
+            }
+        }
+        x = x + 1;
+    }
+    return false;
+}
+
+// Agreement at both ends can hide a change in the middle. Try to
+// falsify a unique one-region rule by inserting a different skill in a
+// gap. Require room for two new witnesses and two distinct observations
+// on each side. This suggestion neither replaces the fit nor trains it.
+fn testInterior(log: List, name: Int, winner: Int) -> Bool {
+    let xs: List = list();
+    let id: Int = orderedHead(log);
+    while id > 0 {
+        if outerOf(log, id) == name && active(log, id) {
+            let x: Int = inputOf(log, id);
+            if size(xs) == 0 || get(xs, size(xs) - 1) != x { push(xs, x); }
+        }
+        id = get(log, slot(id) + 90);
+    }
+    let width: Int = 2;
+    let mid: Int = 0;
+    let i: Int = 2;
+    while i + 1 < size(xs) {
+        let left: Int = get(xs, i - 1);
+        let gap: Int = get(xs, i) - left;
+        if gap > width {
+            width = gap;
+            mid = left + gap / 2;
+        }
+        i = i + 1;
+    }
+    if mid == 0 { return false; }
+    let y: Int = lessonValue(log, winner, mid);
+    if y < 0 || y > 9999 { return false; }
+    let scope: List = scopeFor(log, bindingAt(log, name, logSize(log)), logSize(log), 0);
+    i = 0;
+    while i < size(scope) {
+        let rival: Int = get(scope, i);
+        let z: Int = lessonValue(log, rival, mid);
+        if z != y && z >= 0 && z <= 9999 {
+            write(nameText(name));
+            write(cat(":", str(mid)));
+            write(cat(":", str(y)));
+            write(cat(":", str(z)));
+            write(cat(":check:", str(rival)));
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 // Suggest only an observation for which two distinct predictions can
 // both be reported. This read never consults or changes any fixture.
 fn challenge(log: List, result: List) -> Int {
@@ -945,7 +1204,13 @@ fn challenge(log: List, result: List) -> Int {
         if version == 4 && fillTrial(result, stage, end) { return 0; }
         // Cycles may decrease. Search the common domain just as for
         // procedures, which themselves can now contain cycle lessons.
-        if version >= 3 && separate(log, result, stage) { return 0; }
+        if version >= 3 {
+            if first < end && get(result, first) >= 66049 {
+                if routeTrial(log, result, stage, end) { return 0; }
+            } else {
+                if separate(log, result, stage) { return 0; }
+            }
+        }
         stage = end;
         if version < 3 && end - first >= 4 {
             let x: Int = firstTrial(result, first, end);
@@ -973,12 +1238,25 @@ fn challenge(log: List, result: List) -> Int {
             }
         }
     }
+    // Prioritize open questions in either stage over stress-testing a fit.
+    stage = 4;
+    while stage < size(result) {
+        let count: Int = get(result, stage + 2);
+        if count == 1 {
+            let tag: Int = get(result, stage + 3);
+            if tag >= 66049 && tag % 66049 == 0 && settled(get(result, stage + 4)) {
+                if testInterior(log, get(result, stage), tag / 66049) { return 0; }
+            }
+        }
+        stage = stage + 3 + 2 * count;
+    }
     return 0;
 }
 
 // A version of a subject is a small executable program. Each program
 // contains its status, candidate count and stream IDs or (tag, offset)
-// pairs. Both normal updates and hypothetical histories use refine.
+// pairs. Both normal updates and hypothetical histories use the same
+// refinement or induction procedure.
 fn initialModel(name: Int, version: Int) -> List {
     let model: List = list();
     if name != 0 {
@@ -1090,6 +1368,192 @@ fn refine(rows: List, log: List, prior: List, id: Int, version: Int) -> List {
     return model;
 }
 
+// A scope can ask for a program that changes its choice of skill with
+// the input. It pins the available vocabulary, never the actual choices.
+fn inducing(log: List, binding: Int) -> Bool {
+    return binding != 0 && get(log, slot(binding) + 72) == 1;
+}
+
+// Order observations once per replay, including later-retired reports.
+// Row one cannot be a scope or lesson. Its spare fields hold the head
+// and processed prefix. Historical reads filter dates after ordering.
+fn orderedHead(log: List) -> Int {
+    let head: Int = get(log, 88);
+    let id: Int = get(log, 89) + 1;
+    while id <= logSize(log) {
+        if event(log, id) == 13 {
+            let x: Int = inputOf(log, id);
+            let prev: Int = 0;
+            let next: Int = head;
+            while next > 0 && inputOf(log, next) < x {
+                prev = next;
+                next = get(log, slot(next) + 90);
+            }
+            if prev == 0 { head = id; } else { set(log, slot(prev) + 90, id); }
+            set(log, slot(id) + 90, next);
+        }
+        id = id + 1;
+    }
+    set(log, 88, head);
+    set(log, 89, logSize(log));
+    return head;
+}
+
+// Each bit identifies a skill whose output explains the report. This is
+// a cache of a comparison, keyed by immutable evidence and source IDs.
+// The caller verifies eligibility at every revision, including probes.
+fn matches(log: List, id: Int, binding: Int, ids: List) -> Int {
+    let pos: Int = slot(id) + 91;
+    if get(log, pos) == binding { return get(log, pos + 1); }
+    let x: Int = inputOf(log, id);
+    let y: Int = detail(log, id);
+    let mask: Int = 0;
+    let bit: Int = 1;
+    let i: Int = 0;
+    while i < size(ids) {
+        if lessonValue(log, get(ids, i), x) == y { mask = mask + bit; }
+        bit = bit * 2;
+        i = i + 1;
+    }
+    set(log, pos, binding);
+    set(log, pos + 1, mask);
+    return mask;
+}
+
+// Each conditional is two ordinary candidate words. Three base-257
+// digits hold ordered lesson IDs (zero means absent). Four base-1000
+// digits give the lower and upper bounds for two inclusive cuts. Three
+// low bits mark regions supported by only one distinct measured input.
+fn addRoute(model: List, xs: List, a: Int, b: Int, c: Int, i: Int, j: Int) -> Int {
+    let cuts: Int = 0;
+    let thin: Int = 0;
+    if i == 1 { thin = 1; }
+    if b != 0 {
+        cuts = 1000 * get(xs, i - 1) + get(xs, i) - 1;
+        if j == i + 1 { thin = thin + 2; }
+    }
+    cuts = cuts * 1000000;
+    if c != 0 {
+        cuts = cuts + 1000 * get(xs, j - 1) + get(xs, j) - 1;
+        if size(xs) == j + 1 { thin = thin + 4; }
+    }
+    push(model, (a * 257 + b) * 257 + c);
+    push(model, cuts * 8 + thin);
+    return set(model, 1, get(model, 1) + 1);
+}
+
+fn withheld(code: Int) -> List {
+    let model: List = list();
+    push(model, code);
+    push(model, 0);
+    return model;
+}
+
+// Find all minimum-run explanations without enumerating every labeling
+// of the data or guessing cut positions. For each skill the longest
+// fitting prefix and suffix give the full range of possible outer runs.
+fn induce(log: List, binding: Int, ids: List, name: Int, revision: Int, omit: Int) -> List {
+    let xs: List = list();
+    let masks: List = list();
+    let id: Int = orderedHead(log);
+    let last: Int = -1;
+    let y: Int = -1;
+    while id > 0 {
+        if id != omit && outerOf(log, id) == name && liveAt(log, id, revision) {
+            let x: Int = inputOf(log, id);
+            if x == last {
+                if detail(log, id) != y { return withheld(3); }
+            } else {
+                let mask: Int = matches(log, id, binding, ids);
+                if mask == 0 { return withheld(3); }
+                push(xs, x);
+                push(masks, mask);
+                last = x;
+                y = detail(log, id);
+            }
+        }
+        id = get(log, slot(id) + 90);
+    }
+    let n: Int = size(xs);
+    if n == 0 { return withheld(4); }
+    let model: List = withheld(1);
+    let prefix: List = list();
+    let suffix: List = list();
+    let p: Int = 0;
+    let s: Int = n;
+    let bit: Int = 1;
+    let a: Int = 0;
+    while a < size(ids) {
+        let i: Int = 0;
+        while i < n && get(masks, i) / bit % 2 == 1 { i = i + 1; }
+        if i == n { addRoute(model, xs, get(ids, a), 0, 0, n, n); }
+        if i > p { p = i; }
+        push(prefix, i);
+        let j: Int = n;
+        if p < n {
+            while j > 0 && get(masks, j - 1) / bit % 2 == 1 { j = j - 1; }
+        }
+        if j < s { s = j; }
+        push(suffix, j);
+        bit = bit * 2;
+        a = a + 1;
+    }
+    if p == n { return model; }
+    if p >= s {
+        // Every valid split is a prefix and suffix meeting at one index.
+        a = 0;
+        while a < size(ids) {
+            let b: Int = 0;
+            while b < size(ids) {
+                let cut: Int = get(suffix, b);
+                while cut <= get(prefix, a) {
+                    if get(model, 1) == 8 { return withheld(6); }
+                    addRoute(model, xs, get(ids, a), get(ids, b), 0, cut, n);
+                    cut = cut + 1;
+                }
+                b = b + 1;
+            }
+            a = a + 1;
+        }
+        return model;
+    }
+    // No two skills suffice. A third must cover the entire uncovered
+    // span [p,s). Extend that span in both directions before enumerating
+    // its legal cuts. A skill can legitimately return in the final run.
+    bit = 1;
+    let b: Int = 0;
+    while b < size(ids) {
+        let hi: Int = p;
+        while hi < n && get(masks, hi) / bit % 2 == 1 { hi = hi + 1; }
+        if hi >= s {
+            let lo: Int = p;
+            while lo > 0 && get(masks, lo - 1) / bit % 2 == 1 { lo = lo - 1; }
+            a = 0;
+            while a < size(ids) {
+                let c: Int = 0;
+                while c < size(ids) && get(prefix, a) >= lo {
+                    let j: Int = get(suffix, c);
+                    while j <= hi {
+                        let i: Int = lo;
+                        while i <= get(prefix, a) {
+                            if get(model, 1) == 8 { return withheld(6); }
+                            addRoute(model, xs, get(ids, a), get(ids, b), get(ids, c), i, j);
+                            i = i + 1;
+                        }
+                        j = j + 1;
+                    }
+                    c = c + 1;
+                }
+                a = a + 1;
+            }
+        }
+        bit = bit * 2;
+        b = b + 1;
+    }
+    if get(model, 1) == 0 { return withheld(6); }
+    return model;
+}
+
 // A withdrawal, correction, catalog or scope change can restore a rival.
 // Historical rebuilds consult retirement dates, never today's active flags.
 fn rebuild(rows: List, log: List, name: Int, version: Int, revision: Int, omit: Int) -> List {
@@ -1101,6 +1565,7 @@ fn rebuild(rows: List, log: List, name: Int, version: Int, revision: Int, omit: 
             set(model, 0, 7);
             return model;
         }
+        if inducing(log, binding) { return induce(log, binding, scope, name, revision, omit); }
         if size(scope) > 4 { set(model, 0, 6); return model; }
         // A trace can precede the first endpoint. Find an anchor before
         // checking all the reports, including any earlier first steps.
@@ -1164,7 +1629,10 @@ fn modelAt(rows: List, log: List, name: Int, revision: Int, omit: Int) -> List {
         return copyModel(log, name, start + 6);
     }
     let model: List = list();
-    if observation(event(log, id)) && get(log, start + 5) == 0 {
+    // A new point may require a new branch, even when every old program
+    // is eliminated. Re-solve the segmentation using cached comparisons.
+    if observation(event(log, id)) && get(log, start + 5) == 0 &&
+       !(version == 3 && inducing(log, bindingAt(log, name, revision))) {
         let prev: Int = versionAt(log, name, id - 1);
         if prev != 0 && get(log, slot(prev) + 85) == key {
             let code: Int = get(log, slot(prev) + 6);
@@ -1280,6 +1748,9 @@ fn actionable(log: List, result: List, outer: Int) -> Bool {
     while stage < size(result) {
         let count: Int = get(result, stage + 2);
         if count != 1 && catalogFor(log, get(result, stage)) == 3 { return false; }
+        if count == 1 && get(result, stage + 3) >= 66049 && !settled(get(result, stage + 4)) {
+            return false;
+        }
         stage = stage + 3 + 2 * count;
     }
     return true;
@@ -1531,8 +2002,11 @@ fn continuity(rows: List, log: List, cube: Int, id: Int) -> List {
                 if !permitted(now, false) || get(now, 1) != expected { point = i; }
                 // Once a unique pair provided a hidden intermediate, a
                 // different or ambiguous path cannot renew it by coincidence.
-                if stage != 0 && get(original, stage + 2) == 1 && get(original, stage + 3) < 0 {
-                    if !sameRule(original, stage, now) { point = i; }
+                if stage != 0 && get(original, stage + 2) == 1 {
+                    let tag: Int = get(original, stage + 3);
+                    if tag < 0 || (tag >= 66049 && settled(get(original, stage + 4))) {
+                        if !sameRule(original, stage, now) { point = i; }
+                    }
                 }
                 if lesson == 0 && !sameRule(original, stage, now) { lesson = i; }
             }
@@ -1748,13 +2222,7 @@ fn replayLine(rows: List, log: List, cube: Int, line: Text, engine: Bool) -> Int
         if name != 0 && data == "v3" { version = 3; }
         if name != 0 && data == "v4" { version = 4; }
         if name != 0 && catalogFor(log, name) == 3 && version != 3 {
-            let i: Int = 1;
-            while i <= logSize(log) {
-                if event(log, i) == 15 && outerOf(log, i) == name && active(log, i) {
-                    fail("Withdraw active traces before changing catalog.");
-                }
-                i = i + 1;
-            }
+            if hasTrace(log, name) { fail("Withdraw active traces before changing catalog."); }
         }
         if version == 0 || version == catalogFor(log, name) { fail("Expected a different catalog."); }
         if name != 0 { return appendEvent(log, 14, version, name, 0, 0); }
