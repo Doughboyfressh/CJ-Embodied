@@ -1293,15 +1293,13 @@ fn sameSearch(tag: Int, param: Int, prior: Int, saved: Int) -> Bool {
     return !literalRule(tag) || param / 32 == saved / 32;
 }
 
-// Give every candidate one vote. Each distinct live subject with the
-// same learned decision can add one more. Repeated saves, retired
-// lessons and any task relying on this target cannot teach it a bias.
-// Record which lessons contributed so a reader can audit every weight.
-fn searchExamples(log: List, result: List, stage: Int, weights: List) -> List {
+// Record the first live decision per independent subject and the mask
+// of candidates it matches. Repeated saves, retired lessons and tasks
+// relying on this target cannot teach it a bias.
+fn searchExamples(log: List, result: List, stage: Int) -> List {
     let examples: List = list();
     let name: Int = get(result, stage);
     let n: Int = get(result, stage + 2);
-    while size(weights) < n { push(weights, 1); }
     let id: Int = 1;
     while id <= logSize(log) {
         let row: Int = slot(id);
@@ -1318,7 +1316,6 @@ fn searchExamples(log: List, result: List, stage: Int, weights: List) -> List {
                     if sameSearch(get(result, pos), get(result, pos + 1),
                                   get(log, row + 6), get(log, row + 7)) {
                         mask = mask + powerOfTwo(i);
-                        set(weights, i, get(weights, i) + 1);
                     }
                     i = i + 1;
                 }
@@ -1468,11 +1465,52 @@ fn questionBank(log: List, result: List, stage: Int, meta: List) -> List {
     return bank;
 }
 
+// The questions and their possible replies do not depend on what the
+// learner expects. Share this structure across all policies and trials
+// within one audit. For each subset keep a list of (column, children,
+// zero) records, ending in column -1. Both sentinels are unambiguous.
+fn searchSplits(bank: List, graph: List, n: Int, mask: Int, count: Int) -> Int {
+    if get(graph, mask) > 0 { return get(graph, mask); }
+    set(graph, mask, size(graph));
+    let col: Int = 0;
+    while count > 1 && col < size(bank) {
+        let remaining: Int = mask;
+        let bit: Int = 1;
+        let pos: Int = col + 2 + n;
+        let children: Int = 0;
+        let record: Int = size(graph);
+        while remaining > 0 {
+            if remaining / bit % 2 == 1 {
+                let part: Int = shared(remaining, get(bank, pos));
+                if part != mask {
+                    if children == 0 { push(graph, col); }
+                    push(graph, part);
+                    children = children + 1;
+                }
+                remaining = remaining - part;
+            }
+            bit = bit * 2;
+            pos = pos + 1;
+        }
+        if children > 0 { push(graph, 0); }
+        if children == count {
+            // This is the earliest question identifying every member
+            // in one step. All weights are positive, so it always wins.
+            set(graph, mask, record);
+            push(graph, -1);
+            return record;
+        }
+        col = col + 2 + 2 * n;
+    }
+    push(graph, -1);
+    return get(graph, mask);
+}
+
 // Synthesize one question program per reachable subset of candidates.
 // Its cost is the total weighted number of measurements over all paths.
 // Any real split leaves strictly smaller subsets. Identical survivors
 // share a leaf and stay tied. Memo entries hold cost, depth and column.
-fn solveSearch(bank: List, weights: List, memo: List, mask: Int) -> Int {
+fn solveSearch(bank: List, graph: List, weights: List, memo: List, mask: Int) -> Int {
     let dest: Int = 3 * mask;
     if get(memo, dest) >= 0 { return get(memo, dest); }
     let n: Int = size(weights);
@@ -1488,38 +1526,29 @@ fn solveSearch(bank: List, weights: List, memo: List, mask: Int) -> Int {
         members = members / 2;
         i = i + 1;
     }
-    let col: Int = 0;
+    let pos: Int = searchSplits(bank, graph, n, mask, count);
     let best: Int = -1;
     let cost: Int = 0;
     let depth: Int = 0;
-    while count > 1 && col < size(bank) && depth != 1 {
-        let remaining: Int = mask;
-        let bit: Int = 1;
-        let pos: Int = col + 2 + n;
+    while get(graph, pos) >= 0 {
+        let col: Int = get(graph, pos);
+        pos = pos + 1;
         let total: Int = mass;
         let height: Int = 1;
-        while remaining > 0 {
-            if remaining / bit % 2 == 1 {
-                let part: Int = shared(remaining, get(bank, pos));
-                if part == mask {
-                    height = 0;
-                } else {
-                    total = total + solveSearch(bank, weights, memo, part);
-                    let path: Int = get(memo, 3 * part + 1) + 1;
-                    if path > height { height = path; }
-                }
-                remaining = remaining - part;
-            }
-            bit = bit * 2;
+        while get(graph, pos) > 0 {
+            let part: Int = get(graph, pos);
+            total = total + solveSearch(bank, graph, weights, memo, part);
+            let path: Int = get(memo, 3 * part + 1) + 1;
+            if path > height { height = path; }
             pos = pos + 1;
         }
         // Columns are in input order, so exact ties keep the lowest x.
-        if height > 0 && (best < 0 || total < cost || (total == cost && height < depth)) {
+        if best < 0 || total < cost || (total == cost && height < depth) {
             best = col;
             cost = total;
             depth = height;
         }
-        col = col + 2 + 2 * n;
+        pos = pos + 1;
     }
     set(memo, dest + 1, depth);
     set(memo, dest + 2, best);
@@ -1556,6 +1585,214 @@ fn writeSearch(bank: List, n: Int, memo: List, mask: Int) -> Int {
     return 0;
 }
 
+// A past solution supplies a test case only when its recipe names a
+// single candidate AND the current questions can isolate that candidate.
+// Source IDs are in journal order. Each episode is (lesson, candidate).
+fn searchEpisodes(examples: List, bank: List, n: Int) -> List {
+    let episodes: List = list();
+    let i: Int = 0;
+    while i < size(examples) {
+        let bit: Int = get(examples, i + 1);
+        let k: Int = 0;
+        while k < n && bit != powerOfTwo(k) { k = k + 1; }
+        if k < n {
+            let peers: Int = powerOfTwo(n) - 1;
+            let pos: Int = 2 + n + k;
+            while pos < size(bank) && peers != bit {
+                peers = shared(peers, get(bank, pos));
+                pos = pos + 2 + 2 * n;
+            }
+            if peers == bit {
+                push(episodes, get(examples, i));
+                push(episodes, k);
+            }
+        }
+        i = i + 2;
+    }
+    return episodes;
+}
+
+// For every past outcome, compare the sequence preceding it with the
+// tail of the training prefix. The second longest match is the longest
+// context with at least two known successors. Overlapping matches are
+// legal, but a successor must already be inside the training prefix.
+fn successorVotes(episodes: List, end: Int, weights: List) -> Int {
+    let lengths: List = list();
+    let longest: Int = 0;
+    let repeated: Int = 0;
+    let i: Int = 0;
+    while i < end {
+        let matched: Int = 0;
+        while matched < i && get(episodes, i - matched - 1) == get(episodes, end - matched - 1) {
+            matched = matched + 2;
+        }
+        push(lengths, matched);
+        if matched >= longest {
+            repeated = longest;
+            longest = matched;
+        } else {
+            if matched > repeated { repeated = matched; }
+        }
+        i = i + 2;
+    }
+    if repeated > 0 {
+        i = 0;
+        while i < end {
+            if get(lengths, i / 2) >= repeated {
+                let candidate: Int = get(episodes, i + 1);
+                set(weights, candidate, get(weights, candidate) + 1);
+            }
+            i = i + 2;
+        }
+    }
+    return 0;
+}
+
+// Policies in tie order: uniform, all matching subjects, the last two
+// comparable subjects, or successors of the longest repeated context.
+// For a trial, end is the position of its hidden lesson. For deployment
+// it is the end of memory. Only earlier votes influence a trial tree.
+fn searchWeights(examples: List, episodes: List, n: Int, end: Int, policy: Int) -> List {
+    let weights: List = list();
+    while size(weights) < n { push(weights, 1); }
+    if policy == 1 {
+        let limit: Int = 257;
+        if end < size(episodes) { limit = get(episodes, end); }
+        let i: Int = 0;
+        while i < size(examples) && get(examples, i) < limit {
+            let mask: Int = get(examples, i + 1);
+            let k: Int = 0;
+            while mask != 0 {
+                if mask % 2 == 1 { set(weights, k, get(weights, k) + 1); }
+                k = k + 1;
+                mask = mask / 2;
+            }
+            i = i + 2;
+        }
+    }
+    if policy == 2 {
+        let j: Int = end - 4;
+        while j < end {
+            let k: Int = get(episodes, j + 1);
+            set(weights, k, get(weights, k) + 1);
+            j = j + 2;
+        }
+    }
+    if policy == 3 { successorVotes(episodes, end, weights); }
+    return weights;
+}
+
+fn searchMemo(mask: Int) -> List {
+    let memo: List = list();
+    while size(memo) < 3 * (mask + 1) { push(memo, -1); }
+    return memo;
+}
+
+// Compile paths for ALL possible outcomes before revealing the answer.
+// Each path has at most seven questions, encoded as base-33 digits in
+// execution order, least significant first. Cache identical weight vectors
+// only within this audit of the same candidates and question bank.
+fn searchPaths(bank: List, graph: List, weights: List, cache: List) -> Int {
+    let n: Int = size(weights);
+    let pos: Int = 0;
+    while pos < size(cache) {
+        let k: Int = 0;
+        while k < n && get(weights, k) == get(cache, pos + k) { k = k + 1; }
+        if k == n { return pos + n; }
+        pos = pos + 2 * n;
+    }
+    let full: Int = powerOfTwo(n) - 1;
+    let memo: List = searchMemo(full);
+    solveSearch(bank, graph, weights, memo, full);
+    let i: Int = 0;
+    while i < n { push(cache, get(weights, i)); i = i + 1; }
+    i = 0;
+    while i < n {
+        let mask: Int = full;
+        let path: Int = 0;
+        let factor: Int = 1;
+        let col: Int = get(memo, 3 * mask + 2);
+        while col >= 0 {
+            path = path + (1 + col / (2 + 2 * n)) * factor;
+            factor = factor * 33;
+            mask = shared(mask, get(bank, col + 2 + n + i));
+            col = get(memo, 3 * mask + 2);
+        }
+        push(cache, path);
+        i = i + 1;
+    }
+    return pos + n;
+}
+
+// Compare the same four policies on the same recent outcomes, hiding
+// each outcome and its future in turn. These are counterfactual costs
+// on today's question bank. No simulated answer enters the journal.
+// Review layout: winner, four costs, then (lesson, four paths) per trial.
+fn assessSearch(examples: List, episodes: List, bank: List, graph: List, n: Int) -> List {
+    let review: List = list();
+    if size(episodes) < 6 { return review; }
+    while size(review) < 5 { push(review, 0); }
+    let cache: List = list();
+    let end: Int = size(episodes) - 16;
+    if end < 4 { end = 4; }
+    while end < size(episodes) {
+        push(review, get(episodes, end));
+        let policy: Int = 0;
+        while policy < 4 {
+            let weights: List = searchWeights(examples, episodes, n, end, policy);
+            let start: Int = searchPaths(bank, graph, weights, cache);
+            let path: Int = get(cache, start + get(episodes, end + 1));
+            push(review, path);
+            let cost: Int = get(review, policy + 1);
+            while path > 0 { cost = cost + 1; path = path / 33; }
+            set(review, policy + 1, cost);
+            policy = policy + 1;
+        }
+        end = end + 2;
+    }
+    let i: Int = 1;
+    while i < 4 {
+        if get(review, i + 1) < get(review, get(review, 0) + 1) { set(review, 0, i); }
+        i = i + 1;
+    }
+    return review;
+}
+
+// Expose the exact measurement inputs behind every score. The reader
+// can follow each path against the same certified question partitions.
+fn writeReview(bank: List, weights: List, review: List) -> Int {
+    if size(review) == 0 { return 0; }
+    write(cat(":review:", str(get(review, 0))));
+    let i: Int = 0;
+    while i < size(weights) {
+        if i == 0 { write(":"); } else { write(","); }
+        write(str(get(weights, i)));
+        i = i + 1;
+    }
+    i = 1;
+    while i < 5 {
+        if i == 1 { write(":"); } else { write(","); }
+        write(str(get(review, i)));
+        i = i + 1;
+    }
+    while i < size(review) {
+        if i == 5 { write(":"); } else { write("/"); }
+        write(str(get(review, i)));
+        i = i + 1;
+        while i % 5 != 0 {
+            let path: Int = get(review, i);
+            let sep: Text = ";";
+            while path > 0 {
+                write(cat(sep, str(get(bank, (path % 33 - 1) * (2 + 2 * size(weights))))));
+                sep = ",";
+                path = path / 33;
+            }
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
 // Search advice is derived from the current proof at read time. It
 // cannot insert a report or grant permission to any surviving operator.
 fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
@@ -1565,13 +1802,18 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
         // Keep the original challenge when only some outputs are legal.
         return get(meta, 1) >= 0 && distinguishRoutes(log, result, stage, end, get(meta, 1));
     }
-    let weights: List = list();
-    let examples: List = searchExamples(log, result, stage, weights);
-    let n: Int = size(weights);
+    let n: Int = get(result, stage + 2);
+    let examples: List = searchExamples(log, result, stage);
+    let episodes: List = searchEpisodes(examples, bank, n);
     let mask: Int = powerOfTwo(n) - 1;
-    let memo: List = list();
-    while size(memo) < 3 * (mask + 1) { push(memo, -1); }
-    let cost: Int = solveSearch(bank, weights, memo, mask);
+    let graph: List = list();
+    while size(graph) <= mask { push(graph, 0); }
+    let review: List = assessSearch(examples, episodes, bank, graph, n);
+    let policy: Int = 1;
+    if size(review) > 0 { policy = get(review, 0); }
+    let weights: List = searchWeights(examples, episodes, n, size(episodes), policy);
+    let memo: List = searchMemo(mask);
+    let cost: Int = solveSearch(bank, graph, weights, memo, mask);
     let col: Int = get(memo, 3 * mask + 2);
     let a: Int = get(bank, col + 2);
     let i: Int = col + 3;
@@ -1623,6 +1865,7 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
             i = i + 1;
         }
     }
+    writeReview(bank, weights, review);
     return true;
 }
 

@@ -185,7 +185,8 @@ After the [nested discovery](recursive.md) example, try these forms.
 | `"Why did you predict 2401 for z of 3?"` | Find one saved prediction matching the name, input and actual saved value. Explain the calculation then and its status now. |
 | `"What would change without scale of 1 for z of 3?"` | Find one saved prediction for z(3) and one active final measurement of scale(1), following any corrections. Compare the actual and hypothetical outcomes. |
 | `"Why did you predict PROFILE:N?"` | Explain the exact saved prediction. |
-| `"How would you search for PROFILE:N?"` | Show the [measurement tree](search.md) for the alternatives that remain today, including saved lessons that influenced the order. |
+| `"How would you search for PROFILE:N?"` | Show the [measurement tree](search.md) for the alternatives that remain today, including matching saved lessons. |
+| `"How did you evaluate the search for PROFILE:N?"` | Compare [search policies](assessment.md), see their paths on the last trial or find out why CJ cannot score them yet. |
 | `"What would change without PROFILE:M for PROFILE:N?"` | Probe prediction N without report M. |
 
 Named lookups require exactly one match for each reference. Use IDs if
@@ -378,6 +379,19 @@ and whether the search was `truncated`. The `tree` uses one-based
 positions in the current stage's `operators`. Each branch pairs a
 hypothetical `output` with the `next` subtree. A leaf lists the remaining
 candidates, which may still tie.
+
+With at least three comparable solutions, `strategy.evaluation` gives
+the winning `policy`, effective `weights` in candidate order and
+question totals in `scores`. The weighted `strategy.cost` describes the
+new tree. It uses these weights even when the chosen policy ignores
+some or all of the matches listed in `sources`.
+
+- `episodes` lists qualifying `lesson` IDs and one-based `candidate`
+  numbers in save order.
+- `trials` lists up to eight withheld lesson IDs, each with `paths`
+  giving the ordered inputs each policy would have tested.
+- `context` gives the longest current ending with two earlier known
+  successors, even when another policy wins. It is empty if none qualifies.
 
 These are read-time suggestions. A later lesson can influence their
 order even when the target's scope is frozen. It cannot add a new

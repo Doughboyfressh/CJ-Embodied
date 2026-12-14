@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections import Counter
 from itertools import chain, combinations
 from pathlib import Path
 from typing import Optional
@@ -546,6 +547,109 @@ def _recipe(stage: dict) -> tuple:
     return stage["rules"], [(pair["first"], pair["second"]) for pair in stage.get("pairs", [])]
 
 
+_POLICIES = ("uniform", "history", "recent", "context")
+
+
+class _SearchReview:
+    """Check Origin's paths against the same frozen bank as the final tree."""
+
+    def __init__(self, sources: list, bank: dict):
+        self.sources = sources
+        self.bank = bank
+        self.signatures = dict(enumerate(zip(*bank.values()), 1))
+        self.choices = {}
+
+    def question(self, indices: list, weights: list, x: int) -> list:
+        if x not in self.bank:
+            raise ValueError("Unadmitted search question")
+        # The same subproblem must have the same answer, including when
+        # encountered in a different trial or in the refitted tree.
+        key = tuple((i, weights[i - 1]) for i in indices)
+        if self.choices.setdefault(key, x) != x:
+            raise ValueError("Inconsistent search choice")
+        # Check obvious contradictions without optimizing a tree here.
+        # A complete split wins in one step. Identical partitions on
+        # this subset tie on cost and depth, so the first input wins.
+        pairs = [(i - 1, j - 1) for i, j in combinations(indices, 2)
+                 if self.signatures[i] != self.signatures[j]]
+        ties = {q: {(i, j) for i, j in pairs if row[i] == row[j]}
+                for q, row in self.bank.items()}
+        if len(ties[x]) == len(pairs):
+            raise ValueError("Search question cannot separate candidates")
+        if any((not tied and ties[x]) or (q < x and tied == ties[x]) for q, tied in ties.items()):
+            raise ValueError("Search skips a complete or earlier equivalent split")
+        return self.bank[x]
+
+    def _priors(self, prefix: list, before: int = 257) -> tuple:
+        # Each matching suffix must end before its successor, and the
+        # successor must itself already be known. Matches may overlap.
+        for width in range(len(prefix) - 2, 0, -1):
+            suffix = prefix[-width:]
+            followers = [prefix[j] for j in range(width, len(prefix))
+                         if prefix[j - width:j] == suffix]
+            if len(followers) >= 2:
+                break
+        else:
+            suffix, followers = [], []
+
+        # Only history uses every match, including ambiguous transfers.
+        uniform = [1] * len(self.sources)
+        history = [1 + sum(ref < before for ref in ids) for ids in self.sources]
+        recent = [1 + prefix[-2:].count(i) for i in self.signatures]
+        context = [1 + followers.count(i) for i in self.signatures]
+        return (uniform, history, recent, context), suffix
+
+    def read(self, fields: list) -> tuple:
+        matches = Counter(chain.from_iterable(self.sources))
+        outcomes = Counter(self.signatures.values())
+        episodes = sorted((ref, i) for i, ids in enumerate(self.sources, 1) for ref in ids
+                          if matches[ref] == 1 and outcomes[self.signatures[i]] == 1)
+        if len(episodes) < 3:
+            if fields:
+                raise ValueError("Unexpected search evaluation")
+            return [1 + len(ids) for ids in self.sources], None
+        if len(fields) != 5 or fields[0] != "review":
+            raise ValueError("Missing or malformed search evaluation")
+        _, policy, weights, totals, rows = fields
+        start = max(2, len(episodes) - 8)
+        rows = rows.split("/")
+        if len(rows) != len(episodes) - start:
+            raise ValueError("Invalid search trial count")
+        sequence = [i for _, i in episodes]
+        scores = dict.fromkeys(_POLICIES, 0)
+        trials = []
+        for pos, row in enumerate(rows, start):
+            lesson, target = episodes[pos]
+            ref, *encoded = row.split(";")
+            if _number(ref, 256, 1) != lesson or len(encoded) != len(_POLICIES):
+                raise ValueError("Invalid search trial")
+            priors, _ = self._priors(sequence[:pos], lesson)
+            paths = {}
+            for name, prior, path in zip(_POLICIES, priors, encoded):
+                indices = list(self.signatures)
+                paths[name] = []
+                for token in path.split(","):
+                    x = _number(token, 999)
+                    values = self.question(indices, prior, x)
+                    indices = [i for i in indices if values[i - 1] == values[target - 1]]
+                    paths[name].append(x)
+                if indices != [target]:
+                    raise ValueError("Unfinished search trial")
+                scores[name] += len(paths[name])
+            trials.append(dict(lesson=lesson, paths=paths))
+
+        best = min(scores, key=scores.get)
+        winner = _number(policy, len(_POLICIES) - 1)
+        priors, suffix = self._priors(sequence)
+        if (_POLICIES[winner] != best
+                or [_number(t, 256, 1) for t in totals.split(",")] != list(scores.values())
+                or [_number(w, 257, 1) for w in weights.split(",")] != priors[winner]):
+            raise ValueError("Inconsistent search evaluation")
+        return priors[winner], dict(policy=best, weights=priors[winner], scores=scores,
+                                    episodes=[dict(lesson=ref, candidate=i) for ref, i in episodes],
+                                    trials=trials, context=suffix)
+
+
 class _History:
     """Check proof references against the journal, without running any rules."""
 
@@ -1068,7 +1172,7 @@ class _History:
 
     def read_strategy(self, stage: dict, trial: dict, program: str) -> dict:
         """Validate the emitted decision tree, without solving the search again."""
-        cost, depth, count, flag, ids, encoded, bank = program.split(":")
+        cost, depth, count, flag, ids, encoded, bank, *fields = program.split(":")
         n = len(stage["operators"])
         sources = [_event_ids(group, 256) for group in ids.split("/")]
         if sources != self._strategy_sources(stage):
@@ -1094,6 +1198,8 @@ class _History:
         if len(questions) != partitions + truncated:
             raise ValueError("Inconsistent search partition count")
         stop = last if truncated else 1000
+        review = _SearchReview(sources, {x: row for x, row in questions.items() if x < stop})
+        weights, evaluation = review.read(fields)
         records = iter(encoded.split("/"))
         leaves = []
 
@@ -1106,17 +1212,16 @@ class _History:
                 leaves.append(indices)
                 return node, 0, 0
             x = _number(record[1], 999)
-            if len(record) != len(indices) + 2 or x in path or x not in questions or x >= stop:
+            if len(record) != len(indices) + 2 or x in path:
                 raise ValueError("Invalid search question")
+            values = review.question(indices, weights, x)
             groups = {}
             for i, token in zip(indices, record[2:]):
                 y = _number(token, 9999)
-                if questions[x][i - 1] != y:
+                if values[i - 1] != y:
                     raise ValueError("Search branch disagrees with partition witness")
                 groups.setdefault(y, []).append(i)
-            if len(groups) < 2:
-                raise ValueError("Search question cannot separate candidates")
-            total = sum(1 + len(sources[i - 1]) for i in indices)
+            total = sum(weights[i - 1] for i in indices)
             height = 0
             branches = []
             for y, subset in groups.items():
@@ -1133,8 +1238,11 @@ class _History:
                 or _number(cost, total) != total or _number(depth, n - 1) != height):
             raise ValueError("Inconsistent search summary")
         self.check_questions(stage, questions, leaves, stop)
-        return dict(name=stage["name"], sources=sources, cost=total, depth=height,
-                    partitions=partitions, truncated=truncated, tree=tree)
+        result = dict(name=stage["name"], sources=sources, cost=total, depth=height,
+                      partitions=partitions, truncated=truncated, tree=tree)
+        if evaluation:
+            result["evaluation"] = evaluation
+        return result
 
     def depends_on(self, refs: list[int], omitted: int) -> bool:
         return any(omitted in self.proofs[ref]["active"]

@@ -134,9 +134,9 @@ freezing the search immediately before and after a lesson is saved.
 
 When three to eight operators remain in a guarded search, Axiom can
 [synthesize a tree of questions](search.md). Every candidate has an
-initial weight of one. A matched operator saved on a different task
-adds weight once per live subject. Axiom excludes the target and
-tasks that depend on it. These references help choose questions
+initial weight of one. By default a matched operator saved on a
+different task adds weight once per live subject. Axiom excludes the
+target and tasks that depend on it. These references help choose questions
 without changing the frozen pool of candidate programs.
 
 The planner groups legal inputs by the partition they induce on the
@@ -146,14 +146,37 @@ references to find region boundaries, literal exceptions and their
 successors. Otherwise it scans the input domain. In either case it
 keeps the lowest input for each of the first 32 distinct partitions.
 
-Dynamic programming solves each reachable subset of candidates once.
-Every branch strictly shrinks its subset. The lowest weighted path
-cost wins, with ties broken by maximum depth and then input. The audit
-includes a witness for each admitted partition and the first omitted
+During one audit, Axiom shares the possible splits of each reachable
+subset across all policies. The split depends only on the questions
+and survivors. Dynamic programming solves each subset once per tree
+with the chosen weights. Every branch strictly shrinks its subset.
+The lowest weighted path cost wins, with ties broken by maximum depth
+and then input. The audit includes a witness for each admitted partition and the first omitted
 one if the limit was reached. The host checks the proposed tree against
 these witnesses, earlier receipts and current lesson IDs. Only Axiom
 chooses questions. Both targets must return the identical audit.
 Replaying a profile reconstructs the tree from current evidence.
+
+### Evaluating the search
+
+Axiom derives [test cases](assessment.md) from live solutions in the
+same journal. Each must identify exactly one of today's candidates
+and be distinguishable using the admitted questions. The first
+omitted partition cannot help. Axiom scores up to eight cases after
+two initial solutions, building four trees per case from earlier votes.
+For identical weight vectors it reuses the paths to all outcomes.
+Only after building those paths does Axiom look up the withheld
+candidate and count its questions.
+
+Axiom refits the winning policy to current memory and emits its tree,
+weights, trial paths and scores. The host checks eligibility and order,
+reconstructs the votes and follows each path to a single candidate.
+It checks that identical weighted subsets make consistent choices and
+that the totals justify the winner. The [test oracle](../tests/assessment_trials.py)
+independently enumerates complete trees for small cases to check
+optimality. The policy comparison never participates in authorizing
+a prediction, a lesson or an action. Replaying the journal requires
+no additional persistent state.
 
 ### Revising a decision
 

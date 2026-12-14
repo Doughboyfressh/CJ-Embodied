@@ -29,6 +29,7 @@ Read a profile
   ask "What about PROFILE:N?" --reply
   ask "Why did you predict PROFILE:N?" --reply
   ask "How would you search for PROFILE:N?" --reply
+  ask "How did you evaluate the search for PROFILE:N?" --reply
   ask "What would change without PROFILE:M for PROFILE:N?" --reply
   ask "Why did you predict 2401 for z of 3?" --reply
   ask "What would change without scale of 1 for z of 3?" --reply
@@ -95,6 +96,7 @@ def parse(argv):
         followup = re.fullmatch(r"What about (\S+)\?", text)
         why = re.fullmatch(r"Why did you predict (\S+)\?", text)
         search = re.fullmatch(r"How would you search for (\S+)\?", text)
+        evaluation = re.fullmatch(r"How did you evaluate the search for (\S+)\?", text)
         without = re.fullmatch(r"What would change without (\S+) for (\S+)\?", text)
         named_why = re.fullmatch(r"Why did you predict (-?[0-9]+) for ([a-z]{1,8}) of ([0-9]+)\?", text)
         named_without = re.fullmatch(r"What would change without ([a-z]{1,8}) of ([0-9]+) "
@@ -117,6 +119,9 @@ def parse(argv):
         elif search:
             req.intent = "search"
             req.args = [search[1]]
+        elif evaluation:
+            req.intent = "evaluation"
+            req.args = [evaluation[1]]
         elif without:
             req.intent = "without"
             req.action = "probe"
@@ -446,7 +451,53 @@ def continuation(text):
     return text[0].lower() + text[1:]
 
 
-def search_note(strategy, view=None):
+def evaluation_note(strategy, view=None):
+    # Explain Origin's replay. The trial paths are hypothetical inputs
+    # for this target, even when the held-out lesson concerns another name.
+    review = strategy.get("evaluation")
+    if review is None:
+        return ("To compare policies, CJ needs at least three saved lessons from different subjects. "
+                "Each must point to a single alternative that the current questions can distinguish. "
+                "The first two provide a warm-up.")
+
+    policy = review["policy"]
+    trials = review["trials"]
+    unit = "trial" if len(trials) == 1 else "trials"
+    totals = ", ".join(f"{name} {score}" for name, score in review["scores"].items())
+    lines = [
+        "The replay held out one lesson at a time. CJ kept the current alternatives and questions "
+        "fixed and used only earlier lessons to set weights. Each trial counted how many questions "
+        "each policy would need to identify the held-out alternative.",
+        f"Totals over {len(trials)} {unit} were {totals}. CJ chose {policy}. "
+        "The lowest total wins, with ties settled in the order shown."
+    ]
+    if policy == "uniform":
+        reason = "All alternatives keep equal weight."
+    elif policy == "history":
+        reason = "Each alternative gets one extra vote per matching subject."
+    elif policy == "recent":
+        reason = "Each of the last two eligible lessons adds one vote to its alternative."
+    elif review["context"]:
+        sequence = ", ".join(map(str, review["context"]))
+        reason = (f"CJ matched the longest recent pattern seen at least twice before, [{sequence}]. "
+                  "Each earlier occurrence adds one vote to the alternative that followed it.")
+    else:
+        reason = "No recent sequence has two earlier matches with known successors, so weights stay equal."
+    weights = ", ".join(map(str, review["weights"]))
+    if view is not None:
+        last = trials[-1]
+        ref = view.events[last["lesson"] - 1]["id"]
+        lines.append(f"The last trial compared these paths with lesson {ref} held out.")
+        basis = dict(uniform="equal weights", history="all matches", recent="last two eligible lessons",
+                     context="what followed a repeated sequence")
+        for name, inputs in last["paths"].items():
+            path = " then ".join(f'{strategy["name"]}({x})' for x in inputs)
+            lines.append(f"- {name} ({basis[name]}) would test {path}.")
+    lines.append(f"Each alternative starts at weight 1. {reason} Current weights in alternative order are {weights}.")
+    return "\n".join(lines)
+
+
+def search_note(strategy, view=None, *, evaluate=False):
     # Render Origin's hypothetical branches in their recorded order. An
     # ordinary follow-up needs just the first question and its next steps.
     name = strategy["name"]
@@ -497,7 +548,13 @@ def search_note(strategy, view=None):
             names = [view.events[n - 1]["state"]["subject"] for n in refs]
             kind = ("rule", "test", "combination of tests")[len(operators[i - 1]["tests"])]
             matches.append(f"Alternative {i} uses the same {kind} as {joined(names)}.")
-    if matches:
+    if evaluate:
+        lines = [evaluation_note(strategy, view), "", *lines]
+    if "evaluation" in strategy:
+        if not evaluate:
+            lines.append(evaluation_note(strategy))
+        lines.append(" ".join(matches))
+    elif matches:
         lines.append("CJ gave extra weight to patterns from saved lessons when choosing questions. "
                      + " ".join(matches))
     else:
@@ -510,7 +567,7 @@ def plain_reply(result, intent=None):
     reply = result["reply"]
     challenge = result.get("challenge")
     if "strategy" in result:
-        if intent != "search":
+        if intent not in ("search", "evaluation"):
             reply += " " + search_note(result["strategy"])
     elif challenge and challenge.get("kind") == "fill":
         stage = next(s for s in result["state"]["stages"] if s["name"] == challenge["name"])
@@ -640,6 +697,11 @@ def read_view(action, view, intent=None):
         strategy = audit["strategy"]
         result["strategy"] = dict(strategy, sources=[
             [events[n - 1]["id"] for n in refs] for refs in strategy["sources"]])
+        if "evaluation" in strategy:
+            review = strategy["evaluation"].copy()
+            for key in ("episodes", "trials"):
+                review[key] = [dict(row, lesson=events[row["lesson"] - 1]["id"]) for row in review[key]]
+            result["strategy"]["evaluation"] = review
     if action in ("explain", "ask"):
         result.update(explain(events, event, audit["changes"]))
         proofs = (event["state"], state)
@@ -650,9 +712,9 @@ def read_view(action, view, intent=None):
                           current_ancestry=sources(events, state, recursive=True))
     if action == "ask":
         result.update(question_reply(state, events))
-        if intent == "search":
+        if intent in ("search", "evaluation"):
             if "strategy" in audit:
-                result["reply"] = search_note(audit["strategy"], view)
+                result["reply"] = search_note(audit["strategy"], view, evaluate=intent == "evaluation")
             else:
                 result["reply"] = "No search tree is available for this prediction. " + result["reply"]
         if intent == "why":

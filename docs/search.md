@@ -134,8 +134,10 @@ For three to eight tied [operators](invention.md) in a current
    give reportable values and at least two differ. Keep the first input
    for each distinct grouping of candidates by answer. Stop after 32
    groupings and flag any additional grouping.
-2. Start each candidate with weight one. Each distinct current subject
-   with a matching saved operator adds one. A transferred test must use
+2. Start each candidate with weight one. By default, each distinct
+   current subject with a matching saved operator adds one. With at
+   least three comparable solutions, CJ [evaluates four policies](assessment.md)
+   for assigning these weights. A transferred test must use
    the same earlier test IDs and truth table. Its output roles may change.
    Whole lessons and literal exceptions require the same branches and
    exception inputs. A target and its descendants cannot vote for it.
@@ -174,9 +176,10 @@ After identification both searches saved the rule and answered all
 one on either side of the true boundary. At least one distinguished a
 rival rule.
 
-The budget counts measurements. On the 61-event example above, the
-first audit used 857,108 Fabric steps with the previous implementation
-and 940,437 with the tree. Scanning all 1,000 inputs for the tree used
+The budget counts measurements. When the tree was introduced,
+the first audit on the 61-event example above used 857,108 Fabric
+steps with the previous implementation and 940,437 with the tree.
+Scanning all 1,000 inputs for the tree used
 2,934,706 steps before [skipping equivalent intervals](architecture.md#designing-a-sequence-of-experiments).
 The two tree implementations produced identical output.
 
@@ -194,7 +197,7 @@ Across six tasks where the first rule occurs three times, that costs
 **11 instead of 12**. If the last rule occurs three times, it costs
 **15 instead of 12**. Withdrawal restores the earlier tree.
 
-CJ constructs the questions, branches and stopping points within a
-human-designed search algorithm. The scoring rule, available experiments
-and representation remain fixed. Learning when to discount misleading
-experience is an open Phase 1 problem.
+With more solved tasks, CJ can [compare this voting rule](assessment.md)
+with three alternatives. A policy that did well on earlier
+solutions can still be misled by a change in the next task. The
+available experiments, scoring rule and representation remain fixed.

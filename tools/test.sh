@@ -35,6 +35,11 @@ python3 tests/strategy_wire.py
 python3 tests/strategy_limits.py
 python3 tests/strategy_trials.py
 python3 tests/profile_strategy.py
+python3 tests/assessment_wire.py
+python3 tests/assessment_limits.py
+python3 tests/assessment_trials.py
+python3 tests/assessment_stream.py
+python3 tests/profile_assessment.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do
