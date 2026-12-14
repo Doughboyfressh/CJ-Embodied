@@ -48,6 +48,8 @@ REQUESTS = [
     ("probe @:18 @:17", None),
     ("renew @:18", "renew 18"),
     ("catalog units v2", "catalog units v2"),
+    ("catalog units v3", "catalog units v3"),
+    ("trace units 0 1", "trace units 0 1"),
 ]
 
 

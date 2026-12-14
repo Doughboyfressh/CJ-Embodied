@@ -10,7 +10,7 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from cj import store
+from cj import engine, store
 
 
 QUESTION = "Will the cube float?"
@@ -30,8 +30,9 @@ Read a profile
 
 Append an event
   observe OBJECT OUTCOME | withdraw ID | catalog VERSION | recover
-  catalog NAME VERSION       Choose v1 (affine) or v2 (also curves) for NAME
+  catalog NAME VERSION       Choose v1 (affine), v2 (also curves) or v3 (discovery)
   teach NAME X Y             Record an example, such as teach pack 2 5
+  trace NAME X Y             Record an observed first step for a v3 relationship
   correct ID RESULT          Replace one active result with Y, floats or sinks
   predict [NAME X]           Save the cube or a named prediction
   renew ID                   Reissue a continuously supported prediction
@@ -39,8 +40,9 @@ Append an event
   plan ID | execute ID | act ID
 
 Use 1 to 8 lowercase letters per name. The name cube is reserved.
-X ranges from 0 to 999 and Y from 0 to 9999. Use PROFILE:N for each event ID.
-See docs/memory.md for examples, evidence and limits."""
+Inputs and trace results range from 0 to 999. Final observations range
+from 0 to 9999. Use PROFILE:N for each event ID.
+See docs/memory.md and docs/discovery.md for examples, evidence and limits."""
 
 
 def parse(argv):
@@ -123,18 +125,38 @@ def explain(events, prediction, change_ids):
     return dict(dependencies=deps, changes=changes, revisions=revisions, lineage=lineage)
 
 
+def sources(events, state):
+    # Follow the exact lesson IDs Origin considered, including lessons whose
+    # pairings were ruled out. Use evidence from the corresponding receipt.
+    scope = {n for stage in state.get("stages", []) for n in stage.get("scope", [])}
+    result = []
+    for n in sorted(scope):
+        lesson = events[n - 1]
+        proof = lesson["state"]
+        result.append(dict(id=lesson["id"], name=proof["subject"],
+                           evidence=[events[i - 1]["id"] for i in proof["active"]]))
+    return result
+
+
 def topics(events, cube):
     # Use the last verified evidence list for each topic. A prediction alone
     # does not introduce a new topic into the evidence index.
     active = {"cube": cube["active"]}
     for event in events:
         proof = event["state"]
-        if "subject" in proof and event["command"].startswith(("teach ", "correct ", "withdraw ")):
+        if "subject" in proof and event["command"].startswith(("teach ", "trace ", "correct ", "withdraw ")):
             active[proof["subject"]] = proof["active"]
     return {subject: [events[i - 1]["id"] for i in ids] for subject, ids in active.items()}
 
 
-def numeric_reply(state):
+def selected_pair(stage):
+    # A single surviving pair can still compete with direct formulas.
+    if not stage["rules"] and len(stage.get("pairs", [])) == 1:
+        return stage["pairs"][0]
+    return None
+
+
+def numeric_reply(state, events):
     question = f'{state["subject"]} {state["input"]}'
     answer = state["value"] if state["answer"] else None
     # The next stage's recorded input is the intermediate result. Never
@@ -146,19 +168,37 @@ def numeric_reply(state):
     name = stage["name"]
     if answer is not None:
         reply = f'{name}({stage["input"]}) gives {answer}.'
+        if not state["act"]:
+            reply += " Several explanations agree on this answer. CJ cannot act or save a lesson yet."
     else:
         reply = {
             "missing": f"There are no active examples for {name}.",
             "conflict": f"No rule fits all active examples for {name}.",
             "disputed": f'The surviving rules for {name} disagree at {stage["input"]}.',
             "range": f"The result of {name} falls outside the next input range of 0 to 999.",
+            "limit": (f"The search for {name} exceeds the limit of {engine.DISCOVERY_LIMIT} "
+                      "source lessons. CJ cannot answer."),
         }[state["verdict"]]
+        if state["verdict"] == "missing" and "scope" in stage:
+            reply = f"There are no active observations of the final result for {name}."
+        if state["verdict"] == "range" and any(p["value"] is None for p in stage.get("pairs", [])):
+            reply = f"A first step for {name} falls outside the next input range of 0 to 999."
+    # Surface the discovered order only when the stage has one explanation.
+    # All values come from the receipt, including the first step.
+    for part in stages:
+        pair = selected_pair(part)
+        if pair:
+            first = events[pair["first"] - 1]["state"]["subject"]
+            second = events[pair["second"] - 1]["state"]["subject"]
+            reply += f' For {part["name"]}, {first}({part["input"]}) gives {pair["intermediate"]}.'
+            if pair["value"] is not None:
+                reply += f' Then {second}({pair["intermediate"]}) gives {pair["value"]}.'
     return dict(question=question, answer=answer, reply=" ".join([*steps, reply]))
 
 
-def question_reply(state):
+def question_reply(state, events):
     if "subject" in state:
-        return numeric_reply(state)
+        return numeric_reply(state, events)
     answer = state["verdict"] if state["answer"] else None
     if answer:
         reply = f"The cube {answer}."
@@ -171,6 +211,12 @@ def question_reply(state):
 
 def plain_reply(result):
     reply = result["reply"]
+    challenge = result.get("challenge")
+    if challenge and engine.DISCOVERY in result["state"]["catalog"]:
+        step = "first step" if challenge.get("kind") == "first" else "final result"
+        a, b = challenge["outputs"]
+        reply += (f' To test the alternatives, observe the {step} of '
+                  f'{challenge["name"]}({challenge["input"]}). The predictions include {a} and {b}.')
     if result.get("freshness") != "stale":
         return reply
     # Plain text omits the structured audit. Surface staleness even if the
@@ -181,6 +227,12 @@ def plain_reply(result):
     if len(original) == len(current) == 2 and original[1]["input"] != current[1]["input"]:
         notice += (f' The input to {current[1]["name"]} changed from {original[1]["input"]}'
                    f' to {current[1]["input"]}.')
+    for old, new in zip(original, current):
+        before, after = selected_pair(old), selected_pair(new)
+        if (before and after and old["input"] == new["input"]
+                and before["intermediate"] != after["intermediate"]):
+            notice += (f' The first step of {new["name"]}({new["input"]}) changed from '
+                       f'{before["intermediate"]} to {after["intermediate"]}.')
     return f"{notice} Now {reply[0].lower()}{reply[1:]}"
 
 
@@ -194,7 +246,7 @@ def read_view(action, view):
         return {name: [events[i - 1]["id"] for i in ids]
                 for name, ids in view.details.items()}
     if action == "ask" and view.number is None:
-        return question_reply(state)
+        return question_reply(state, events)
 
     event = events[view.number - 1]
     if action == "probe":
@@ -215,8 +267,10 @@ def read_view(action, view):
                            for key, ids in audit["support"].items()})
     if action in ("explain", "ask"):
         result.update(explain(events, event, audit["changes"]))
+        if any(engine.DISCOVERY in s["catalog"] for s in (event["state"], state)):
+            result.update(sources=sources(events, event["state"]), current_sources=sources(events, state))
     if action == "ask":
-        result.update(question_reply(state))
+        result.update(question_reply(state, events))
     return result
 
 

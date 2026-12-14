@@ -182,6 +182,50 @@ class ProfileAtomic(unittest.TestCase):
         self.refused("execute", plan, "--op", "late")
         self.assertEqual(self.ok("execute", other, "--op", "other")["state"]["value"], 7)
 
+    def test_interrupted_discovery_retires_a_pending_plan(self):
+        # No report on z changes. A new lesson supplies a competing procedure.
+        def multiplier(name, factor):
+            self.ok("teach", name, "0", "0", "--op", name + "0")
+            self.ok("teach", name, "1", factor, "--op", name + "1")
+            return self.ok("predict", name, "7", "--op", name)["event"]["id"]
+
+        self.ok("learn", multiplier("triple", "3"), "--op", "first")
+        prediction = multiplier("four", "4")
+        self.ok("catalog", "z", "v3", "--op", "search")
+        self.ok("teach", "z", "1", "12", "--op", "one")
+        self.ok("teach", "z", "2", "24", "--op", "two")
+        saved = self.ok("predict", "z", "7", "--op", "saved")["event"]
+        self.assertEqual(saved["state"]["value"], 114)
+        plan = self.ok("plan", saved["id"], "--op", "pending")
+        execute = ("execute", plan["event"]["id"], "--op", "late")
+        learn = ("learn", prediction, "--op", "second", "--at", plan["snapshot"])
+        original = self.path.read_bytes()
+        interrupted = self.invoke(learn, fault="before")
+        self.assertEqual(interrupted.returncode, 71, interrupted.stderr)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(self.ok("status")["plans"], [plan["event"]["id"]])
+        self.refused(*learn, fault="sync")
+        interrupted = self.invoke(learn, fault="after")
+        self.assertEqual(interrupted.returncode, 71, interrupted.stderr)
+        # The writer died before returning a receipt. Even a concurrent
+        # execution must see the new alternatives before a retry completes.
+        before = self.path.read_bytes()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(self.invoke, [execute, learn, execute, learn]))
+        for result in results[::2]:
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b"stale", result.stderr.lower())
+        for result in results[1::2]:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["duplicate"])
+        now = self.ok("ask", saved["id"])
+        self.assertEqual(now["event"], saved)
+        self.assertEqual(now["revision"], plan["revision"] + 1)
+        self.assertEqual(now["state"]["verdict"], "disputed")
+        self.assertEqual(now["state"]["ticks"], 0)
+        self.assertEqual(self.ok("status")["plans"], [])
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_same_value_cannot_disguise_a_redirected_plan(self):
         self.ok("teach", "flat", "0", "7", "--op", "a")
         self.ok("teach", "flat", "1", "7", "--op", "b")

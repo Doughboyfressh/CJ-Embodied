@@ -207,19 +207,20 @@ accelerated backend. Regenerate the figures when compiler sources change.
 ## Phase 1 journal replay
 
 The same four workshop observations can precede one prediction or 252.
-Axiom now indexes evidence changes and catalog switches during replay.
+Axiom indexes evidence changes, catalog switches and eligible lessons during replay.
 Each subsequent question executes the most recent program for each
 subject. Building those versions has an initial cost.
 
-| History | Previous engine (`67d1c02`) | Indexed engine |
-|---|---:|---:|
-| Four observations and one composed prediction | 16,935 steps | 25,282 steps |
-| Four observations and 252 composed predictions | 10,830,768 steps | 3,070,916 steps |
+| History | Original (`67d1c02`) | Indexed (`68eb594`) | With discovery support |
+|---|---:|---:|---:|
+| Four observations and one composed prediction | 16,935 | 25,282 | 29,589 |
+| Four observations and 252 composed predictions | 10,830,768 | 3,070,916 | 3,517,736 |
 
-The five-event case costs 49% more guest steps. The full history uses
-72% fewer. These counts cover one Fabric replay per row, including output
+Even when discovery is off, the larger journal rows and extra checks
+increase the full replay cost by about 15% over `68eb594`. The same
+history still costs about 68% fewer guest steps than on `67d1c02`. These counts cover one Fabric replay per row, including output
 of every receipt. They exclude profile I/O, compilation, native verification
-and process startup. Both versions produced byte-identical receipts on
+and process startup. All three versions produced byte-identical receipts on
 these workloads. To reproduce the comparison in a checkout with history,
 run the following after `./origin.sh build`.
 
@@ -229,6 +230,7 @@ run the following after `./origin.sh build`.
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     git show 67d1c02:cj/axiom.ori | build/originc --fabric > "$work/before.fab"
+    git show 68eb594:cj/axiom.ori | build/originc --fabric > "$work/indexed.fab"
     build/originc --fabric < cj/axiom.ori > "$work/after.fab"
     for n in 1 252; do
         printf '%s\n' 'teach units 0 1' 'teach units 2 5' \
@@ -238,17 +240,24 @@ run the following after `./origin.sh build`.
             echo 'predict cost/units 4' >> "$work/commands"
             i=$((i+1))
         done
-        for version in before after; do
+        for version in before indexed after; do
             echo "Prediction count $n, $version"
             FABRIC_STATS=1 build/fabric "$work/$version.fab" --engine \
                 < "$work/commands" > "$work/$version.out"
         done
+        cmp "$work/before.out" "$work/indexed.out"
         cmp "$work/before.out" "$work/after.out"
     done
 )
 ```
 
-A separate [capacity test](../tests/reasoning_oracle.py) exercises a new
-operation. It renews 63 composed predictions after 126 evidence updates
-with 20 candidates surviving at each stage. Replaying and auditing this
-256-event journal used 25,840,882 of the default 100 million guest steps.
+Two capacity tests replay and audit 256 events under the default
+100 million guest steps. Both renew saved predictions after many updates.
+
+| Test | Predictions renewed | Updates | Candidates per stage | Guest steps |
+|---|---:|---:|---:|---:|
+| [Two curve stages](../tests/reasoning_oracle.py) | 63 | 126 | 20 | 29,791,630 |
+| [Two discovery stages](../tests/discovery_oracle.py) | 46 | 144 | 32 | 45,719,733 |
+
+These measurements describe the specified histories. Other combinations
+of evidence, omissions and queries can cost more.

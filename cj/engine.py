@@ -16,9 +16,13 @@ _BUILD = _ROOT / "build"
 
 _V1 = ["red-v1", "round-v1", "light-v1", "density-v1"]
 _CATALOGS = {"v1": _V1, "v2": _V1 + ["light-red-v1"]}
-NUMERIC_CATALOGS = frozenset((
-    "affine-v1", "curve-v1", "affine-v1/curve-v1", "curve-v1/affine-v1", "curve-v1/curve-v1",
-))
+DISCOVERY = "discovery-v1"
+DISCOVERY_LIMIT = 4
+_MODES = {"v1": "affine-v1", "v2": "curve-v1", "v3": DISCOVERY}
+NUMERIC_CATALOGS = frozenset(_MODES.values()) | frozenset(
+    f"{outer}/{inner}" for outer in _MODES.values() for inner in _MODES.values()
+    if outer != "affine-v1" or inner != "affine-v1"
+)
 
 
 def _execute(argv: list, data: bytes = b"") -> bytes:
@@ -104,14 +108,35 @@ def numeric_modes(catalog: str, names: list[str]) -> list[str]:
     return modes
 
 
-def _stage(encoded: str, expected: str, curved: bool) -> dict:
-    name, argument, pairs = encoded.split(":")
+def _pairs(encoded: str, scope: list[int]) -> list[dict]:
+    # The recipe names lesson IDs in execution order. An out-of-domain
+    # intermediate has no outer result, even for a constant outer rule.
+    pairs = []
+    previous = (0, 0)
+    for record in encoded.split("/") if encoded else []:
+        a, b, mid, end = record.split(",")
+        first, second = _number(a, 256, 1), _number(b, 256, 1)
+        if (first not in scope or second not in scope or first == second
+                or (first, second) <= previous):
+            raise ValueError("Invalid discovery lesson pair")
+        previous = first, second
+        intermediate = _number(mid, 1016991, -1006992)
+        if bool(end) != (0 <= intermediate <= 999):
+            raise ValueError("Invalid discovery intermediate")
+        value = _number(end, 1016991, -1006992) if end else None
+        pairs.append(dict(first=first, second=second, intermediate=intermediate, value=value))
+    return pairs
+
+
+def _stage(encoded: str, expected: str, mode: str, generation: int) -> dict:
+    name, argument, direct, *extension = encoded.split(":")
+    curved = mode != "affine-v1"
     if name != expected:
         raise ValueError("Unexpected numeric stage")
     rules = []
     # Tags encode 10 * square + slope, ordered by the catalog.
     minimum = 0
-    for pair in pairs.split("/") if pairs else []:
+    for pair in direct.split("/") if direct else []:
         token, intercept = pair.split(",")
         tag = _number(token, 19 if curved else 9, minimum)
         minimum = tag + 1
@@ -120,37 +145,64 @@ def _stage(encoded: str, expected: str, curved: bool) -> dict:
         if tag >= 10:
             rule["square"] = 1
         rules.append(rule)
-    return dict(name=name, input=_number(argument, 999), rules=rules)
+    stage = dict(name=name, input=_number(argument, 999), rules=rules)
+    if mode == DISCOVERY:
+        sources, recipes = extension
+        scope = _event_ids(sources, generation)
+        if len(scope) > DISCOVERY_LIMIT + 1 or (len(scope) > DISCOVERY_LIMIT and (rules or recipes)):
+            raise ValueError("Invalid discovery search limit")
+        stage.update(scope=scope, pairs=_pairs(recipes, scope))
+    elif extension:
+        raise ValueError("Unexpected discovery data")
+    return stage
 
 
-def _numeric(catalog: str, verdict: str, subject: str, argument: str, value: str, encoded: str) -> dict:
+def _count(stage: dict) -> int:
+    return len(stage["rules"]) + len(stage.get("pairs", ()))
+
+
+def _numeric(catalog: str, verdict: str, subject: str, argument: str, value: str, encoded: str,
+             generation: int) -> dict:
     # Validate the wire shape. Origin alone fits rules and evaluates them.
     names = subjects(subject)
     modes = numeric_modes(catalog, names)
     parts = encoded.split(";")
-    if (verdict not in ("value", "disputed", "missing", "conflict", "range")
+    if (verdict not in ("value", "disputed", "missing", "conflict", "range", "limit")
             or (verdict == "value") != bool(value) or len(parts) > len(names)
-            or (value and len(parts) != len(names))
-            or (verdict == "range" and (len(names) != 2 or len(parts) != 1))):
+            or (value and len(parts) != len(names))):
         raise ValueError("Invalid numeric verdict or stage count")
-    stages = [_stage(part, name, mode == "curve-v1")
+    stages = [_stage(part, name, mode, generation)
               for part, name, mode in zip(parts, reversed(names), reversed(modes))]
     x = _number(argument, 999)
-    empty = not stages[-1]["rules"]
-    if (stages[0]["input"] != x or any(not stage["rules"] for stage in stages[:-1])
-            or empty != (verdict in ("missing", "conflict"))):
+    low, high = (-8991, 18990) if modes[0] == "affine-v1" else (-1006992, 1016991)
+    if stages[0]["input"] != x or any(not _count(stage) for stage in stages[:-1]):
         raise ValueError("Invalid numeric stage data")
-    low, high = (-1006992, 1016991) if modes[0] == "curve-v1" else (-8991, 18990)
-    return dict(subject=subject, input=x, stages=stages,
-                value=_number(value, high, low) if value else None)
+    last = stages[-1]
+    limited = len(last.get("scope", [])) == DISCOVERY_LIMIT + 1
+    bad_mid = any(pair["value"] is None for pair in last.get("pairs", []))
+    if (limited != (verdict == "limit")
+            or (not _count(last)) != (verdict in ("missing", "conflict", "limit"))
+            or (bad_mid and verdict != "range")
+            or (verdict == "range" and not bad_mid and len(stages) == len(names))
+            or (verdict == "disputed" and _count(last) < 2)):
+        raise ValueError("Inconsistent numeric alternatives")
+    # A surviving composition must agree with the recorded output of an
+    # answered stage. Check the receipt itself, without evaluating any rule.
+    if len(stages) > 1 and any(pair["value"] != last["input"] for pair in stages[0].get("pairs", [])):
+        raise ValueError("Invalid discovery stage binding")
+    result = _number(value, high, low) if value else None
+    if value and any(pair["value"] != result for pair in last.get("pairs", [])):
+        raise ValueError("Invalid discovery result")
+    return dict(subject=subject, input=x, stages=stages, value=result)
 
 
 def _proof(line: str, revision: int) -> dict:
     fields = line.split("|")
     catalog, generation, epoch, verdict = fields[:4]
+    generation = _number(generation, revision)
     if catalog in NUMERIC_CATALOGS:
         subject, argument, value, active, answer, act, learn, ticks, score, stages = fields[4:]
-        data = _numeric(catalog, verdict, subject, argument, value, stages)
+        data = _numeric(catalog, verdict, subject, argument, value, stages, generation)
         if bool(value) != (answer == "1"):
             raise ValueError("Inconsistent answer and numeric value")
     else:
@@ -159,9 +211,16 @@ def _proof(line: str, revision: int) -> dict:
         rules, floating, active, answer, act, learn, ticks, score = fields[4:]
         rules = _subset(rules, _CATALOGS[catalog])
         data = dict(rules=rules, floating=_subset(floating, rules))
-    if act != answer or (learn == "1" and answer != "1"):
+    if DISCOVERY in catalog:
+        # Point agreement across several recipes never identifies a
+        # procedure. Ordinary stages retain their original action policy.
+        unique = all(_count(stage) == 1 for stage in data["stages"])
+        definite = all(_count(stage) == 1 for stage in data["stages"] if "scope" in stage)
+        if ((act == "1") != (answer == "1" and definite)
+                or (learn == "1") != (answer == "1" and unique)):
+            raise ValueError("Inconsistent discovery permissions")
+    elif act != answer or (learn == "1" and answer != "1"):
         raise ValueError("Inconsistent permission fields")
-    generation = _number(generation, revision)
     ticks = _number(ticks, revision)
     return {
         "catalog": catalog,
@@ -200,13 +259,19 @@ def _view(line: str, number: int, commands: list[str]) -> dict:
 def _challenge(field: str, current: dict) -> Optional[dict]:
     if not field:
         return None
-    name, x, first, second = field.split(":")
-    outputs = [_number(first, 9999), _number(second, 9999)]
-    if (outputs[0] == outputs[1] or not any(
-            stage["name"] == name and len(stage["rules"]) > 1
-            for stage in current.get("stages", []))):
+    name, x, first, second, *kind = field.split(":")
+    if kind and kind != ["first"]:
+        raise ValueError("Invalid challenge kind")
+    limit = 999 if kind else 9999
+    outputs = [_number(first, limit), _number(second, limit)]
+    stage = next((s for s in current.get("stages", []) if s["name"] == name), None)
+    if (outputs[0] == outputs[1] or not stage or _count(stage) < 2
+            or (kind and len(stage.get("pairs", [])) < 2)):
         raise ValueError("Invalid challenge for current stages")
-    return dict(name=name, input=_number(x, 999), outputs=outputs)
+    result = dict(name=name, input=_number(x, 999), outputs=outputs)
+    if kind:
+        result["kind"] = "first"
+    return result
 
 
 def _check_continuity(original: dict, current: dict, lesson: bool = False) -> None:
@@ -218,6 +283,12 @@ def _check_continuity(original: dict, current: dict, lesson: bool = False) -> No
 
     if not original["answer"] or not current["answer"] or point(original) != point(current):
         raise ValueError("Inconsistent answer continuity")
+    for old, new in zip(original.get("stages", []), current.get("stages", [])):
+        if old.get("scope") != new.get("scope"):
+            raise ValueError("Inconsistent discovery scope continuity")
+        if old.get("pairs") and _count(old) == 1:
+            if _count(new) != 1 or new["pairs"] != old["pairs"]:
+                raise ValueError("Inconsistent discovery recipe continuity")
     if lesson and any(original.get(key) != current.get(key) for key in ("rules", "stages")):
         raise ValueError("Inconsistent lesson continuity")
 
@@ -257,10 +328,34 @@ def _target(proof: dict) -> str:
     return "cube"
 
 
-def _check_targets(commands: list[str], proofs: list[dict], request: Optional[str]) -> None:
+def _check_scope(proof: dict, lessons: dict) -> None:
+    for stage in proof.get("stages", []):
+        if "scope" in stage and stage["scope"] != list(lessons.values())[:DISCOVERY_LIMIT + 1]:
+            raise ValueError("Wrong lesson references in discovery stage")
+
+
+def _check_use(op: str, command: str, source: dict, current: dict) -> None:
+    # A successful replay must point back to a receipt that actually
+    # granted the requested use under the same evidence revision.
+    kinds = {"execute": ("plan",), "apply": ("learn",)}.get(op, ("predict", "apply", "renew"))
+    gate = "learn" if op in ("learn", "apply") else "act"
+    if command.partition(" ")[0] not in kinds or not source[gate]:
+        raise ValueError("Invalid source permission")
+    if any(source[key] != current[key] for key in ("generation", "epoch", "catalog")):
+        raise ValueError("Stale source receipt")
+    # An application may legitimately encounter an out-of-range stage
+    # at a new input. Other uses cannot change the bound decision.
+    if op != "apply" and dict(source, ticks=current["ticks"], score=current["score"]) != current:
+        raise ValueError("Changed source decision")
+
+
+def _check_targets(commands: list[str], proofs: list[dict], request: Optional[str]) -> dict:
     # Check the identity of each receipt against its request. A valid proof
     # from another question or catalog cannot be substituted for this one.
     versions = {"cube": "v1"}
+    # Keep just the first live scalar lesson reference per subject, in
+    # journal order. Receipts may never substitute a duplicate or retired ID.
+    lessons = {}
     targets = []
 
     def check(target: str) -> None:
@@ -275,22 +370,33 @@ def _check_targets(commands: list[str], proofs: list[dict], request: Optional[st
             expected = [versions.get(name, "affine-v1") for name in names]
             if numeric_modes(proof["catalog"], names) != expected:
                 raise ValueError("Wrong numeric catalog in proof")
+            _check_scope(proof, lessons)
         targets.append(target)
 
     check("cube")
     for command in commands:
         op, *words = command.split(" ")
-        if op in ("teach", "predict") and words:
+        if op in ("teach", "trace", "predict") and words:
+            if op == "trace" and versions.get(words[0]) != DISCOVERY:
+                raise ValueError("Expected a discovery trace")
             target = " ".join(words[:2])
         elif op == "catalog" and len(words) == 2:
             target = f"{words[0]} 0"
-            versions[words[0]] = "curve-v1" if words[1] == "v2" else "affine-v1"
+            if words[1] not in _MODES:
+                raise ValueError("Unknown numeric catalog version")
+            versions[words[0]] = _MODES[words[1]]
         elif op == "catalog" and len(words) == 1:
             target = "cube"
             versions["cube"] = words[0]
         elif op in ("withdraw", "correct", "learn", "apply", "plan", "act", "execute", "renew") and words:
             source = _number(words[0], len(targets) - 1, 1)
             target = targets[source]
+            if op in ("learn", "apply", "plan", "act", "execute"):
+                _check_use(op, commands[source - 1], proofs[source], proofs[len(targets)])
+            if op == "learn":
+                name = target.partition(" ")[0]
+                if name != "cube" and "/" not in name and versions.get(name) != DISCOVERY:
+                    lessons.setdefault(name, len(targets))
             if op == "renew":
                 # Only the answer carries over. A renewed prediction may
                 # now have a different lesson or no unique lesson at all.
@@ -299,18 +405,35 @@ def _check_targets(commands: list[str], proofs: list[dict], request: Optional[st
                 target = target.partition(" ")[0] + " " + words[1]
         else:
             target = "cube"
+        if op == "recover":
+            lessons.clear()
+        elif op in ("teach", "trace", "correct", "withdraw", "catalog"):
+            lessons.pop(target.partition(" ")[0], None)
         check(target)
     if request is not None:
         check(targets[int(request[1:])] if request.startswith("@") else request)
+    return lessons
 
 
-def _probe(line: str, revision: int, current: dict, omitted: int) -> dict:
+def _probe(line: str, revision: int, proofs: list[dict], omitted: int, lessons: dict) -> dict:
+    current = proofs[-1]
     without = _proof(line, revision)
+    # An indirect report must belong to a lesson in an attempted stage.
+    # Its original lesson receipt establishes the report's identity.
+    name = proofs[omitted].get("subject")
+    source = lessons.get(name)
+    if omitted not in current["active"] and not (
+            source and omitted in proofs[source]["active"]
+            and any(source in stage.get("scope", []) for stage in current.get("stages", []))):
+        raise ValueError("Unrelated evidence probe")
     unchanged = ("catalog", "generation", "epoch", "ticks", "score")
-    if (_target(without) != _target(current) or omitted not in current["active"]
+    if (_target(without) != _target(current)
             or without["active"] != [n for n in current["active"] if n != omitted]
             or any(without[key] != current[key] for key in unchanged)):
         raise ValueError("Inconsistent evidence probe")
+    # Omitting a source report retires its saved lesson in every stage of
+    # this branch. Keep the full index so the next eligible ID can enter.
+    _check_scope(without, {key: ref for key, ref in lessons.items() if key != name})
     return without
 
 
@@ -378,15 +501,18 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
     audit_row = lines.pop() if audit else None
     trailer = lines.pop() if detail else None
     proofs = [_proof(line, min(index, len(commands))) for index, line in enumerate(lines)]
-    _check_targets(commands, proofs, request)
+    lessons = _check_targets(commands, proofs, request)
     if view is not None:
         details = _view(trailer, view, commands)
+        if view and details["usable"] != (details["freshness"] == "current" and proofs[view]["act"]):
+            raise ValueError("Inconsistent prediction authority")
         if audit:
             details.update(_audit(audit_row, details, view, proofs[view], proofs[-1]))
         proofs.append(details)
     if probe is not None:
-        proofs.append(_probe(trailer, len(commands), proofs[-1], probe[1]))
+        proofs.append(_probe(trailer, len(commands), proofs, probe[1], lessons))
     if preview is not None:
+        _check_use("preview", commands[preview - 1], proofs[preview], proofs[-1])
         projected = _proof(trailer, len(commands) + 1)
         if projected != dict(proofs[-1], ticks=proofs[-1]["ticks"] + 1):
             raise ValueError("Inconsistent action preview")

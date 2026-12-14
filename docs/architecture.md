@@ -1,48 +1,66 @@
 # CJ Universe architecture
 
-**Phase 1** gives the [stream experiment](../examples/README.md#cj-at-the-stream)
-and [named calculations](memory.md#combine-two-named-rules) one decision
-program and one persistent profile. The [example path](../examples/stream.ori)
-links directly to [Axiom](../cj/axiom.ori). Standalone runs use an in-memory
+**Phase 1** gives the [stream experiment](../examples/README.md#cj-at-the-stream),
+[named calculations](memory.md#combine-two-named-rules) and
+[discovery](discovery.md) one decision program and one persistent profile.
+The [example path](../examples/stream.ori) links directly to [Axiom](../cj/axiom.ori). Standalone runs use an in-memory
 journal. The profile command runs the same source on [Fabric](fabric.md)
 and natively. The two executions must agree byte for byte.
 
 ## What is unified today
 
 1. The [command line](../cj/cli.py) translates a fixed question form or a structured command into a request. The [profile store](../cj/store.py) checks the profile ID, event IDs and operation key under a lock.
-2. Origin replays events in order. The same update function narrows the surviving stream rules or numeric formulas for one subject. A composed question evaluates the inner calculation first. The outer calculation can use the intermediate answer only when the inner step supports it.
-3. Every question uses the same decision header with its verdict, result and whether a unique explanation survives. Origin checks the intended use against this decision. Answering one question needs agreement at that input. Generalization needs a unique rule at each step. Acting on a saved prediction also requires current evidence.
+2. Origin replays events in order. The same update function narrows the surviving stream rules, numeric formulas or ordered procedures for one subject. A composed question evaluates the inner calculation first. The outer calculation can use the intermediate answer only when the inner step supports it.
+3. Every question uses the same decision header with its verdict, result and whether a unique explanation survives. Origin checks the intended use against this decision. Answering one question needs agreement at that input. Generalization needs a unique rule at each step. Acting on a saved prediction also requires current evidence and a unique explanation at each discovery stage.
 4. The [runner](../cj/engine.py) checks the output against the requested subjects and inputs. The store verifies every previous receipt and publishes at most one new record. A retry returns the original receipt alongside current evidence for its question. The most recent event may concern something else.
 
 ### Reasoning over the journal
 
 An observation belongs to one subject. In memory, its journal row has room
 for an executable version of that subject’s rules. A stream rule has an ID.
-A numeric rule has a tag and an intercept. The tag encodes the slope and
-whether the formula includes `x*x`. Axiom stores every surviving alternative
+A numeric candidate occupies two integers. For a direct formula these
+encode its shape, slope and intercept. For a procedure they are the
+negated first lesson ID and the second lesson ID. Axiom runs both kinds
+of candidate from the same list and records every surviving alternative
 in the receipt, including alternatives that disagree.
 
-A new observation filters the preceding version. A withdrawal, correction
-or change of catalog can restore a rejected candidate, so Axiom rebuilds
-that subject from active observations. A correction retires the previous
+Each saved primitive lesson captures its authorized formula. An index
+tracks the earliest current lesson for each distinct numeric name. Its
+revision and the revision of the target observations together identify a
+discovery model. A saved discovery or a composed lesson can be applied,
+but cannot reenter that index. This keeps the search acyclic.
+
+A discovery starts from the first active final measurement. It tests all
+20 direct formulas and both orders of each pair of eligible lessons.
+The first four distinct names permit up to 12 pairs. A fifth signals an
+incomplete search and blocks a decision. A first-step measurement filters
+the same list, excluding direct formulas and procedures whose intermediate
+result disagrees. Traces can arrive before the first final measurement.
+
+A new observation filters the preceding version. Withdrawing or correcting a
+report can restore a candidate, as can changing a catalog or the eligible
+lessons. Axiom rebuilds that subject from active observations. A correction retires the previous
 observation and supplies its replacement in the same event. A probe runs
-the same calculation with one observation left out. Its result never
-enters the journal.
+the same calculation with one observation left out. This removes any
+dependent source lesson from every stage of the hypothetical search.
+Its result never enters the journal.
 
 When CJ recalls a prediction, Axiom looks up the versions in force when
 it was made. It then examines each relevant change in order. As long as
 the preceding steps still yield their original results, only the changed
-step needs to be checked. A change in an intermediate result breaks
-continuity even if the final answer stays the same. The first loss is
-permanent for that prediction. A switch of either relevant catalog or
-a recovery also breaks continuity.
+step needs to be checked. A changed intermediate result or the loss of a previously
+identified ordered pair breaks continuity even if the final answer stays
+the same. Changing a relevant catalog, the set of eligible lessons for a
+discovery or the recovery epoch also breaks continuity. The first loss
+is permanent for that prediction. Historical checks
+use the lesson IDs and retirement dates in effect at the requested revision.
 
 | Question | What the journal must establish |
 |---|---|
 | Can CJ still justify this saved answer? | Every step kept giving the same supported result through every relevant revision. |
 | Has the original lesson held throughout? | Every step kept exactly the same unique rule. |
 | Can the old plan run? | Its source is current and usable and the plan is unspent. |
-| What evidence would suffice today? | A smallest subset of active observations establishes the current answer or current rule under the current catalog. |
+| What evidence would suffice today? | Stream and ordinary numeric stages give a smallest supporting set. Discovery stages retain all target observations and identify the source lessons separately. |
 
 For example, if an extra example confirms the same rule, the answer
 and rule can both survive while the plan expires. An explicit renewal can
@@ -50,7 +68,9 @@ issue a fresh prediction for the same question. It cannot revive an old
 plan, alter the input or restore the authority of a stale lesson. The
 [profile tests](../tests/profile_support.py) check this boundary through
 the command line. The [independent oracle](../tests/reasoning_oracle.py)
-enumerates rival rules and subsets of reports on small cases.
+enumerates rival rules and subsets of reports on small cases. The
+[discovery tests](../tests/discovery_oracle.py) independently enumerate
+ordered pairs and check revisions, omitted evidence and competing tests.
 
 The durable profile contains the commands and their receipts. Each cold
 request rebuilds the in-memory versions and checks every saved receipt.

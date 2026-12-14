@@ -3,7 +3,9 @@
 A profile holds CJ’s observations, predictions and actions. Each prediction
 keeps a record of the evidence CJ used. When a report changes, CJ can show
 what still supports the answer, whether the original rule held throughout
-the change and which actions still have permission to run.
+the change and which actions still have permission to run. With
+[discovery](discovery.md) enabled, a saved lesson can change the answer
+to another question even when its original observations stay the same.
 
 Run the examples from the repository root on Linux with Python 3.9+, a C11
 compiler, a POSIX shell and standard command-line utilities. The first command
@@ -201,7 +203,8 @@ following fields show what happened in between.
 | `permissions.lesson` | Each stage kept its original unique rule through the current revision. |
 | `permissions.act` | The original prediction is usable for an action now. This equals `usable`. |
 | `lost.answer`, `lost.lesson` | First event ID at which support failed, the prediction’s own ID if absent at creation, or `null` if uninterrupted. |
-| `support.answer`, `support.lesson` | A smallest set of active report IDs sufficient for the **current** answer or unique rules under the current catalogs. An empty list means that use is unsupported. |
+| `support.answer`, `support.lesson` | Reports supporting the **current** answer or unique rules. Stream and ordinary numeric stages give a smallest set. Discovery stages include all active target reports for a fixed set of source lessons. An empty list means that use is unsupported. |
+| `sources`, `current_sources` | For discovery, `explain` and saved `ask` show the original and current lessons considered and their evidence IDs, including alternatives that failed. |
 | `challenge` | A suggested numeric test with a `name`, an `input` and two possible `outputs`, or `null` when none is available. |
 
 The reports in `support` can change completely while an answer stays
@@ -211,12 +214,18 @@ prediction has lost `permissions.lesson`.
 Several equally small sets may work. To check whether one
 particular report is necessary, use `probe`. It returns the original
 `event`, the current `state`, the `omitted` ID and the hypothetical state
-in `without`. It leaves the journal, clock, score and permissions unchanged.
+in `without`. You can omit an observation of the named relationship or
+an active observation behind a lesson in the current discovery scope.
+An omitted report disappears from every use, including any lesson it
+supports. The probe leaves the journal, clock, score and permissions unchanged.
 
 For a challenge, CJ checks numeric stages in evaluation order and suggests
 the smallest input at the first stage where two surviving rules predict
-different reportable outputs. The suggestion records no evidence. Use
-`teach` with an observed result to test the rules.
+different reportable outputs. At a discovery stage, every surviving
+procedure must also have a valid first step at that input. If no such
+final measurement separates the candidates, CJ can suggest a first-step
+measurement instead. A suggestion records no evidence. Record the actual
+result with `teach`, or with `trace` when `challenge.kind` is `first`.
 
 ### Append one event
 
@@ -227,11 +236,12 @@ using 1–64 ASCII letters, digits, dots, underscores or hyphens. Add
 | Command | Effect |
 |---|---|
 | `teach NAME X Y` | Record one example of a named relationship mapping input X to output Y. |
+| `trace NAME X Y` | Record the observed first result Y at input X for a `v3` process. Both numbers must be in 0–999. |
 | `observe OBJECT OUTCOME` | Report `floats` or `sinks` for `ball`, `wood`, `marble` or `metal`. The cube is held out. |
-| `correct OBSERVATION RESULT` | Replace one active report in a single event. Supply a new numeric Y for a named example or `floats` or `sinks` for a stream report. |
-| `withdraw OBSERVATION` | Retire one active example or stream report by ID. |
+| `correct OBSERVATION RESULT` | Replace one active report in a single event. Supply a new numeric Y for a named example or trace or `floats` or `sinks` for a stream report. |
+| `withdraw OBSERVATION` | Retire one active example, trace or stream report by ID. |
 | `catalog VERSION` | Switch the cube between rule sets `v1` and `v2`. |
-| `catalog NAME VERSION` | Switch one numeric relationship between `v1` and `v2`. |
+| `catalog NAME VERSION` | Choose `v1`, `v2` or `v3` for one numeric name. Withdraw active traces before leaving `v3`. |
 | `recover` | Start a new epoch. Retain the history and invalidate all earlier decisions. |
 | `predict [NAME X]` | Save a numeric or composed verdict, even if withheld. Omit both arguments for the cube. |
 | `renew PREDICTION` | Save a new prediction for the same question and input when `permissions.answer` remains true. |
@@ -260,6 +270,19 @@ families, `m` is an integer from 0 to 9. The first active example fixes
 an intercept for each candidate. CJ keeps only rules that match every
 active example for that name. A curved rule includes `"square": 1`.
 
+With `v3` (`discovery-v1`), CJ tests the same direct formulas alongside
+ordered pairs of saved lessons. Each step must come from a different
+current, single-name `v1` or `v2` lesson. One representative per name
+counts, in order of saving. A fifth name causes `limit` and withholds
+the answer. No discovered procedure can supply a step in another search.
+
+Each discovery stage lists the lesson IDs in `scope` and surviving
+procedures in `pairs`. Each pair records `first`, `second`, `intermediate`
+and `value`. If the intermediate falls outside 0–999, the final value
+is `null`. A trace rules out direct formulas and requires the first step
+to match. A final observation is still required. Use a profile whose
+relationships can sensibly be combined. CJ cannot check units.
+
 For a composition, `state.catalog` lists the outer and inner catalogs in
 that order, for example `affine-v1/curve-v1` for `cost/area` when only
 `area` uses `v2`. Two default catalogs share the label `affine-v1`.
@@ -274,11 +297,14 @@ disagrees on the cube. `rules` lists survivors and `floating` lists those
 predicting that the cube floats.
 
 **Shared checks.** Agreement at one input permits an answer. A fresh
-prediction of that answer permits an action. Several rules can agree at
-that input and leave the lesson unresolved.
+prediction of that answer permits an action only if every discovery
+stage has a unique explanation. Learning requires a unique explanation
+at every stage. Several rules can agree at one input and leave the lesson
+unresolved.
 CJ withholds an answer when a named step has no examples (`missing`), no rule fits
 (`conflict`), predictions disagree (`disputed`) or an intermediate result
-exceeds the next input’s bounds (`range`).
+exceeds the next input’s bounds (`range`). An incomplete discovery search
+also withholds the answer (`limit`).
 
 Each question’s `generation` tracks the latest relevant change. Adding,
 correcting or withdrawing a report makes previous predictions using that
@@ -287,10 +313,12 @@ Earlier plans and lessons tied to those predictions stay stale.
 
 Renewal checks the entire interval since the prediction. A change to an
 intermediate value breaks continuity even if the final value is unchanged.
-A relevant catalog switch always breaks continuity. Recovery does the same
-for all topics. Switching back or restoring lost evidence cannot restore
-permission. If CJ originally withheld the answer or lost it even briefly,
-use `predict` to evaluate it anew.
+A previously identified procedure must retain the same two lessons in
+the same order. Changing the set of eligible lessons breaks continuity
+for every question that uses discovery, including compositions. A relevant
+catalog switch also breaks continuity. Recovery does the same for all topics.
+Switching back or restoring lost evidence cannot restore permission.
+If CJ originally withheld the answer or lost it even briefly, use `predict` to evaluate it anew.
 
 `renew` leaves the old prediction and any plans or lessons untouched.
 The new prediction gets its own permissions based on current evidence.
@@ -299,7 +327,7 @@ stage, save a new lesson. `explain` follows the renewal through `lineage`.
 
 Each action advances the shared clock by one tick. A numeric action records
 the computed value. A matching cube prediction adds one point to the score.
-Evidence comes from `teach`, `observe` and their active corrections.
+Evidence comes from `teach`, `trace`, `observe` and their active corrections.
 
 ## Where the work happens
 
@@ -313,8 +341,9 @@ During replay, each event row has space in memory for a snapshot of the
 rules for the relation it changed. Axiom builds that snapshot on first
 use. The first numeric example establishes candidate rules. Each additional
 observation filters the previous snapshot, keeping the rules that match the
-new report. Corrections, withdrawals and catalog switches can bring rules
-back, so Axiom rebuilds the affected model from active evidence. A probe
+new report. Corrections, withdrawals, catalog switches and changes to
+eligible lessons can bring rules back, so Axiom rebuilds the affected
+model from active evidence. A probe
 builds a temporary model with the selected report omitted.
 
 To answer a question at a given revision, Axiom looks up the latest

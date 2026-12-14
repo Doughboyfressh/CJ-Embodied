@@ -19,12 +19,13 @@ from . import engine
 MAX_EVENTS = 256
 MAX_BYTES = 1 << 20
 OP_ID = re.compile(r"[a-zA-Z0-9._-]{1,64}")
+_INPUT = re.compile(r"0|[1-9][0-9]{0,2}")
 _OUTPUT = re.compile(r"0|[1-9][0-9]{0,3}")
 
 # Arity is part of the public interface. Never pass a raw CLI string to Origin.
 READS = {"status": 0, "history": 0, "topics": 0, "ask": 0,
          "recall": 1, "explain": 1, "simulate": 1, "probe": 2}
-WRITES = {"observe": 2, "teach": 3, "withdraw": 1, "correct": 2,
+WRITES = {"observe": 2, "teach": 3, "trace": 3, "withdraw": 1, "correct": 2,
           "predict": 0, "renew": 1, "catalog": 1, "recover": 0,
           "plan": 1, "act": 1, "learn": 1, "apply": 1, "execute": 1}
 COMMANDS = {"init": 0, **READS, **WRITES}
@@ -40,6 +41,9 @@ _STREAM = {**_COMMON, "rules": list, "floating": list}
 _NUMERIC = {**_COMMON, "subject": str, "input": int, "value": int, "stages": list}
 _WITHHELD = {**_NUMERIC, "value": type(None)}
 _STAGE = {"name": str, "input": int, "rules": list}
+_DISCOVERY = {**_STAGE, "scope": list, "pairs": list}
+_PAIR = {"first": int, "second": int, "intermediate": int, "value": int}
+_OUT_OF_RANGE = {**_PAIR, "value": type(None)}
 _RULE = {"slope": int, "intercept": int}
 _CURVE = {**_RULE, "square": int}
 
@@ -47,6 +51,30 @@ _CURVE = {**_RULE, "square": int}
 def _shape(record, fields):
     # Python considers False == 0. Check exact types before comparing with replay.
     return type(record) is dict and {k: type(v) for k, v in record.items()} == fields
+
+
+def _valid_stage(stage, mode):
+    # A discovery receipt keeps lesson references and attempted intermediate
+    # values. Origin will verify their meaning on replay, including any
+    # candidate that failed to produce a legal input to the second lesson.
+    if mode == engine.DISCOVERY:
+        if not _shape(stage, _DISCOVERY) or not all(type(n) is int for n in stage["scope"]):
+            return False
+        count = len(stage["scope"])
+        if count > engine.DISCOVERY_LIMIT:
+            return count == engine.DISCOVERY_LIMIT + 1 and not stage["rules"] and not stage["pairs"]
+        if len(stage["pairs"]) > count * (count - 1):
+            return False
+        for pair in stage["pairs"]:
+            if not (_shape(pair, _PAIR) or _shape(pair, _OUT_OF_RANGE)):
+                return False
+    elif not _shape(stage, _STAGE):
+        return False
+    curves = mode in ("curve-v1", engine.DISCOVERY)
+    if len(stage["rules"]) > (20 if curves else 10):
+        return False
+    return all(_shape(rule, _RULE) or (curves and _shape(rule, _CURVE) and rule["square"] == 1)
+               for rule in stage["rules"])
 
 
 def _valid_proof(state):
@@ -63,15 +91,8 @@ def _valid_proof(state):
             return False
         if not 1 <= len(state["stages"]) <= len(modes):
             return False
-        for stage, mode in zip(state["stages"], reversed(modes)):
-            curves = mode == "curve-v1"
-            if not _shape(stage, _STAGE) or len(stage["rules"]) > (20 if curves else 10):
-                return False
-            for rule in stage["rules"]:
-                if _shape(rule, _RULE):
-                    continue
-                if not curves or not _shape(rule, _CURVE) or rule["square"] != 1:
-                    return False
+        if not all(_valid_stage(stage, mode) for stage, mode in zip(state["stages"], reversed(modes))):
+            return False
     elif (not _shape(state, _STREAM) or state["catalog"] not in ("v1", "v2")
           or any(type(r) is not str for k in ("rules", "floating") for r in state[k])):
         return False
@@ -205,7 +226,7 @@ def _reference(value: str, profile: str, events: list) -> int:
 
 
 def _input(text: str) -> str:
-    if not re.fullmatch(r"0|[1-9][0-9]{0,2}", text):
+    if not _INPUT.fullmatch(text):
         raise ValueError("expected an input from 0 to 999 without leading zeros")
     return text
 
@@ -216,11 +237,13 @@ def _question(subject: str, x: str) -> str:
 
 
 def _canonical(action, args, profile, events):
-    if action == "teach":
+    if action in ("teach", "trace"):
         name, x, y = args
-        if "/" in name or not _OUTPUT.fullmatch(y):
+        if action == "trace" and ("/" in name or not _INPUT.fullmatch(y)):
+            raise ValueError("expected a single name, input and first-step result from 0 to 999")
+        if action == "teach" and ("/" in name or not _OUTPUT.fullmatch(y)):
             raise ValueError("expected a single name, input and result from 0 to 9999")
-        return f"teach {_question(name, x)} {y}"
+        return f"{action} {_question(name, x)} {y}"
     if action == "predict" and args:
         return "predict " + _question(*args)
     if action == "observe":

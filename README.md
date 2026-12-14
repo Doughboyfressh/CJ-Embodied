@@ -6,7 +6,7 @@
 
 *Terra, as we imagine it. All eight illustrations in this guide are generated concept art. The runnable project begins with the language underneath this world.*
 
-[Start here](#run-origin) · [Teach CJ](#teach-cj-two-rules) · [Stream experiment](#cj-at-the-stream) · [What survives a correction?](#what-survives-a-correction) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
+[Start here](#run-origin) · [Teach CJ](#teach-cj-two-rules) · [Discover a procedure](#discover-a-procedure) · [Stream experiment](#cj-at-the-stream) · [What survives a correction?](#what-survives-a-correction) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
 
 ## Where we are
 
@@ -19,7 +19,7 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
 | **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can explain which observations support an answer, test what happens without one, and identify when he lost the evidence for a rule. |
+| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. A [saved lesson](docs/discovery.md) can become a competing explanation for an earlier prediction. CJ can propose a test, explain the change and block a plan that depended on the old answer. |
 | **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
@@ -94,9 +94,24 @@ Suppose CJ learns that one unit costs 3 credits and four cost 12. He can predict
 Use [the squares example](docs/memory.md#keep-an-answer-after-losing-the-rule) to try this with a harder question. With `catalog area v2`, CJ considers both straight lines and curves. The observations `area(0) = 0` and `area(1) = 1` fit both `x` and `x*x`. CJ suggests measuring at 2, where the two rules predict 2 and 4. The suggestion stays hypothetical until someone supplies an observation.
 
 - `ask "What about PROFILE:N?"` follows the saved prediction back to its original question and answers it using current evidence.
-- `explain PROFILE:N` identifies a smallest set of reports supporting the current answer and rule. It also shows when the original prediction first lost each kind of support.
+- `explain PROFILE:N` shows which reports support the current answer and rule, and when the original prediction first lost each kind of support.
 - `probe PROFILE:N PROFILE:M` evaluates that question without report M and leaves the profile unchanged.
 - `renew PROFILE:N --op KEY` issues a new prediction only if the answer held through every relevant change, including intermediate calculations. The old plans stay stale.
+
+## Discover a procedure
+
+**Can learning something new make CJ less certain about an old answer?** In the [discovery walkthrough](docs/discovery.md), CJ has already learned to triple a number. With `catalog z v3`, he searches for an explanation of two observations, `z(1) = 12` and `z(2) = 24`. Nobody tells him which lessons to combine.
+
+| What changes | What CJ can say about z(7) | What happens to the plan |
+|---|---|---|
+| Only one formula fits, `x*x + 9*x + 2`. | **114** | CJ can make a plan. |
+| CJ learns to multiply by four. Both orders of the two lessons fit the original observations. | **114 or 84** | The old plan expires. CJ suggests measuring z(0). |
+| A measurement gives `z(0) = 0`. The formula predicted 2. | **84**, with two possible orders | CJ can answer. He needs the order before he can act. |
+| A first-step observation, `trace z 1 3`, shows that tripling came first. | **7 → 21 → 84** | A fresh prediction can authorize a new plan or lesson. |
+
+The original prediction stays in memory with its evidence. Omit a measurement behind a source lesson with `probe` and CJ can show how his answer would change. In a [second test](docs/discovery.md#predict-an-unseen-result), he discovers which operation to run first, predicts **49** at a new input and reuses the procedure to predict **81** at another.
+
+Discovery is opt-in for each numeric name. It tests up to 20 formulas and 12 ordered pairs of saved lessons. A fifth eligible name stops the search with `limit`. Existing profiles keep their original rules until you choose `v3`.
 
 ## CJ at the stream
 
@@ -142,7 +157,7 @@ The first reply says the cube floats. Catalog v2 adds a rule that only light red
 
 The [memory guide](docs/memory.md) shows how to follow the evidence, apply a saved lesson, preview an action and execute a plan once. The stream task uses four observable objects and scores trials against a fictional fixture. A numeric action records the calculated value without using it as new evidence.
 
-The stream experiment chooses the test order from a hand-written catalog and fictional observations. Numeric questions derive candidate formulas within two predefined families. Inventing new families, choosing measurements through the body and handling noisy observations remain research goals.
+The stream experiment chooses the test order from a hand-written catalog and fictional observations. Numeric questions use two predefined formula families and can also search pairs of saved lessons. Inventing new families, choosing measurements through the body and handling noisy observations remain research goals.
 
 ![Inside a thought, a memory of the ball and a new observation of the cube branch into two predictions](docs/vision/thought.png)
 
@@ -207,7 +222,7 @@ Over time, Continuum would provide working, episodic, semantic, procedural, caus
 3. **Stage** a proposed change privately and check its cost and preconditions.
 4. **Commit** once after rechecking the dependencies. Record the consequences for the next decision.
 
-Each request still verifies the complete profile. Within that replay, Origin reuses unchanged programs and checks the affected step of a calculation when a report changes. A relevant catalog change or a recovery ends continuity even when a prediction happens to match again. The [replay measurements](docs/fabric.md#phase-1-journal-replay) show the cost for short and full histories.
+Each request still verifies the complete profile. Within that replay, Origin reuses unchanged programs and checks the affected step of a calculation when a report changes. A relevant change of catalog or eligible lessons, or a recovery, ends continuity even when a prediction happens to match again. The [replay measurements](docs/fabric.md#phase-1-journal-replay) show the cost for short and full histories.
 
 ### Imagination and self-improvement
 
@@ -318,6 +333,7 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] Reject a plan redirected to a different input that happens to produce the same answer. Keep unrelated plans executable after a correction.
 - [x] [Separate support for answers, lessons and actions](tests/profile_support.py). Bind follow-up questions and renewals to the original inputs across restarts.
 - [x] [Compare explanations with exhaustive rule and evidence checks](tests/reasoning_oracle.py). Test probes, restored evidence, mixed catalogs and repeated renewals at full capacity.
+- [x] [Discover ordered procedures](tests/discovery_oracle.py) inside the same decision program. [Check the saved evidence](tests/profile_discovery.py), block plans after new lessons or corrections and reject [invalid receipts](tests/discovery_wire.py).
 - [ ] Stay in Phase 1. Test broader language and skill reuse against the same evidence, including unfamiliar rule families and longer chains of dependencies. Measure the cost of checking larger histories.
 
 ### How to keep the project honest
