@@ -19,18 +19,48 @@ from . import engine
 MAX_EVENTS = 256
 MAX_BYTES = 1 << 20
 OP_ID = re.compile(r"[a-zA-Z0-9._-]{1,64}")
+_OUTPUT = re.compile(r"0|[1-9][0-9]{0,3}")
 
 # Arity is part of the public interface. Never pass a raw CLI string to Origin.
-READS = {"status": 0, "history": 0, "ask": 0, "recall": 1, "explain": 1, "simulate": 1}
-WRITES = {"observe": 2, "withdraw": 1, "predict": 0, "catalog": 1, "recover": 0,
+READS = {"status": 0, "history": 0, "topics": 0, "ask": 0, "recall": 1, "explain": 1, "simulate": 1}
+WRITES = {"observe": 2, "teach": 3, "withdraw": 1, "correct": 2,
+          "predict": 0, "catalog": 1, "recover": 0,
           "plan": 1, "act": 1, "learn": 1, "apply": 1, "execute": 1}
 COMMANDS = {"init": 0, **READS, **WRITES}
+EXTRA_ARITIES = {"ask": 2, "predict": 2, "apply": 2}
 
-_STATE = {
+_COMMON = {
     "catalog": str, "generation": int, "epoch": int, "verdict": str,
-    "rules": list, "floating": list, "active": list, "answer": bool,
+    "active": list, "answer": bool,
     "act": bool, "learn": bool, "ticks": int, "score": int,
 }
+_STREAM = {**_COMMON, "rules": list, "floating": list}
+_AFFINE = {**_COMMON, "subject": str, "input": int, "value": int, "stages": list}
+_WITHHELD = {**_AFFINE, "value": type(None)}
+_STAGE = {"name": str, "input": int, "rules": list}
+_RULE = {"slope": int, "intercept": int}
+
+
+def _shape(record, fields):
+    # Python considers False == 0. Check exact types before comparing with replay.
+    return type(record) is dict and {k: type(v) for k, v in record.items()} == fields
+
+
+def _valid_proof(state):
+    if type(state) is not dict:
+        return False
+    if state.get("catalog") == "affine-v1":
+        fields = _AFFINE if state.get("verdict") == "value" else _WITHHELD
+        if not _shape(state, fields) or not 1 <= len(state["stages"]) <= 2:
+            return False
+        for stage in state["stages"]:
+            if (not _shape(stage, _STAGE) or len(stage["rules"]) > 10
+                    or not all(_shape(rule, _RULE) for rule in stage["rules"])):
+                return False
+    elif (not _shape(state, _STREAM) or state["catalog"] not in ("v1", "v2")
+          or any(type(r) is not str for k in ("rules", "floating") for r in state[k])):
+        return False
+    return all(type(n) is int for n in state["active"])
 
 
 def _validate(doc: dict) -> None:
@@ -54,15 +84,9 @@ def _validate(doc: dict) -> None:
         seen.add(op)
         command = event["command"]
         if (type(command) is not str or len(command) > 32
-                or not re.fullmatch(r"[a-z][a-z0-9]*(?: [a-z0-9]+)?", command)):
+                or not re.fullmatch(r"[a-z]+(?: [a-z0-9/]+){0,3}", command)):
             raise ValueError("Invalid journal command.")
-
-        # Python considers False == 0. Check exact types before comparing with replay.
-        state = event["state"]
-        if (type(state) is not dict or state.keys() != _STATE.keys()
-                or any(type(state[k]) is not t for k, t in _STATE.items())
-                or any(type(n) is not int for n in state["active"])
-                or any(type(r) is not str for k in ("rules", "floating") for r in state[k])):
+        if not _valid_proof(event["state"]):
             raise ValueError("Invalid decision proof.")
 
 
@@ -165,7 +189,25 @@ def _reference(value: str, profile: str, events: list) -> int:
     return int(local)
 
 
+def _input(text: str) -> str:
+    if not re.fullmatch(r"0|[1-9][0-9]{0,2}", text):
+        raise ValueError("expected an input from 0 to 999 without leading zeros")
+    return text
+
+
+def _question(subject: str, x: str) -> str:
+    engine.subjects(subject)
+    return f"{subject} {_input(x)}"
+
+
 def _canonical(action, args, profile, events):
+    if action == "teach":
+        name, x, y = args
+        if "/" in name or not _OUTPUT.fullmatch(y):
+            raise ValueError("expected a single name, input and result from 0 to 9999")
+        return f"teach {_question(name, x)} {y}"
+    if action == "predict" and args:
+        return "predict " + _question(*args)
     if action == "observe":
         obj, outcome = args
         if obj not in ("ball", "wood", "marble", "metal") or outcome not in ("floats", "sinks"):
@@ -177,6 +219,13 @@ def _canonical(action, args, profile, events):
         return "catalog " + args[0]
     if args:
         local = _reference(args[0], profile, events)
+        if action == "correct":
+            replacement = args[1]
+            if replacement not in ("floats", "sinks") and not _OUTPUT.fullmatch(replacement):
+                raise ValueError("expected floats, sinks or a result from 0 to 9999")
+            return f"correct {local} {replacement}"
+        if action == "apply" and len(args) == 2:
+            return f"apply {local} {_input(args[1])}"
         return f"{action} {local}"
     return action
 
@@ -195,7 +244,9 @@ class Snapshot:
 
 def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False) -> Snapshot:
     """The only profile entry point. Callers provide requests, never proofs."""
-    if action not in COMMANDS or len(args) != COMMANDS[action]:
+    if (type(action) is not str or action not in COMMANDS or not isinstance(args, (tuple, list))
+            or len(args) not in (COMMANDS[action], EXTRA_ARITIES.get(action))
+            or any(type(arg) is not str for arg in args)):
         raise ValueError("unknown command or incorrect arguments")
     writing = action in WRITES
     if writing:
@@ -213,16 +264,22 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False)
         commands = [event["command"] for event in events]
         prior = None
         number = None
+        query = None
         if writing:
             command = _canonical(action, args, profile, events)
             prior = next((e for e in events if e["op"] == op), None)
             if prior is not None:
                 if (prior["command"], prior["at"]) != (command, at):
                     raise ValueError("operation ID is already bound to a different request")
+                # A retry returns the original receipt and the current proof
+                # for its target. The latest event might concern another name.
+                query = "@" + prior["id"].split(":")[1]
             else:
                 if at is not None and at != f"{profile}:{len(events)}":
                     raise ValueError("stale or foreign snapshot")
                 commands.append(command)
+        elif action in ("ask", "history", "topics"):
+            query = _question(*args) if args else "cube"
         elif args:
             number = _reference(args[0], profile, events)
 
@@ -234,8 +291,13 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False)
         elif action in ("recall", "explain"):
             view = number
         preview = number if action == "simulate" else None
-        states = engine.run(commands, native=native, preview=preview, view=view)
-        details = states.pop() if preview is not None or view is not None else None
+        states = engine.run(commands, native=native, preview=preview, view=view, query=query)
+        # Initial proof, saved receipts, current proof, then any view or
+        # preview. For a new write the proposed event is the current proof.
+        has_details = preview is not None or view is not None
+        if len(states) != len(events) + 2 + int(has_details):
+            raise ValueError("unexpected number of proofs")
+        details = states.pop() if has_details else None
         for n, event in enumerate(events, 1):
             if event["state"] != states[n]:
                 raise ValueError(f"stored proof differs from replay at event {n}")

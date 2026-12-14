@@ -6,11 +6,11 @@
 
 *Terra, as we imagine it. All eight illustrations in this guide are generated concept art. The runnable project begins with the language underneath this world.*
 
-[Start here](#run-origin) · [First experiment](#cj-at-the-stream) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
+[Start here](#run-origin) · [Teach CJ](#teach-cj-two-rules) · [Stream experiment](#cj-at-the-stream) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
 
 ## Where we are
 
-**CJ is the intelligence. [Origin](docs/origin.md) is his programming language. [Fabric](docs/fabric.md) is the virtual machine that runs Origin programs.** The [Origin compiler](origin/compiler) is itself written in Origin. It can compile its own source. The [stream experiment](examples/stream.ori) uses the same language to decide what CJ can answer, learn or act on.
+**CJ is the intelligence. [Origin](docs/origin.md) is his programming language. [Fabric](docs/fabric.md) is the virtual machine that runs Origin programs.** The [Origin compiler](origin/compiler) is itself written in Origin. It can compile its own source. [Axiom](cj/axiom.ori) uses the same language to decide what CJ can answer, learn or act on.
 
 CJ Universe is an independent project built from scratch. Our goal is an embodied intelligence that can notice uncertainty, design an experiment, explain the result, and turn a discovery into a skill it can use somewhere new. We also want to find out whether CJ can improve his own learning algorithms under independent evaluation.
 
@@ -19,7 +19,7 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
 | **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Phase 1 in progress** | [Persistent stream profiles](docs/memory.md) preserve observations, predictions, lessons and plans across restarts. Changes to evidence or the rule catalog retire earlier decisions. |
+| **Phase 1 in progress** | [Persistent profiles](docs/memory.md) hold stream observations and named calculations together. CJ can combine two rules, reuse a lesson on a new input and retire just the decisions affected by a correction. |
 | **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
@@ -58,6 +58,28 @@ fn main() -> Int {
 | `./origin.sh test` | Rebuild, test language behavior and errors, compare arithmetic with Python, verify examples and exercise persistent profiles |
 
 Read the [language reference](docs/origin.md) and [example walkthrough](examples/README.md). Origin 0.1 supports functions, forward calls, recursion, local variables, conditions, loops, short-circuit logic, checked signed arithmetic, byte strings and mutable integer lists. Runtime allocations live until process exit. A long-running world will require a different memory strategy.
+
+## Teach CJ two rules
+
+How many credits will a workshop spend on four orders? Teach CJ how orders translate to units and how units translate to credits. Each command starts a new process and uses the same profile.
+
+```sh
+workshop="$(mktemp -d)/workshop.json"
+./cj.sh "$workshop" init
+./cj.sh "$workshop" teach units 0 1 --op spare
+./cj.sh "$workshop" teach units 2 5 --op pair
+./cj.sh "$workshop" teach cost 1 3 --op single
+./cj.sh "$workshop" teach cost 4 12 --op four
+./cj.sh "$workshop" ask "What is cost(units(4))?" --reply
+```
+
+> units(4) gives 9. cost(9) gives 27.
+
+CJ inferred two rules from the examples. Neither example set contains the input used for its step. For each name, CJ tests rules of the form `y = m*x + b` with integer slopes from 0 to 9. One example can support an answer at that exact point while leaving ten rules possible. CJ will save a reusable lesson only when every step has one surviving rule.
+
+**What happens when an example changes?** The [workshop walkthrough](docs/memory.md#combine-two-named-rules) reuses a lesson for six orders and then corrects the unit count. The estimate changes from 39 to 57 credits. CJ can still explain the original 39, blocks the outdated plan and keeps an independent cost calculation available.
+
+The [Origin source](cj/axiom.ori) handles both question types. A profile stores up to 256 events, with one set of identifiers, one clock and one writer. The command line accepts structured questions and fixed sentence forms. Open-ended conversation remains a goal.
 
 ## CJ at the stream
 
@@ -101,7 +123,7 @@ profile="$(mktemp -d)/stream.json"
 
 The first reply says the cube floats. Catalog v2 adds a rule that only light red objects float. It fits both reports and predicts that the cube sinks. CJ now withholds the answer. The saved prediction can still be explained, but its authority to act has expired.
 
-The [memory guide](docs/memory.md) shows how to follow the evidence, apply a saved lesson, preview an action and execute a plan once. This experiment supports one question, four observable objects and up to 256 events per profile. An action scores a prediction against a fictional fixture.
+The [memory guide](docs/memory.md) shows how to follow the evidence, apply a saved lesson, preview an action and execute a plan once. The stream task uses four observable objects and scores trials against a fictional fixture. A numeric action records the calculated value without using it as new evidence.
 
 The program computes the experiment order. We supplied the rules and fictional observations. The next research challenge is to generate candidate explanations, choose measurements through the body and handle noise or a missing correct rule.
 
@@ -210,7 +232,7 @@ Origin is the language. CJ is the intelligence we want to build with it. Self-ho
 4. The [test driver](tools/test.sh) checks independent expectations for valid programs, rejection, runtime faults, arithmetic and example output. The built compiler runs without Python. Generating a new native executable still requires the C toolchain.
 5. The native compiler translates itself into a portable FAB1 program. Fabric runs that guest compiler twice, first to reproduce its own image, then to regenerate the native C source. Both comparisons must match byte for byte.
 
-**Why is Python still here?** The compiler is self-hosting. Python starts the first build, runs tests and supplies the [profile command line](cj/cli.py) and [durable storage](cj/store.py). Origin 0.1 can read standard input and write output. It has no file locking, atomic file replacement or disk synchronization primitives. Those services currently come from the Linux host through Python. The [decision rules](examples/stream.ori) run in Origin. Each profile request runs on Fabric and as native code. Both results must match before CJ returns an answer or saves a change.
+**Why is Python still here?** The compiler is self-hosting. Python starts the first build, runs tests and supplies the [profile command line](cj/cli.py) and [durable storage](cj/store.py). Origin 0.1 can read standard input and write output. It has no file locking, atomic file replacement or disk synchronization primitives. Those services currently come from the Linux host through Python. The [decision rules](cj/axiom.ori) run in Origin. Each profile request runs on Fabric and as native code. Both results must match before CJ returns an answer or saves a change.
 
 The language roadmap includes an intermediate representation shared across backends, modules, data types for richer records, a standard library, memory management for long-running programs, optimization, a debugger, profiler, interactive shell and package management. Keep ahead-of-time execution for stable programs, an interpreter for checking semantics, and consider just-in-time compilation for frequent guest code after measuring it.
 
@@ -273,7 +295,9 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] Give records stable identities, version the rule catalog and reject stale decisions after restart.
 - [x] Verify that a reader can explain a withdrawn decision without treating it as current.
 - [x] Exercise all current [profile commands](tests/profile_contract.py) through the same Origin checks and test [concurrent and interrupted writes](tests/profile_atomic.py).
-- [ ] Keep Phase 1 open as the experiment grows beyond one question. Verify that evidence for one question cannot authorize another, including through a saved lesson or plan.
+- [x] [Combine named rules](tests/affine_parity.py) and [test selective corrections across restarts](tests/profile_domains.py), including shared evidence, a withheld intermediate answer and reusable lessons.
+- [x] Reject a plan redirected to a different input that happens to produce the same answer. Keep unrelated plans executable after a correction.
+- [ ] Keep Phase 1 open for broader conversation and skill reuse. Bind references in follow-up questions to the original inputs and recheck the evidence before reuse.
 
 ### How to keep the project honest
 

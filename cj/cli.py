@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -13,64 +14,151 @@ from cj import store
 
 
 QUESTION = "Will the cube float?"
+HELP = """Start with ./cj.sh PATH init. Give each later change a unique --op KEY.
+
+Read a profile
+  status | history | topics
+  ask                        Will the cube float?
+  ask NAME X                 Evaluate a named relationship
+  ask OUTER/INNER X          Evaluate INNER first, then OUTER
+  ask "What is cost(units(4))?" --reply
+  recall ID | explain ID | simulate ID
+
+Append an event
+  observe OBJECT OUTCOME | withdraw ID | catalog VERSION | recover
+  teach NAME X Y             Record an example, such as teach pack 2 5
+  correct ID RESULT          Replace one active result with Y, floats or sinks
+  predict [NAME X]           Save the cube or a named prediction
+  learn ID | apply ID [X]    Save a lesson or reuse it at an optional new input
+  plan ID | execute ID | act ID
+
+Use 1 to 8 lowercase letters per name. The name cube is reserved.
+X ranges from 0 to 999 and Y from 0 to 9999. Use PROFILE:N for each event ID.
+See docs/memory.md for examples, evidence and limits."""
 
 
 def parse(argv):
     parser = argparse.ArgumentParser(
         prog="cj.sh", allow_abbrev=False,
-        description="CJ at the stream. Create a profile with PATH init.",
-        epilog="See docs/memory.md for commands, evidence and limits.")
+        description="CJ’s persistent observations, lessons and decisions.",
+        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=HELP)
     parser.add_argument("path", type=Path, metavar="PATH")
-    parser.add_argument("action", choices=store.COMMANDS)
+    parser.add_argument("action", choices=store.COMMANDS, metavar="COMMAND")
     parser.add_argument("args", nargs="*", metavar="ARG")
-    parser.add_argument("--op", action="append", help="unique operation ID required for every append")
+    parser.add_argument("--op", metavar="KEY", action="append", help="operation ID for an append or retry")
     parser.add_argument("--at", action="append", help="require the specified PROFILE:REVISION")
     parser.add_argument("--native", action="store_true", help="run native Origin first, then check Fabric")
+    parser.add_argument("--reply", action="store_true", help="print only the reply to an ask command")
     req = parser.parse_args(argv)
+    if req.reply and req.action != "ask":
+        parser.error("--reply is only available for ask")
     for name in ("op", "at"):
         values = getattr(req, name)
         if values:
             if len(values) != 1:
                 parser.error(f"specify --{name} only once")
             setattr(req, name, values[0])
-    if req.action == "ask" and " ".join(req.args) == QUESTION:
-        req.args = []
+    if req.action == "ask":
+        # Translate only these fixed forms. All arguments still go through
+        # the normal subject, input, evidence and permission checks.
+        text = " ".join(req.args)
+        single = re.fullmatch(r"What is ([a-z]{1,8})\(([0-9]+)\)\?", text)
+        pair = re.fullmatch(r"What is ([a-z]{1,8})\(([a-z]{1,8})\(([0-9]+)\)\)\?", text)
+        if text == QUESTION:
+            req.args = []
+        elif single:
+            req.args = list(single.groups())
+        elif pair:
+            req.args = [pair[1] + "/" + pair[2], pair[3]]
     return req
 
 
-def explain(events, prediction, number):
+def explain(events, prediction, change_ids):
+    # Origin supplies the indices of the changes that retired this decision.
     withdrawn = {}
     changes = []
     revisions = []
-    for n, event in enumerate(events[number:], number + 1):
-        if event["state"]["generation"] == n:
-            changes.append(event["id"])
-            revisions.append(dict(id=event["id"], command=event["command"],
-                                  verdict=event["state"]["verdict"]))
-        if event["command"].startswith("withdraw "):
+    for n in change_ids:
+        event = events[n - 1]
+        proof = event["state"]
+        changes.append(event["id"])
+        revision = dict(id=event["id"], command=event["command"])
+        if "subject" in proof:
+            revision.update(subject=proof["subject"], input=proof["input"])
+        # A recovery's cube verdict has no bearing on a numeric answer.
+        if event["command"] != "recover" or "subject" not in prediction["state"]:
+            revision["verdict"] = proof["verdict"]
+        revisions.append(revision)
+        if event["command"].startswith(("withdraw ", "correct ")):
             withdrawn[int(event["command"].split()[1])] = event["id"]
     deps = []
     for n in prediction["state"]["active"]:
         source = events[n - 1]
-        deps.append(dict(id=source["id"], command=source["command"], withdrawn_by=withdrawn.get(n)))
+        dependency = dict(id=source["id"], command=source["command"], withdrawn_by=withdrawn.get(n))
+        # Preserve the observation's original name and input or stream object
+        # even when the evidence at prediction time was a later correction.
+        chain = []
+        while source["command"].startswith("correct "):
+            source = events[int(source["command"].split()[1]) - 1]
+            chain.append(dict(id=source["id"], command=source["command"]))
+        if chain:
+            dependency["source_chain"] = chain
+        deps.append(dependency)
     # Follow saved lessons back to their decisions. Origin has already checked
     # every edge, including its type and strictly decreasing event number.
     lineage = []
     source = prediction
-    while source["command"] != "predict":
+    while source["command"].split()[0] != "predict":
         source = events[int(source["command"].split()[1]) - 1]
         lineage.append(source["id"])
     return dict(dependencies=deps, changes=changes, revisions=revisions, lineage=lineage)
+
+
+def topics(events, cube):
+    # Use the last verified evidence list for each topic. A prediction alone
+    # does not introduce a new topic into the evidence index.
+    active = {"cube": cube["active"]}
+    for event in events:
+        proof = event["state"]
+        if "subject" in proof and event["command"].startswith(("teach ", "correct ", "withdraw ")):
+            active[proof["subject"]] = proof["active"]
+    return {subject: [events[i - 1]["id"] for i in ids] for subject, ids in active.items()}
+
+
+def numeric_reply(state):
+    question = f'{state["subject"]} {state["input"]}'
+    answer = state["value"] if state["answer"] else None
+    # The next stage's recorded input is the intermediate result. Never
+    # recompute it on the host or invent a value for a withheld stage.
+    stages = state["stages"]
+    steps = [f'{a["name"]}({a["input"]}) gives {b["input"]}.'
+             for a, b in zip(stages, stages[1:])]
+    stage = stages[-1]
+    name = stage["name"]
+    if answer is not None:
+        reply = f'{name}({stage["input"]}) gives {answer}.'
+    else:
+        reply = {
+            "missing": f"There are no active examples for {name}.",
+            "conflict": f"No rule fits all active examples for {name}.",
+            "disputed": f'The surviving rules for {name} disagree at {stage["input"]}.',
+            "range": f"The result of {name} falls outside the next input range of 0 to 999.",
+        }[state["verdict"]]
+    return dict(question=question, answer=answer, reply=" ".join([*steps, reply]))
 
 
 def read_view(action, view):
     events, state = view.events, view.state
     if action == "history":
         return dict(events=events)
+    if action == "topics":
+        return dict(topics=topics(events, state))
     if action == "status":
         return {name: [events[i - 1]["id"] for i in ids]
                 for name, ids in view.details.items()}
     if action == "ask":
+        if "subject" in state:
+            return numeric_reply(state)
         answer = state["verdict"] if state["answer"] else None
         if answer:
             reply = f"The cube {answer}."
@@ -83,11 +171,12 @@ def read_view(action, view):
     event = events[view.number - 1]
     if action == "simulate":
         # A private preview is only returned if Origin authorized the action.
-        preview = dict(prediction=view.details["verdict"], ticks=view.details["ticks"])
+        prediction = view.details.get("value", view.details["verdict"])
+        preview = dict(prediction=prediction, ticks=view.details["ticks"])
         return dict(event=event, preview=preview)
-    result = dict(event=event, **view.details)
+    result = dict(event=event, freshness=view.details["freshness"], usable=view.details["usable"])
     if action == "explain":
-        result.update(explain(events, event, view.number))
+        result.update(explain(events, event, view.details["changes"]))
     return result
 
 
@@ -105,8 +194,9 @@ def execute(req):
 
 def main(argv=None):
     try:
-        result = execute(parse(argv))
-        print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+        request = parse(argv)
+        result = execute(request)
+        print(result["reply"] if request.reply else json.dumps(result, sort_keys=True, separators=(",", ":")))
     except (OSError, ValueError) as error:
         print(f"cj: {error}", file=sys.stderr)
         return 1

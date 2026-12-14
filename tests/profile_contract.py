@@ -35,6 +35,14 @@ REQUESTS = [
     ("recall @:3", None),
     ("explain @:5", None),
     ("history", None),
+    ("teach units 0 1", "teach units 0 1"),
+    ("teach units 2 5", "teach units 2 5"),
+    ("topics", None),
+    ("ask units 4", None),
+    ("predict units 4", "predict units 4"),
+    ("learn @:14", "learn 14"),
+    ("apply @:15 6", "apply 15 6"),
+    ("correct @:13 7", "correct 13 7"),
 ]
 
 
@@ -69,6 +77,10 @@ class ProfileContract(unittest.TestCase):
         self.assertEqual(result["revision"], len(journal))
         return result
 
+    def test_one_origin_source(self):
+        # The original demo must never diverge from the profile decision code.
+        self.assertTrue(engine._SOURCE.samefile(ROOT / "examples" / "stream.ori"))
+
     def test_disagreement_never_becomes_memory(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "profile"
@@ -88,7 +100,7 @@ class ProfileContract(unittest.TestCase):
                 # prior receipts intact, so historical replay alone would pass.
                 lines = result.splitlines()
                 if "--view" in argv:
-                    lines[-1] = b"stale|0"
+                    lines[-1] = b"current|0|"
                 else:
                     lines[-1] = lines[-1].replace(b"|floats|", b"|sinks|")
                 return b"\n".join(lines) + b"\n"
@@ -103,10 +115,10 @@ class ProfileContract(unittest.TestCase):
             self.assertEqual(store.resolve(path, "act", [ref], op="try").state["ticks"], 1)
 
     def test_every_command_requires_the_same_replay(self):
-        arities = {req.split()[0]: len(req.split()) - 1 for req, _ in REQUESTS}
-        self.assertEqual(store.COMMANDS, arities)
+        exercised = {(req.split()[0], len(req.split()) - 1) for req, _ in REQUESTS}
+        self.assertEqual(set(store.COMMANDS.items()) | set(store.EXTRA_ARITIES.items()), exercised)
         self.assertEqual(set(store.WRITES), {req.split()[0] for req, cmd in REQUESTS if cmd})
-        self.assertEqual(set(store.READS), set(arities) - set(store.WRITES) - {"init"})
+        self.assertEqual(set(store.READS), {name for name, _ in exercised} - set(store.WRITES) - {"init"})
         with tempfile.TemporaryDirectory() as tmp:
             profile, journal = "", []
             for request, command in REQUESTS:

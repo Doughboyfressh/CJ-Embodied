@@ -1,22 +1,31 @@
 # CJ Universe architecture
 
-**Phase 1** tests one question about a wooden cube. The standalone
-[stream experiment](../examples/README.md#cj-at-the-stream) chooses tests
-that distinguish four handwritten rules. [Journal replay](../examples/README.md#replay-a-correction)
-lets you correct observations in a single input history.
+**Phase 1** gives the [stream experiment](../examples/README.md#cj-at-the-stream)
+and [named calculations](memory.md#combine-two-named-rules) one decision
+program and one persistent profile. The [example path](../examples/stream.ori)
+links directly to [Axiom](../cj/axiom.ori). Standalone runs use an in-memory
+journal. The profile command runs the same source on [Fabric](fabric.md)
+and natively. The two executions must agree byte for byte.
 
-[Persistent profiles](memory.md) use the same [Origin](origin.md) program
-on the [Fabric reference VM](fabric.md) and as a native executable. Both
-results must match before a profile request can succeed. Origin
-checks which answers, lessons, plans, previews and scored trials the
-evidence supports. The [Python host](../cj/store.py) locks the profile,
-replays its history through Origin and verifies each saved decision
-before publishing a change. An old prediction remains available for
-explanation after a correction, a catalog change or a recovery.
+## What is unified today
 
-Each profile holds up to 256 events. An action scores a prediction about
-the cube. Autonomous CJ, the embodied simulation and the guest operating
-system remain proposals.
+1. The [command line](../cj/cli.py) translates a fixed question form or a structured command into a request. The [profile store](../cj/store.py) checks the profile ID, event IDs and operation key under a lock.
+2. Origin replays each event in order. A cube question filters a small set of physical hypotheses. A numeric question fits integer slopes and intercepts to named examples. A composed question evaluates the inner calculation first. The outer calculation can use the intermediate answer only when the inner step supports it.
+3. Both evaluators return the same decision header with the verdict, result and whether a unique explanation survives. Origin applies one permission check to predictions, lessons, plans, previews and actions. It uses the same dependency test when reporting why an answer went stale and when authorizing a saved plan.
+4. The [runner](../cj/engine.py) checks the output against the requested subjects and inputs. The store verifies every previous receipt and publishes at most one new record. A retry returns the original receipt alongside current evidence for its question. The most recent event may concern something else.
+
+An observation belongs to one subject. A correction supplies a new value for
+that same observation and retires its predecessor in one commit. A composition
+depends on both names, including a step the program could not reach. A cube
+catalog change affects only the cube. A recovery event invalidates all earlier
+decisions. Even a matching answer needs a new prediction after a relevant
+change. Earlier decisions remain available for explanation.
+
+Each [profile](memory.md) holds up to 256 events. Actions either record a
+numeric answer or score a cube trial. Both advance a shared tick counter.
+Autonomous CJ, an embodied simulation and a guest OS remain proposals.
+The sections below distinguish the existing toolchain from the longer-term
+system design.
 
 ## Build the language once
 

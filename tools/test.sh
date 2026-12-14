@@ -10,8 +10,10 @@ python3 tests/fabric_images.py
 python3 tests/fabric_compiler.py
 python3 tests/stream_replay.py
 python3 tests/decision_parity.py
+python3 tests/affine_parity.py
 python3 tests/profile_contract.py
 python3 tests/profile_paths.py
+python3 tests/profile_domains.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

@@ -151,6 +151,51 @@ class ProfileAtomic(unittest.TestCase):
         self.assertEqual(status["plans"], [])
         self.assertEqual(status["state"]["ticks"], 1)
 
+    def test_correction_racing_a_numeric_plan(self):
+        def prepare(name):
+            source = self.ok("teach", name, "2", "7", "--op", name)["event"]["id"]
+            point = self.ok("predict", name, "2", "--op", name + "-ask")["event"]["id"]
+            plan = self.ok("plan", point, "--op", name + "-plan")["event"]["id"]
+            return source, plan
+
+        source, plan = prepare("tax")
+        _, other = prepare("fee")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            action, correction = pool.map(self.invoke, [
+                ("execute", plan, "--op", "try"),
+                ("withdraw", source, "--op", "correct", "--native"),
+            ])
+        self.assertEqual(correction.returncode, 0, correction.stderr)
+        # Only execution before the withdrawal may have charged a tick.
+        self.assertIn(action.returncode, (0, 1))
+        suffix = ["try", "correct"] if not action.returncode else ["correct"]
+        events = self.ok("history")["events"]
+        self.assertEqual([e["op"] for e in events[6:]], suffix)
+        if action.returncode:
+            self.assertEqual(action.stdout, b"")
+            self.assertIn(b"stale", action.stderr.lower())
+        else:
+            self.assertEqual(json.loads(action.stdout)["event"], events[6])
+        status = self.ok("status")
+        self.assertEqual(status["state"]["ticks"], int(action.returncode == 0))
+        self.assertEqual(status["plans"], [other])
+        self.refused("execute", plan, "--op", "late")
+        self.assertEqual(self.ok("execute", other, "--op", "other")["state"]["value"], 7)
+
+    def test_same_value_cannot_disguise_a_redirected_plan(self):
+        self.ok("teach", "flat", "0", "7", "--op", "a")
+        self.ok("teach", "flat", "1", "7", "--op", "b")
+        first = self.ok("predict", "flat", "3", "--op", "first")["event"]["id"]
+        second = self.ok("predict", "flat", "4", "--op", "second")["event"]["id"]
+        plan = self.ok("plan", first, "--op", "plan")["event"]["id"]
+        history = self.ok("history")
+        events = history["events"]
+        events[-1]["command"] = "plan 4"  # Same result, different bound input.
+        self.path.write_bytes(store._encode(dict(profile=history["profile"], events=events)))
+        self.refused("status")
+        self.refused("plan", second, "--op", "plan")
+        self.refused("execute", plan, "--op", "try")
+
     def test_interrupted_action(self):
         prediction = self.ready()
         act = ("act", prediction["event"]["id"], "--op", "try", "--at", prediction["snapshot"])
