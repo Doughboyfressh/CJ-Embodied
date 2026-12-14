@@ -48,6 +48,10 @@ python3 tests/evolution_wire.py
 python3 tests/evolution_limits.py
 python3 tests/evolution_trials.py
 python3 tests/profile_evolution.py
+python3 tests/utility_wire.py
+python3 tests/utility_limits.py
+python3 tests/utility_trials.py
+python3 tests/profile_utility.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

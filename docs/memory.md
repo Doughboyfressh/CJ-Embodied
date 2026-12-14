@@ -189,6 +189,7 @@ After the [nested discovery](recursive.md) example, try these forms.
 | `"How did you evaluate the search for PROFILE:N?"` | Compare [search policies](assessment.md), see their paths on the last trial or find out why CJ cannot score them yet. |
 | `"How did you revise the search for PROFILE:N?"` | Show the [proposed change](revision.md), the separate validation results and the lesson that retired it, if any. |
 | `"How did you improve the search for PROFILE:N?"` | Show [how CJ trained the strategy](evolution.md), each generation’s scores and whether one result accounts for the gain. |
+| `"How did you invent the search for PROFILE:N?"` | Explain the [estimated saving from a different first question](utility.md), the equation and the evidence for each term. |
 | `"What would change without PROFILE:M for PROFILE:N?"` | Probe prediction N without report M. |
 
 Named lookups require exactly one match for each reference. Use IDs if
@@ -385,8 +386,9 @@ candidates, which may still tie.
 With at least three comparable solutions, `strategy.evaluation` gives
 the winning baseline `policy`, its `weights` in candidate order and
 question totals in `scores`. For the weights used in `strategy.cost`
-look first in `strategy.evolution`, then `strategy.revision`, then
-`strategy.evaluation`. Use the first section present. Each method
+look first in `strategy.utility`, then `strategy.evolution`,
+`strategy.revision` and `strategy.evaluation` in that order.
+Use the first section present. Each method
 can ignore some or all of the matches in `sources`.
 
 - `episodes` lists qualifying `lesson` IDs and one-based `candidate`
@@ -418,7 +420,20 @@ At 28 eligible solutions, `strategy.evolution` records how CJ
 | `program`, `fit` | A fresh starting lag followed by up to two delay and replacement lag pairs. Each generation has one training total including penalties. |
 | `trials` | Each `lesson`, its `phase`, every generation's `lags` and raw question `costs`, plus the `baseline` and hypothetical `revision` counts. |
 | `status` | `none` for a starting rule alone, `outscored` for a failed design comparison, `rejected` for failed validation, `provisional` for a gain that depends on one case, `active` for a deployed rule or `retired` after a monitoring loss. |
-| `lag`, `weights`, `retired` | The proposed lag even when unused, the actual weights in candidate order and the first retiring lesson ID or `null`. Only `active` replaces the revision's recommendation. |
+| `lag`, `weights`, `retired` | The proposed lag even when unused, the recommendation before utility evaluation and the first retiring lesson ID or `null`. Only `active` replaces the revision's recommendation. |
+
+At the same threshold, `strategy.utility` reports a second kind of
+proposal. CJ can [learn a formula](utility.md) that selects a different
+first input. Only the first split is changed. A real reply can trigger
+fresh planning.
+
+| Field | Meaning |
+|---|---|
+| `status` | `none` when no formula fits, `outscored` for a failed initial or single-case comparison, `rejected` for failed validation, `retired` after a later loss, `superseded` when an active earlier program keeps priority or `active` for a deployed formula. |
+| `uniform`, `weights` | Opening input of the ordinary equal-weight search and the actual weights for the displayed tree. Only an active formula can override the first question chosen by those weights. |
+| `program` | Two `probes` with a lag and input, an `alternative` opening, four case `counts`, four signed `savings` totals, four `coefficients` in constant, A, B, A×B order and their common `denominator`. Groups are ordered 00, 01, 10, 11. |
+| `context`, `score`, `input` | The two current bits, the signed numerator of estimated savings and the proposed opening. These and `program` are null when no formula fits. Read `challenge.input` for the actual first question. |
+| `trials`, `retired` | Each withheld `lesson`, its `phase`, `context` and `score`, the observed `gain` of forcing the alternative, the rolling `baseline` and `uniform` question counts and the evaluator’s `cost`. Retirement identifies the first disqualifying monitoring lesson, otherwise null. |
 
 These are read-time suggestions. A later lesson can influence their
 order even when the target's scope is frozen. It cannot add a new

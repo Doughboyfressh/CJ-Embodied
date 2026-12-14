@@ -154,11 +154,17 @@ For three to eight tied [operators](invention.md) in a current
    path, then smaller input. Show the first question as the ordinary
    challenge. Show the tree and its supporting lessons in `strategy`.
 
-This minimizes the weighted total number of questions for identifying
+The ordinary planner minimizes the weighted total number of questions for identifying
 the current candidates as far as the admitted questions permit. The
 weights encode preferences. They are uncalibrated. Rechecking
 after a real report can produce a different tree. The tree is derived
 from the same persistent journal and has no write access.
+
+At 28 eligible solutions, a [learned estimate of savings](utility.md)
+can replace the first split. In this case the first question can differ
+from the cheapest equal-weight choice. Each remaining subtree still
+minimizes uniform path cost. The reported cost counts the full tree
+including the chosen opening.
 
 ## Results and limits
 
@@ -203,5 +209,5 @@ Across six tasks where the first rule occurs three times, that costs
 
 With more solved tasks, CJ can [compare this voting rule](assessment.md)
 with three alternatives. A policy that did well on earlier
-solutions can still be misled by a change in the next task. The
-available experiments, scoring rule and representation remain fixed.
+solutions can still be misled by a change in the next task. CJ can also [evaluate the benefit of a different first question](utility.md).
+The available experiments and the final cost per measurement remain fixed.

@@ -2187,17 +2187,294 @@ fn evolutionStatus(signals: List, evolution: List, losses: List, repairs: List, 
     return 4;
 }
 
+// Evaluate interventions on the search itself. Ask a different first
+// question, then use the SAME optimal uniform continuation in each child.
+// Unless a single question solves everything, solveSearch has already
+// visited every possible child of every full-bank split.
+fn interventionDepth(bank: List, memo: List, n: Int, col: Int, candidate: Int) -> Int {
+    let depth: Int = 1;
+    let part: Int = get(bank, col + 2 + n + candidate);
+    let next: Int = get(memo, 3 * part + 2);
+    while next >= 0 {
+        part = shared(part, get(bank, next + 2 + n + candidate));
+        next = get(memo, 3 * part + 2);
+        depth = depth + 1;
+    }
+    return depth;
+}
+
+// One bit of an earlier solution's answer signature. Compare outputs
+// inside the current bank, so a transfer need not preserve their scale.
+fn answerBit(bank: List, episodes: List, col: Int, t: Int) -> Int {
+    let i: Int = get(episodes, 2 * t + 1);
+    if get(bank, col + 2 + i) == get(bank, col + 2) { return 1; }
+    return 0;
+}
+
+fn twoAnswers(bank: List, n: Int, col: Int) -> Bool {
+    let a: Int = get(bank, col + 2);
+    let b: Int = -1;
+    let i: Int = 1;
+    while i < n {
+        let y: Int = get(bank, col + 2 + i);
+        if y != a {
+            if b >= 0 && b != y { return false; }
+            b = y;
+        }
+        i = i + 1;
+    }
+    return b >= 0;
+}
+
+// Both tables have stride 16. A probe records (lag, column, 14 bits).
+// A move records (column, total possible savings, 14 signed gains).
+// Neither table includes a validation outcome.
+fn utilityTables(bank: List, episodes: List, n: Int, memo: List, first: Int,
+                 probes: List, moves: List) -> Int {
+    let uniform: Int = get(memo, 3 * (powerOfTwo(n) - 1) + 2);
+    let inputs: List = list();
+    let col: Int = 0;
+    while col < size(bank) {
+        if size(inputs) < 8 && twoAnswers(bank, n, col) { push(inputs, col); }
+        if col != uniform {
+            let data: List = list();
+            let wins: Int = 0;
+            let savings: Int = 0;
+            let losses: Int = 0;
+            let t: Int = first - 14;
+            while t < first {
+                let i: Int = get(episodes, 2 * t + 1);
+                let gain: Int = interventionDepth(bank, memo, n, uniform, i)
+                                - interventionDepth(bank, memo, n, col, i);
+                push(data, gain);
+                if gain > 0 { wins = wins + 1; savings = savings + gain; }
+                if gain < 0 { losses = losses + 1; }
+                t = t + 1;
+            }
+            // A conditional intervention needs evidence for both signs.
+            if wins >= 3 && losses > 0 {
+                push(moves, col);
+                push(moves, savings);
+                let j: Int = 0;
+                while j < 14 { push(moves, get(data, j)); j = j + 1; }
+            }
+        }
+        col = col + 2 + 2 * n;
+    }
+    let lag: Int = 1;
+    while lag <= 4 && size(moves) > 0 {
+        let p: Int = 0;
+        while p < size(inputs) {
+            col = get(inputs, p);
+            push(probes, lag);
+            push(probes, col);
+            let t: Int = first - 14;
+            while t < first {
+                push(probes, answerBit(bank, episodes, col, t - lag));
+                t = t + 1;
+            }
+            p = p + 1;
+        }
+        lag = lag + 1;
+    }
+    return uniform;
+}
+
+// In each of the four contexts, a zero gain is neutral. Contradictory
+// preferences or a context of ties alone cannot teach a reliable sign.
+// Return the interaction coefficient, zero for an unusable comparison.
+fn utilityInteraction(cells: List, moves: List, move: Int, sums: List, denom: Int) -> Int {
+    let j: Int = 0;
+    while j < 4 { set(sums, j, 0); j = j + 1; }
+    j = 0;
+    while j < 14 {
+        let cell: Int = get(cells, j + 4);
+        let gain: Int = get(moves, move + 2 + j);
+        if get(sums, cell) * gain < 0 { return 0; }
+        set(sums, cell, get(sums, cell) + gain);
+        j = j + 1;
+    }
+    let mask: Int = 0;
+    j = 0;
+    while j < 4 {
+        if get(sums, j) == 0 { return 0; }
+        if get(sums, j) > 0 { mask = mask + powerOfTwo(j); }
+        j = j + 1;
+    }
+    // Neither probe may be removable from the sign decision.
+    if mask == 3 || mask == 12 || mask == 5 || mask == 10 { return 0; }
+    return get(sums, 3) * (denom / get(cells, 3)) - get(sums, 2) * (denom / get(cells, 2))
+           - get(sums, 1) * (denom / get(cells, 1)) + get(sums, 0) * (denom / get(cells, 0));
+}
+
+// Interpolate the four observed mean gains as an exact signed polynomial
+// (a + b*A + c*B + d*A*B) / denominator. Columns remain bank offsets
+// internally. Serialize them as actual inputs only at the wire boundary.
+fn fitUtility(probes: List, moves: List, law: List) -> Int {
+    let cells: List = list();
+    let sums: List = list();
+    while size(cells) < 18 { push(cells, 0); }
+    while size(sums) < 4 { push(sums, 0); }
+    let best: Int = 0;
+    let left: Int = 0;
+    while left < size(probes) {
+        let right: Int = left + 16;
+        while right < size(probes) {
+            let j: Int = 0;
+            while j < 4 { set(cells, j, 0); j = j + 1; }
+            j = 0;
+            while j < 14 {
+                let cell: Int = 2 * get(probes, left + 2 + j) + get(probes, right + 2 + j);
+                set(cells, j + 4, cell);
+                set(cells, cell, get(cells, cell) + 1);
+                j = j + 1;
+            }
+            let least: Int = 14;
+            let denom: Int = 1;
+            j = 0;
+            while j < 4 {
+                if get(cells, j) < least { least = get(cells, j); }
+                denom = denom * get(cells, j);
+                j = j + 1;
+            }
+            let m: Int = 0;
+            while least >= 2 && m < size(moves) {
+                // Every admissible law captures all positive gains. The
+                // smallest cell holds at most three of fourteen cases.
+                // Earlier probes and then smaller inputs break exact ties.
+                let rank: Int = 4 * get(moves, m + 1) + least;
+                if rank > best {
+                    let interaction: Int = utilityInteraction(cells, moves, m, sums, denom);
+                    if interaction != 0 {
+                        best = rank;
+                        while size(law) < 19 { push(law, 0); }
+                        set(law, 0, get(probes, left));
+                        set(law, 1, get(probes, left + 1));
+                        set(law, 2, get(probes, right));
+                        set(law, 3, get(probes, right + 1));
+                        set(law, 4, get(moves, m));
+                        j = 0;
+                        while j < 4 {
+                            set(law, 5 + j, get(cells, j));
+                            set(law, 9 + j, get(sums, j));
+                            j = j + 1;
+                        }
+                        let a: Int = get(sums, 0) * (denom / get(cells, 0));
+                        set(law, 13, a);
+                        set(law, 14, get(sums, 2) * (denom / get(cells, 2)) - a);
+                        set(law, 15, get(sums, 1) * (denom / get(cells, 1)) - a);
+                        set(law, 16, interaction);
+                        set(law, 17, denom);
+                    }
+                }
+                m = m + 16;
+            }
+            right = right + 16;
+        }
+        left = left + 16;
+    }
+    return best;
+}
+
+// Execute the fitted evaluator before exposing the next case. The
+// denominator is strictly positive and unnecessary for the sign test.
+fn preferMove(bank: List, episodes: List, law: List, t: Int) -> Bool {
+    let a: Int = answerBit(bank, episodes, get(law, 1), t - get(law, 0));
+    let b: Int = answerBit(bank, episodes, get(law, 3), t - get(law, 2));
+    return get(law, 13) + get(law, 14) * a + get(law, 15) * b + get(law, 16) * a * b > 0;
+}
+
+fn judgeUtility(bank: List, episodes: List, n: Int, memo: List, losses: List,
+                law: List, first: Int, uniform: Int) -> Int {
+    let k: Int = size(episodes) / 2;
+    set(law, 18, uniform);
+    if preferMove(bank, episodes, law, k) { set(law, 18, get(law, 4)); }
+    let base: Int = 0;
+    let plain: Int = 0;
+    let checkedBase: Int = 0;
+    let checkedPlain: Int = 0;
+    let bestBase: Int = 0;
+    let bestPlain: Int = 0;
+    let t: Int = first;
+    while t < k {
+        let predicted: Bool = preferMove(bank, episodes, law, t);
+        let i: Int = get(episodes, 2 * t + 1);
+        let before: Int = interventionDepth(bank, memo, n, uniform, i);
+        let after: Int = interventionDepth(bank, memo, n, get(law, 4), i);
+        let cost: Int = before;
+        if predicted { cost = after; }
+        let saving: Int = get(losses, 6 * t + 5) - cost;
+        let missed: Bool = cost > before || cost > after;
+        if t >= first + 10 {
+            if missed || saving < 0 { return 3; }
+        } else {
+            if missed {
+                if t < first + 6 { return 1; }
+                return 2;
+            }
+            base = base + saving;
+            plain = plain + before - cost;
+            if saving > bestBase { bestBase = saving; }
+            if before - cost > bestPlain { bestPlain = before - cost; }
+            if t == first + 5 {
+                if base <= 0 || plain <= 0 { return 1; }
+                checkedBase = base;
+                checkedPlain = plain;
+            }
+            if t == first + 9 {
+                if base <= checkedBase || plain <= checkedPlain { return 2; }
+                if base <= bestBase || plain <= bestPlain { return 1; }
+            }
+        }
+        t = t + 1;
+    }
+    return 4;
+}
+
+// A learned intervention changes the decision at the root alone.
+// Preserve all suffixes and report the new tree's actual cost and depth.
+fn applyMove(bank: List, n: Int, memo: List, mask: Int, col: Int) -> Int {
+    let cost: Int = 0;
+    let height: Int = 0;
+    let i: Int = 0;
+    while i < n {
+        let depth: Int = interventionDepth(bank, memo, n, col, i);
+        cost = cost + depth;
+        if depth > height { height = depth; }
+        i = i + 1;
+    }
+    set(memo, 3 * mask, cost);
+    set(memo, 3 * mask + 1, height);
+    return set(memo, 3 * mask + 2, col);
+}
+
+fn writeUtility(bank: List, law: List, status: Int, weights: List) -> Int {
+    write(cat(":utility:", str(status)));
+    write(":");
+    writeNumbers(weights, 0, size(weights));
+    write(":");
+    if size(law) == 0 { write("-"); return 0; }
+    let i: Int = 0;
+    while i < size(law) {
+        if i > 0 { write(","); }
+        let value: Int = get(law, i);
+        if i == 1 || i == 3 || i == 4 || i == 18 { value = get(bank, value); }
+        write(str(value));
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Review header: winner and four totals over the last eight trials.
 // Append (lesson, four paths) for each replay. Reuse the rolling totals
 // to reconstruct the historical planner with no knowledge of the future.
 fn assessSearch(examples: List, episodes: List, bank: List, graph: List,
-                n: Int, revision: List, evolution: List) -> List {
+                n: Int, revision: List, evolution: List, losses: List) -> List {
     let review: List = list();
     let k: Int = size(episodes) / 2;
     if k < 3 { return review; }
     while size(review) < 5 { push(review, 0); }
     let cache: List = list();
-    let losses: List = list();
     let repairs: List = list();
     let first: Int = k;
     let start: Int = k - 8;
@@ -2308,7 +2585,7 @@ fn writeTrials(bank: List, n: Int, rows: List, start: Int, end: Int, width: Int)
 // Include the full path witnesses, including rejected alternatives.
 // The existing four-policy review still describes the baseline planner.
 fn writeReview(bank: List, base: List, review: List, weights: List, revision: List,
-               deployed: List, evolution: List) -> Int {
+               evolved: List, evolution: List, deployed: List, law: List, status: Int) -> Int {
     if size(review) == 0 { return 0; }
     let start: Int = 5;
     if size(revision) > 0 { start = size(review) - 40; }
@@ -2319,10 +2596,11 @@ fn writeReview(bank: List, base: List, review: List, weights: List, revision: Li
     writeNumbers(review, 1, 5);
     writeTrials(bank, size(base), review, start, size(review), 5);
     if size(evolution) > 0 {
+        writeUtility(bank, law, status, deployed);
         write(cat(":evolve:", str(get(evolution, 0))));
         write(cat(":", str(get(evolution, 1))));
         write(":");
-        writeNumbers(deployed, 0, size(deployed));
+        writeNumbers(evolved, 0, size(evolved));
         let g: Int = 0;
         while g <= 6 {
             if g == 0 { write(":"); } else { write("/"); }
@@ -2361,7 +2639,8 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
     while size(graph) <= mask { push(graph, 0); }
     let revision: List = list();
     let evolution: List = list();
-    let review: List = assessSearch(examples, episodes, bank, graph, n, revision, evolution);
+    let losses: List = list();
+    let review: List = assessSearch(examples, episodes, bank, graph, n, revision, evolution, losses);
     let policy: Int = 1;
     if size(review) > 0 { policy = get(review, 0); }
     let base: List = searchWeights(examples, episodes, n, size(episodes), policy);
@@ -2373,7 +2652,32 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
     if size(evolution) > 0 && get(evolution, 1) == 4 {
         weights = lagWeights(episodes, n, size(episodes) / 2, 0, get(evolution, 2));
     }
+    let evolved: List = weights;
+    let law: List = list();
+    let status: Int = 0;
     let memo: List = searchMemo(mask);
+    if size(evolution) > 0 {
+        let equal: List = list();
+        while size(equal) < n { push(equal, 1); }
+        let uniformMemo: List = searchMemo(mask);
+        solveSearch(bank, graph, equal, uniformMemo, mask);
+        // No intervention can improve a single-question search.
+        if get(uniformMemo, 3 * mask + 1) > 1 {
+            let first: Int = get(revision, 6);
+            let probes: List = list();
+            let moves: List = list();
+            let uniform: Int = utilityTables(bank, episodes, n, uniformMemo, first, probes, moves);
+            if fitUtility(probes, moves, law) > 0 {
+                status = judgeUtility(bank, episodes, n, uniformMemo, losses, law, first, uniform);
+                if status == 4 && (get(evolution, 1) == 4 || get(revision, 0) == 4) { status = 5; }
+                if status == 4 {
+                    weights = equal;
+                    memo = uniformMemo;
+                    applyMove(bank, n, memo, mask, get(law, 18));
+                }
+            }
+        }
+    }
     let cost: Int = solveSearch(bank, graph, weights, memo, mask);
     let col: Int = get(memo, 3 * mask + 2);
     let a: Int = get(bank, col + 2);
@@ -2426,7 +2730,7 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
             i = i + 1;
         }
     }
-    writeReview(bank, base, review, previous, revision, weights, evolution);
+    writeReview(bank, base, review, previous, revision, evolved, evolution, weights, law, status);
     return true;
 }
 

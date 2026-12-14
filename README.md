@@ -19,7 +19,7 @@ CJ Universe is an independent project built from scratch. Our goal is an embodie
 | **Working now** | Origin 0.1, a statically typed language with a self-hosting compiler, a C11 runtime, a command-line driver and tests |
 | **Working now** | [Fabric](docs/fabric.md), a reference virtual machine for Origin. The compiler runs as a guest and reproduces its own bytecode image. |
 | **Runnable demonstration** | A small Origin program chooses experiments that separate competing rules. It can withhold a prediction when evidence runs out. |
-| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), [find a hidden switch between skills](docs/induction.md), [turn a switch into a new test](docs/invention.md), learn a repeating pattern, [evaluate search strategies](docs/assessment.md), [revise a failing search](docs/revision.md), [use a strategy’s mistakes to build its successor](docs/evolution.md), explain a prediction and stop dependent plans when the evidence changes. |
+| **Phase 1 in progress** | [CJ’s evidence and reasoning](docs/memory.md) share one versioned journal. CJ can [discover a procedure](docs/discovery.md), [reuse it in another discovery](docs/recursive.md), [find a hidden switch between skills](docs/induction.md), [turn a switch into a new test](docs/invention.md), learn a repeating pattern, [evaluate search strategies](docs/assessment.md), [revise a failing search](docs/revision.md), [use a strategy’s mistakes to build its successor](docs/evolution.md), [learn how to value a first question](docs/utility.md), explain a prediction and stop dependent plans when the evidence changes. |
 | **Proposed** | A Fabric guest kernel, an autonomous CJ, continuous learning, a simulated body and world, and the full cognitive architecture described below |
 
 The long-term question is whether a better learner can invent an even better learner. Superintelligence remains an open research question. We will report specific capabilities and the conditions under which they were measured.
@@ -175,6 +175,14 @@ With 28 comparable solutions, CJ can [compare six ways of training a strategy](d
 On four validation cases, the starting rule and first change each needed seven questions. The second change needed **six**, compared with **eight** for the usual planner. A later loss retired it. CJ also keeps a proposal provisional when its advantage depends on one favorable result. Ask `How did you improve the search for PROFILE:N?` to see what he tried, what failed and which rule he uses now.
 
 Across [16,384 later synthetic trials](docs/evolution.md#does-the-validation-advantage-carry-over), the new planner used **25,598 questions** to the previous planner’s **25,610**. Keeping the training method fixed used 25,599. Only one deployed program had two changes, and it produced the same tree as the previous planner on that trial. CJ can use a strategy as a building block. Whether the extra depth reliably helps is still open.
+
+### Can CJ invent a way to score an experiment?
+
+CJ can [learn a formula for how many questions a different opening would save](docs/utility.md). He replays the same solved tasks with different first questions. He then searches for two earlier answers that explain when the change helps and when it hurts. In one test he learned to switch questions when the two clues disagreed. In another he switched only when both were true. The new operation can change the first question even when every candidate has the same weight.
+
+In a [seven-rule test](tests/utility_limits.py), the correct rule was absent from the four most recent solutions. CJ asked about input 9, learned from the answer 18 and returned **22 at input 11** without seeing that example. A bad opening can still cost extra questions. The formula estimates the cost of a planned tree, and CJ can change that tree after each real reply. Ask `How did you invent the search for PROFILE:N?` to inspect the equation, the four groups of cases behind it and the first measurement CJ actually recommends.
+
+In [4,096 synthetic histories](docs/utility.md#population-comparison), CJ activated a formula 188 times. Planned measurements across the full sample fell from **7,684 to 7,628**. On the 188 activations, reaching a saved rule took 411 real measurements versus 450 for the prior planner. When every next answer was equally represented, identification alone took 12 extra measurements. How much a question helps depends on what comes next.
 
 ## CJ at the stream
 
@@ -405,7 +413,8 @@ Once an image exists, an ordinary restart should restore it. Boot Fabric, verify
 - [x] [Compare search strategies using earlier lessons](docs/assessment.md), [check the effect on fresh tasks](tests/assessment_trials.py) and [rebuild the scores after a withdrawal](tests/profile_assessment.py).
 - [x] [Learn criteria for changing a search](docs/revision.md), [test new strategies on separate cases](tests/revision_trials.py), [retire failed proposals](tests/profile_revision.py) and [check long dependencies at the journal limit](tests/revision_limits.py).
 - [x] [Compare ways to train a strategy](docs/evolution.md), [reuse the previous strategy’s errors](tests/evolution_trials.py), [keep fragile gains provisional](tests/profile_evolution.py) and [measure the next unseen case](tools/replay_evolution.py).
-- [ ] Stay in Phase 1. Test whether CJ can predict when validation will mislead him, invent operations beyond the current rule families and select compatible skills by meaning and units. Track the cost of longer histories and the number of questions resolved without guessing.
+- [x] [Learn the value of changing a first question](docs/utility.md), [check new combinations of clues](tests/utility_trials.py), [reject forged formulas](tests/utility_wire.py) and [revisit a decision after withdrawal](tests/profile_utility.py).
+- [ ] Stay in Phase 1. Predict what a strategy will cost as the search changes after each reply, including the work needed to save a solution. Test whether CJ can discover which signals and mathematical operations to combine, and how to select compatible skills by meaning and units.
 
 ### How to keep the project honest
 

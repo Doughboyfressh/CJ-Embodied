@@ -36,7 +36,7 @@ def histories(fresh):
             yield "noisy" + str(len(alphabet)), seq
 
 
-def check_native(program, log, report):
+def check_native(program, log, report, past, revision):
     # The hidden 29th outcome never enters this journal. Recover every
     # root-to-leaf path from the masks of the serialized preorder tree.
     row = run(program, log, "--view", str(len(log)), "--audit")[-1].split("|")[-1]
@@ -50,6 +50,17 @@ def check_native(program, log, report):
         raise ValueError("Generator or deployment differs from independent fit")
     tree = [list(map(int, node.split(","))) for node in header.split(":")[10].split("/")]
     routes = [[x[1] for x in tree if len(x) > 1 and x[0] & (1 << j)] for j in range(4)]
+    # This benchmark isolates the lag planner. A later evaluator can
+    # intervene at the root, so check its emitted tree separately and
+    # score the earlier recommendation using the independent enumeration.
+    if ":utility:4:" in header:
+        from utility_trials import DEPTHS, utility
+        active = "active" in (revision["status"], report["status"])
+        proposal = utility(past, report["trials"], report["weights"], active)
+        if (proposal["status"] != "active" or routes[0][0] != proposal["input"]
+                or list(map(len, routes)) != DEPTHS[proposal["input"]]):
+            raise ValueError("Unverified utility intervention")
+        return paths(tuple(report["weights"]))
     if routes != paths(tuple(report["weights"])):
         raise ValueError("Tree differs from independent enumeration")
     return routes
@@ -62,7 +73,7 @@ def compare(case):
     _, revision = forecast(RULES, past, CUTS, [i for i, _ in examples])
     report, _ = lineage(RULES, past, revision)
     fixed, _ = lineage(RULES, past, revision, fixed=0)
-    routes = check_native(program, log, report)
+    routes = check_native(program, log, report, past, revision)
 
     def held(proposal):
         return sum(t["costs"][-1] for t in proposal["trials"] if t["phase"] == "validation")

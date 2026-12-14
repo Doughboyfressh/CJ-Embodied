@@ -150,7 +150,7 @@ During one audit, Axiom shares the possible splits of each reachable
 subset across all policies. The split depends only on the questions
 and survivors. Dynamic programming solves each subset once per tree
 with the chosen weights. Every branch strictly shrinks its subset.
-The lowest weighted path cost wins, with ties broken by maximum depth
+By default the lowest weighted path cost wins, with ties broken by maximum depth
 and then input. The audit includes a witness for each admitted partition and the first omitted
 one if the limit was reached. The host checks the proposed tree against
 these witnesses, earlier receipts and current lesson IDs. Only Axiom
@@ -220,6 +220,29 @@ it or retire it. The [host checks](../tests/evolution_wire.py) include
 a forged promotion with exactly the same tree and weights. A
 [profile replay](../tests/profile_evolution.py) checks retirement,
 promotion and withdrawal with one journal and unchanged permissions.
+
+### Learning a value function for measurements
+
+After 28 eligible lessons, Axiom [models the gain from an intervention](utility.md)
+using the same solutions and questions. For each possible opening it
+counts the questions on every candidate’s path through an optimal
+uniform continuation. Subtracting these counts from the ordinary
+uniform tree supplies signed observations. The uniform search already
+visits every required child subset unless one question resolves the
+entire search. In that case no opening can save a measurement.
+
+The learner fits a two-input interaction from 14 historical outcomes,
+then freezes it for two later comparisons. Its value can replace
+the first question, leaving the uniform subtrees intact. The regular
+tie order still applies to those subtrees. An active earlier revision
+or lag program takes priority. The profile format stays unchanged.
+
+The host independently reconstructs the uniform continuations, the
+signed coefficients and the winning intervention from the question
+bank. It also checks the selected weighted tree if the intervention
+does not take effect. [Independent tests](../tests/utility_trials.py)
+enumerate complete trees and exercise the difference between the
+predicted cost and the cost of responding to real measurements.
 
 ### Revising a decision
 

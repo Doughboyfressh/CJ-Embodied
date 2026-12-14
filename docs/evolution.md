@@ -266,7 +266,9 @@ tests concern short synthetic histories and numeric operators. A
 successful strategy can direct the next measurement. It cannot add
 an observation, approve an answer, save a lesson or authorize an action.
 
-The next Phase 1 question is whether CJ can estimate the cost of a
-wrong guess **before** replacing a balanced search with a more
-specialized one. That estimate needs a test on later tasks and should
-include the extra observations required to save a correct solution.
+The [next experiment](utility.md) estimates the cost of changing
+the first question before taking that risk. Its report keeps the lag
+recommendation visible. The comparison script on this page still
+scores that earlier recommendation when the newer evaluator takes
+over. The new experiment separately measures what happens after
+each real reply.

@@ -14,7 +14,7 @@ from cj import engine, store
 
 
 QUESTION = "Will the cube float?"
-SEARCH_INTENTS = ("search", "evaluation", "revision", "evolution")
+SEARCH_INTENTS = ("search", "evaluation", "revision", "evolution", "utility")
 HELP = """Start with ./cj.sh PATH init. Give each later change a unique --op KEY.
 
 Read a profile
@@ -33,6 +33,7 @@ Read a profile
   ask "How did you evaluate the search for PROFILE:N?" --reply
   ask "How did you revise the search for PROFILE:N?" --reply
   ask "How did you improve the search for PROFILE:N?" --reply
+  ask "How did you invent the search for PROFILE:N?" --reply
   ask "What would change without PROFILE:M for PROFILE:N?" --reply
   ask "Why did you predict 2401 for z of 3?" --reply
   ask "What would change without scale of 1 for z of 3?" --reply
@@ -99,7 +100,7 @@ def parse(argv):
         followup = re.fullmatch(r"What about (\S+)\?", text)
         why = re.fullmatch(r"Why did you predict (\S+)\?", text)
         search = re.fullmatch(r"How would you search for (\S+)\?", text)
-        review = re.fullmatch(r"How did you (evaluate|revise|improve) the search for (\S+)\?", text)
+        review = re.fullmatch(r"How did you (evaluate|revise|improve|invent) the search for (\S+)\?", text)
         without = re.fullmatch(r"What would change without (\S+) for (\S+)\?", text)
         named_why = re.fullmatch(r"Why did you predict (-?[0-9]+) for ([a-z]{1,8}) of ([0-9]+)\?", text)
         named_without = re.fullmatch(r"What would change without ([a-z]{1,8}) of ([0-9]+) "
@@ -123,7 +124,8 @@ def parse(argv):
             req.intent = "search"
             req.args = [search[1]]
         elif review:
-            req.intent = {"evaluate": "evaluation", "revise": "revision", "improve": "evolution"}[review[1]]
+            req.intent = {"evaluate": "evaluation", "revise": "revision",
+                          "improve": "evolution", "invent": "utility"}[review[1]]
             req.args = [review[2]]
         elif without:
             req.intent = "without"
@@ -700,16 +702,109 @@ def evolution_note(strategy, view, *, standalone=False):
                      "A loss to either comparison retires the rule.")
     else:
         lines.append({
-            "none": "CJ requires an improved rule before switching.",
+            "none": "CJ requires an improved rule before adopting a lag proposal.",
             "outscored": "At least one comparison matched or beat the new rule on the fit lessons.",
             "rejected": "At least one comparison matched or beat the new rule on the validation lessons."
         }[status])
     lag = evolution["lag"]
     candidate = strategy["evaluation"]["episodes"][-lag]["candidate"]
-    decision = "CJ uses that lag." if status == "active" else "CJ keeps the earlier planner's weights."
-    weights = ", ".join(map(str, evolution["weights"]))
-    lines.append(f"The proposal favors alternative {candidate} at lag {lag}. {decision} "
-                 f"Current weights in alternative order are {weights}.")
+    if "utility" in strategy:
+        lines.append(f"The lag proposal favors alternative {candidate} at lag {lag}.")
+    else:
+        decision = "CJ uses that lag." if status == "active" else "CJ keeps the earlier planner's weights."
+        weights = ", ".join(map(str, evolution["weights"]))
+        lines.append(f"The proposal favors alternative {candidate} at lag {lag}. {decision} "
+                     f"Current weights in alternative order are {weights}.")
+    return "\n".join(lines)
+
+
+def utility_note(strategy, view, *, detailed=False):
+    report = strategy.get("utility")
+    if report is None:
+        intro = "Learning how to choose the first question requires at least 28 eligible lessons."
+        if "evaluation" in strategy:
+            intro += f' This search has {len(strategy["evaluation"]["episodes"])}.'
+        return intro
+
+    name = strategy["name"]
+    program = report["program"]
+    status = report["status"]
+    weights = ", ".join(map(str, report["weights"]))
+    current = f"Current weights in alternative order are {weights}."
+    if program is None:
+        return ("No evaluator qualified. Across 14 replay cases, CJ looked for two inputs that "
+                "both affect the choice and consistent savings or losses in all four groups. "
+                f"CJ keeps the existing search. {current}")
+
+    uniform = f'{name}({report["uniform"]})'
+    alternative = f'{name}({program["alternative"]})'
+    lines = [
+        f"The learned evaluator is {status}. CJ replayed 14 lessons to estimate how many questions "
+        f"starting with {alternative} would save over the equal-weight search starting with {uniform}. "
+        "Both searches use equal weights after the first question.",
+        "A and B each equal 1 for agreement with alternative 1 and 0 for disagreement."
+    ]
+    for bit, probe in zip("AB", program["probes"]):
+        lag = probe["lag"]
+        when = "the last eligible lesson" if lag == 1 else f"{lag} eligible lessons ago"
+        lines.append(f'- {bit} compares answers at {name}({probe["input"]}) using the solution from {when}.')
+
+    # Use the exact fitted equation, including its original denominator.
+    constant, *terms = program["coefficients"]
+    expression = str(constant)
+    for value, term in zip(terms, ("A", "B", "A*B")):
+        sign = "+" if value >= 0 else "-"
+        expression += f" {sign} {abs(value)}*{term}"
+    denominator = program["denominator"]
+    lines.append(f"Estimated savings = ({expression}) / {denominator}. "
+                 f"Positive savings favor {alternative}. Otherwise the evaluator favors {uniform}.")
+    if detailed:
+        lines.append("The A*B term lets the effect of one answer depend on the other. "
+                     "The equation gives the mean saving in each group.")
+        for bits, count, gain in zip(("00", "01", "10", "11"), program["counts"], program["savings"]):
+            verb = "saved" if gain > 0 else "added"
+            unit = "question" if abs(gain) == 1 else "questions"
+            lines.append(f"- AB={bits} had {count} cases. Starting at {alternative} would have "
+                         f"{verb} {abs(gain)} {unit} in total.")
+    else:
+        lines.append(f'For AB=00, 01, 10, 11, case counts were {program["counts"]} '
+                     f'and total savings were {program["savings"]}.')
+    a, b = report["context"]
+    lines.append(f'With A={a} and B={b}, the estimated saving is {report["score"]}/{denominator}. '
+                 f'The evaluator proposes {name}({report["input"]}) first.')
+
+    lines.append("A sign error means choosing the longer path. Equal lengths count as ties.")
+    for phase, title in (("check", "Six checks"), ("validation", "Four validation trials")):
+        rows = [row for row in report["trials"] if row["phase"] == phase]
+        baseline, uniform_cost, cost = (sum(row[key] for row in rows) for key in ("baseline", "uniform", "cost"))
+        errors = sum(engine.utility_sign_error(row) for row in rows)
+        unit = "error" if errors == 1 else "errors"
+        lines.append(f"- {title} gave question totals of baseline {baseline}, uniform {uniform_cost}, "
+                     f"evaluator {cost} ({errors} sign {unit}).")
+
+    if status == "retired":
+        ref = report["retired"]
+        row = next(row for row in report["trials"] if row["lesson"] == ref)
+        lines.append(f'On replay of lesson {view.events[ref - 1]["id"]}, the estimated saving was '
+                     f'{row["score"]}/{denominator} and the gain from forcing {alternative} was {row["gain"]}. '
+                     f'Question counts were evaluator {row["cost"]}, baseline {row["baseline"]}. '
+                     "A wrong sign or a longer search retires the evaluator.")
+    elif status == "superseded":
+        prior = "evolved search" if strategy["evolution"]["status"] == "active" else "revision"
+        lines.append(f"The evaluator passed. The earlier {prior} is already active and keeps priority.")
+    elif status == "rejected":
+        lines.append("Validation required fewer questions than both comparisons and no sign errors.")
+    elif status == "outscored":
+        lines.append("CJ requires a win over both comparisons with no sign errors in the first six checks. "
+                     "Across all ten trials the gain must also survive dropping the best case for each comparison.")
+    elif status == "active":
+        prior = ", ".join(map(str, strategy["evolution"]["weights"]))
+        lines.append("The savings against both comparisons survive removing any one of the ten cases.")
+        lines.append(f"The earlier planner recommended weights of {prior}. CJ uses the evaluator's first "
+                     "question and compares all remaining alternatives with equal weight.")
+    if status in ("retired", "rejected", "outscored"):
+        lines.append("CJ keeps the earlier planner's search.")
+    lines.append(current)
     return "\n".join(lines)
 
 
@@ -767,17 +862,19 @@ def search_note(strategy, view=None, *, intent="search"):
     notes = []
     if intent == "evolution" and "evolution" in strategy:
         notes.append(evolution_note(strategy, view, standalone=True))
-    else:
+    elif intent != "utility" or "utility" not in strategy:
         if "evaluation" in strategy or intent != "search":
             notes.append(evaluation_note(strategy, view if intent == "evaluation" else None))
         if "revision" in strategy or intent == "revision":
             notes.append(revision_note(strategy, view))
         if "evolution" in strategy or intent == "evolution":
             notes.append(evolution_note(strategy, view))
+    if "utility" in strategy or intent == "utility":
+        notes.append(utility_note(strategy, view, detailed=intent == "utility"))
     if intent == "search":
         lines.extend(notes)
     else:
-        if intent in ("revision", "evolution") and intent not in strategy:
+        if intent in ("revision", "evolution", "utility") and intent not in strategy:
             notes.insert(0, notes.pop())
         lines = [*notes, "", *lines]
     if "evaluation" in strategy:
@@ -925,7 +1022,7 @@ def read_view(action, view, intent=None):
         strategy = audit["strategy"]
         result["strategy"] = dict(strategy, sources=[
             [events[n - 1]["id"] for n in refs] for refs in strategy["sources"]])
-        for section in ("evaluation", "revision", "evolution"):
+        for section in ("evaluation", "revision", "evolution", "utility"):
             if section not in strategy:
                 continue
             review = strategy[section].copy()

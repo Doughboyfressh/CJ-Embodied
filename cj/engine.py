@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from collections import Counter
 from itertools import chain, combinations, combinations_with_replacement
+from math import prod
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -553,6 +554,7 @@ _LAGS = tuple(combinations_with_replacement(range(7), 2))
 _REVISION_STATES = ("none", "rejected", "retired", "ready", "active")
 _SINGLE_LAGS = range(1, 5)
 _EVOLUTION_STATES = ("none", "outscored", "rejected", "retired", "active", "provisional")
+_UTILITY_STATES = ("none", "outscored", "rejected", "retired", "active", "superseded")
 
 
 def _policy_scores(paths: dict, end: int) -> dict:
@@ -790,6 +792,156 @@ def _check_evolution(episodes: list, paths: dict, revision: dict, claims: list) 
                 fit=fit, lag=lag, retired=retired, trials=trials)
 
 
+def _bank_depths(bank: dict, weights: list) -> tuple:
+    """Check optimal continuations using only the admitted answer columns."""
+    full = tuple(range(1, len(weights) + 1))
+    memo, choices, forced = {}, {}, {}
+
+    def solve(indices):
+        if indices in memo:
+            return memo[indices]
+        # If no column separates these candidates, their shared leaf
+        # requires no further measurement.
+        best = None
+        depths = dict.fromkeys(indices, 0)
+        for x, column in bank.items():
+            groups = {}
+            for i in indices:
+                groups.setdefault(column[i - 1], []).append(i)
+            if len(groups) == 1:
+                continue
+            lengths = {i: 1 + depth for group in groups.values()
+                       for i, depth in solve(tuple(group)).items()}
+            if indices == full:
+                forced[x] = lengths
+            cost = sum(weights[i - 1] * depth for i, depth in lengths.items())
+            rank = cost, max(lengths.values()), x
+            if best is None or rank < best:
+                best, depths = rank, lengths
+                choices[indices] = x
+        memo[indices] = depths
+        return depths
+
+    solve(full)
+    return choices, forced
+
+
+def _fit_utility(bank: dict, sequence: list, first: int, gains: dict) -> Optional[dict]:
+    """Check all pairs of binary features on the fourteen discovery cases."""
+    binary = [x for x, col in bank.items() if len(set(col)) == 2][:8]
+    rows = range(first - 14, first)
+    features = {(lag, x): [int(bank[x][sequence[i - lag] - 1] == bank[x][0]) for i in rows]
+                for lag in _SINGLE_LAGS for x in binary}
+    observed = {x: [changes[sequence[i]] for i in rows] for x, changes in gains.items()}
+    observed = {x: values for x, values in observed.items() if sum(v > 0 for v in values) >= 3}
+    best = program = None
+    for left, right in combinations(features, 2):
+        cells = [2 * a + b for a, b in zip(features[left], features[right])]
+        counts = [cells.count(j) for j in range(4)]
+        if min(counts) < 2:
+            continue
+        denominator = prod(counts)
+        for x, values in observed.items():
+            savings = [0] * 4
+            for cell, change in zip(cells, values):
+                savings[cell] += change
+            # Each cell needs a nonzero witness and no contrary sign.
+            if 0 in savings or any(savings[j] * v < 0 for j, v in zip(cells, values)):
+                continue
+            mask = sum(1 << j for j, s in enumerate(savings) if s > 0)
+            if mask in (0, 15, 3, 12, 5, 10):
+                continue
+            # Interpolate the four signed means in the 00,01,10,11 order.
+            v0, v1, v2, v3 = (s * (denominator // n) for s, n in zip(savings, counts))
+            interaction = v3 - v2 - v1 + v0
+            if not interaction:
+                continue
+            rank = (-sum(s for s in savings if s > 0), -min(counts), left, right, x)
+            if best is None or rank < best:
+                best = rank
+                program = dict(probes=[dict(lag=lag, input=q) for lag, q in (left, right)],
+                               alternative=x, counts=counts, savings=savings,
+                               coefficients=[v0, v2 - v0, v1 - v0, interaction],
+                               denominator=denominator)
+    return program
+
+
+def utility_sign_error(trial: dict) -> bool:
+    """A zero gain is consistent with either routing decision."""
+    return trial["gain"] != 0 and (trial["score"] > 0) != (trial["gain"] > 0)
+
+
+def _utility_status(trials: list, reports: dict) -> tuple:
+    def wins(rows):
+        total = sum(r["cost"] for r in rows)
+        return (not any(map(utility_sign_error, rows))
+                and all(total < sum(r[key] for r in rows) for key in ("baseline", "uniform")))
+
+    if not wins(trials[:6]):
+        return "outscored", None
+    if not wins(trials[6:10]):
+        return "rejected", None
+    for key in ("baseline", "uniform"):
+        savings = [r[key] - r["cost"] for r in trials[:10]]
+        if sum(savings) <= max(savings):
+            return "outscored", None
+    for trial in trials[10:]:
+        if utility_sign_error(trial) or trial["cost"] > trial["baseline"]:
+            return "retired", trial["lesson"]
+    if any(reports[key]["status"] == "active" for key in ("revision", "evolution")):
+        return "superseded", None
+    return "active", None
+
+
+def _check_utility(bank: dict, sequence: list, uniform: int, forced: dict,
+                   reports: dict, claims: list) -> dict:
+    evolution = reports["evolution"]
+    weights = evolution["weights"]
+    first = len(sequence) - len(evolution["trials"])
+    base = forced[uniform]
+    gains = {x: {i: base[i] - d for i, d in depths.items()}
+             for x, depths in forced.items() if x != uniform}
+    program = _fit_utility(bank, sequence, first, gains)
+    status, encoded, trials = "none", "-", []
+    context = score = proposed = retired = None
+    if program:
+        probes = program["probes"]
+        q = program["alternative"]
+        a, b, c, d = program["coefficients"]
+
+        def evaluate(pos):
+            bits = []
+            for probe in probes:
+                column = bank[probe["input"]]
+                candidate = sequence[pos - probe["lag"]]
+                bits.append(int(column[candidate - 1] == column[0]))
+            left, right = bits
+            return bits, a + b * left + c * right + d * left * right
+
+        for i, old in enumerate(evolution["trials"], first):
+            bits, value = evaluate(i)
+            gain = gains[q][sequence[i]]
+            length = base[sequence[i]]
+            phase = "check" if old["phase"] == "fit" else old["phase"]
+            trials.append(dict(lesson=old["lesson"], phase=phase, context=bits, score=value,
+                               gain=gain, baseline=old["baseline"], uniform=length,
+                               cost=length - gain if value > 0 else length))
+        status, retired = _utility_status(trials, reports)
+        context, score = evaluate(len(sequence))
+        proposed = q if score > 0 else uniform
+        if status == "active":
+            weights = [1] * len(weights)
+        fields = [v for p in probes for v in (p["lag"], p["input"])]
+        fields.extend((q, *program["counts"], *program["savings"], a, b, c, d,
+                       program["denominator"], proposed))
+        encoded = ",".join(map(str, fields))
+
+    if claims != [str(_UTILITY_STATES.index(status)), ",".join(map(str, weights)), encoded]:
+        raise ValueError("Inconsistent search utility")
+    return dict(status=status, weights=weights, uniform=uniform, program=program, context=context,
+                score=score, input=proposed, retired=retired, trials=trials)
+
+
 class _SearchReview:
     """Check Origin's paths against the same frozen bank as the final tree."""
 
@@ -798,6 +950,14 @@ class _SearchReview:
         self.bank = bank
         self.signatures = dict(enumerate(zip(*bank.values()), 1))
         self.choices = {}
+
+    def _check_plan(self, weights: list) -> tuple:
+        choices, forced = _bank_depths(self.bank, weights)
+        for indices, x in choices.items():
+            key = tuple((i, weights[i - 1]) for i in indices)
+            if self.choices.setdefault(key, x) != x:
+                raise ValueError("Search path contradicts the question bank")
+        return choices[tuple(self.signatures)], forced
 
     def question(self, indices: list, weights: list, x: int) -> list:
         if x not in self.bank:
@@ -897,9 +1057,10 @@ class _SearchReview:
         earliest = start
         evolution = None
         if k >= 28:
-            if len(extra) != 12 or extra[0] != "evolve":
+            if len(extra) != 16 or extra[0] != "utility" or extra[4] != "evolve":
                 raise ValueError("Missing or malformed search evolution")
-            evolution, extra = extra[:6], extra[6:]
+            utility, evolution, extra = extra[1:4], extra[4:10], extra[10:]
+            uniform, forced = self._check_plan([1] * len(self.sources))
         if k >= 20:
             if len(extra) != 6 or extra[0] != "revision":
                 raise ValueError("Missing or malformed search revision")
@@ -942,7 +1103,11 @@ class _SearchReview:
             actual = revision["weights"]
             if evolution:
                 reports["evolution"] = self._evolution(evolution, episodes, alternatives, revision)
-                actual = reports["evolution"]["weights"]
+                reports["utility"] = _check_utility(self.bank, sequence, uniform, forced,
+                                                    reports, utility)
+                actual = reports["utility"]["weights"]
+                if any(w != 1 for w in actual):
+                    self._check_plan(actual)
         return actual, reports
 
 
@@ -1467,7 +1632,7 @@ class _History:
                 raise ValueError("Unfinished search branch")
 
     def read_strategy(self, stage: dict, trial: dict, program: str) -> dict:
-        """Validate the emitted decision tree, without solving the search again."""
+        """Validate the proposed decision tree and its associated search reports."""
         cost, depth, count, flag, ids, encoded, bank, *fields = program.split(":")
         n = len(stage["operators"])
         sources = [_event_ids(group, 256) for group in ids.split("/")]
@@ -1496,6 +1661,7 @@ class _History:
         stop = last if truncated else 1000
         review = _SearchReview(sources, {x: row for x, row in questions.items() if x < stop})
         weights, reports = review.read(fields)
+        utility = reports.get("utility", {})
         records = iter(encoded.split("/"))
         leaves = []
 
@@ -1510,7 +1676,14 @@ class _History:
             x = _number(record[1], 999)
             if len(record) != len(indices) + 2 or x in path:
                 raise ValueError("Invalid search question")
-            values = review.question(indices, weights, x)
+            if not path and utility.get("status") == "active":
+                # Only the first question can override the uniform optimum.
+                # Every subtree must still match the checked continuation.
+                if x != utility["input"]:
+                    raise ValueError("Search root disagrees with the utility program")
+                values = review.bank[x]
+            else:
+                values = review.question(indices, weights, x)
             groups = {}
             for i, token in zip(indices, record[2:]):
                 y = _number(token, 9999)
