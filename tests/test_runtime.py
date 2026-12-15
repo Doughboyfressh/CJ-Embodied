@@ -1,4 +1,4 @@
-"""Exercise the Origin bridge without editing either real guest program."""
+"""Check atomic CJ builds and execution without editing the actual sources."""
 
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -20,9 +20,14 @@ class RuntimeTests(unittest.TestCase):
         temp = TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.source = Path(temp.name)
+        cls.original = runtime._SOURCE
         paths = patch.multiple(runtime, _SOURCE=cls.source, _CACHE=cls.source / "cache")
         paths.start()
         cls.addClassCleanup(paths.stop)
+
+    def setUp(self):
+        for name in ("kernel.ori", "terra.ori", "machine.c"):
+            (self.source / name).write_bytes((self.original / name).read_bytes())
 
     def write(self, name, body):
         path = self.source / (name + ".ori")
@@ -30,7 +35,7 @@ class RuntimeTests(unittest.TestCase):
         return path
 
     def test_reject_invalid_inputs_before_build(self):
-        with patch.object(runtime, "_commands", side_effect=AssertionError):
+        with patch.object(runtime, "machine", side_effect=AssertionError):
             with self.assertRaises(ValueError):
                 runtime.run("../kernel", b"")
             with self.assertRaises(ValueError):
@@ -41,26 +46,30 @@ class RuntimeTests(unittest.TestCase):
     def test_concurrent_callers_share_code_and_never_share_results(self):
         self.write("kernel", 'write(cat("k", read()));')
         inputs = [bytes([n, 0, 255]) for n in range(8)]
-        with patch.object(runtime, "_invoke", wraps=runtime._invoke) as invoke:
+        with patch.object(runtime, "_build", wraps=runtime._build) as build:
             with ThreadPoolExecutor(max_workers=4) as pool:
                 results = list(pool.map(lambda x: runtime.run("kernel", x, backend="check"),
                                         inputs))
         self.assertEqual(results, [b"k" + data for data in inputs])
-        calls = [call.args[0] for call in invoke.call_args_list]
-        self.assertEqual(sum("emit-fabric" in cmd for cmd in calls), 1)
-        self.assertEqual(sum("compile" in cmd for cmd in calls), 1)
+        self.assertEqual(build.call_count, 1)
 
     def test_content_changes_and_compile_errors_never_reuse_old_code(self):
         path = self.write("terra", 'print("a");')
         old = path.stat()
+        first = runtime.machine()
         self.assertEqual(runtime.run("terra", b"", backend="check"), b"a\n")
         self.write("terra", 'print("b");')
         os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
         for backend in ("fabric", "native", "check"):
             self.assertEqual(runtime.run("terra", b"", backend=backend), b"b\n")
+        self.assertNotEqual(runtime.machine(), first)
+        self.assertEqual(runtime.invoke([first, "terra"]), b"a\n")
         path.write_text("bad origin")
         with self.assertRaises(RuntimeError):
             runtime.run("terra", b"")
+        # Even the learner cannot run with a stale or broken world.
+        with self.assertRaises(RuntimeError):
+            runtime.run("kernel", bytes(4))
 
     def test_failed_and_timed_out_guests_have_no_result(self):
         self.write("kernel", 'print("partial"); fail("invalid observation");')
@@ -77,13 +86,14 @@ class RuntimeTests(unittest.TestCase):
                 runtime.run("kernel", b"abc")
 
     def test_checked_execution_rejects_disagreement(self):
-        self.write("kernel", 'print("one");')
-        self.write("terra", 'print("two");')
-        fabric, _ = runtime._commands("kernel", "fabric")
-        _, native = runtime._commands("terra", "native")
-        with patch.object(runtime, "_commands", return_value=(fabric, native)):
+        runtime.machine()
+        with patch.object(runtime, "invoke", side_effect=[b"one", b"two"]) as invoke:
             with self.assertRaisesRegex(RuntimeError, "disagree"):
-                runtime.run("kernel", b"", backend="check")
+                runtime.run("step", bytes(6), backend="check")
+        fabric, native = (call.args[0] for call in invoke.call_args_list)
+        self.assertEqual(fabric[0], native[0])
+        self.assertEqual(fabric[1:], ["step"])
+        self.assertEqual(native[1:], ["--native", "step"])
 
 
 if __name__ == "__main__":

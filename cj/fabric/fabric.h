@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 enum {
     MAX_IMAGE = 4 * 1024 * 1024, MAX_CODE = 262144,
@@ -42,10 +43,18 @@ typedef struct {
 
 enum { HOST_COUNT = 17 };
 extern const char *const host_sigs[HOST_COUNT]; /* result first, ITBL */
+void fabric_init(void);
+uint64_t instruction_budget(void);
 _Noreturn void fabric_error(const char *message);
 void *fabric_alloc(size_t bytes);  /* zeroed, freed on process exit */
 Program load_program(const char *path);
+/* Keep data alive and unchanged until the last use of the program. */
+Program load_image(const unsigned char *data, size_t length);
 void verify_program(Program p);
 int64_t execute(Program p, uint64_t fuel, int stats, int argc, char **argv);
+/* Sequential runs of verified programs may share fuel. Streams remain
+   caller-owned. A trap terminates the process, as in the standalone VM. */
+int64_t execute_io(Program p, uint64_t *fuel, int stats, int argc, char **argv,
+                   FILE *input, FILE *output);
 
 #endif

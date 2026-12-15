@@ -1,6 +1,7 @@
 /* FAB1 reference execution. Only run programs accepted by verify_program.
    Verification supplies type, stack shape and jump target information.
-   Execution supplies per-process resource limits and checked primitives. */
+   Execution supplies checked primitives, per-run memory and output limits,
+   and an instruction budget that can span successive programs. */
 #include "fabric.h"
 
 #define ARENA_LIMIT (128u * 1024 * 1024)
@@ -68,12 +69,24 @@ static Slot invoke(uint32_t id, const Slot *a, size_t *output_left) {
     }
 }
 
-/* All calls share one stack. Caller arguments already occupy the first
-   slots of a new frame. RET replaces the whole frame with one result. */
 int64_t execute(Program p, uint64_t fuel, int stats, int argc, char **argv) {
+    return execute_io(p, &fuel, stats, argc, argv, stdin, stdout);
+}
+
+/* All calls in one execution share a stack. Caller arguments already occupy
+   the first slots of a new frame. RET replaces the frame with one result. */
+int64_t execute_io(Program p, uint64_t *fuel, int stats, int argc, char **argv,
+                   FILE *input, FILE *output) {
+    static bool registered;
+    if (!registered) {
+        if (atexit(rt_release) != 0) rt_trap("cannot register cleanup");
+        registered = true;
+    }
+    if (!input || !output || !fuel) fabric_error("missing execution context");
+    rt_input = input;
+    rt_output = output;
     rt_argc = argc;
     rt_argv = argv;
-    if (atexit(rt_release) != 0) rt_trap("cannot register cleanup");
     arena_left = ARENA_LIMIT;
     size_t output_left = OUTPUT_LIMIT;
     Slot *stack = fabric_alloc(MAX_STACK * sizeof *stack);
@@ -83,7 +96,7 @@ int64_t execute(Program p, uint64_t fuel, int stats, int argc, char **argv) {
     uint64_t steps = 0;
 
     for (;;) {
-        if (steps == fuel) fabric_error("fuel exhausted");
+        if (steps == *fuel) fabric_error("fuel exhausted");
         ++steps;
         Frame *f = &frames[depth - 1];
         const Insn *ins = &f->code[f->pc++];
@@ -118,12 +131,17 @@ int64_t execute(Program p, uint64_t fuel, int stats, int argc, char **argv) {
                 top = f->base + 1;
                 if (--depth == 0) {
                     int64_t status = stack[0].i;
-                    if (fflush(stdout) == EOF) rt_trap("stdout write failed");
+                    if (fflush(output) == EOF) rt_trap("stdout write failed");
                     if (status < 0 || status > 255) rt_trap("exit status out of range");
                     if (stats) {
                         fprintf(stderr, "fabric: steps=%" PRIu64 " peak_slots=%zu peak_frames=%zu\n",
                                 steps, peak_slots, peak_frames);
                     }
+                    *fuel -= steps;
+                    rt_release();
+                    rt_input = rt_output = NULL;
+                    rt_argc = 0;
+                    rt_argv = NULL;
                     return status;
                 }
                 break;

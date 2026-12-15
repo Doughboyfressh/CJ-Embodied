@@ -8,7 +8,7 @@ mkdir -p build
 work=$(mktemp -d build/bootstrap.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
-for unit in origin/compiler/*.ori; do
+for unit in cj/origin/compiler/*.ori; do
     cat "$unit"
     printf '\n'
 done >"$work/combined.ori"
@@ -16,11 +16,11 @@ done >"$work/combined.ori"
 native() {
     # A common filename avoids incidental differences in the C file symbol.
     cp "$work/$1.c" "$work/compiler.c"
-    "${CC:-cc}" -std=c11 -O2 -Iorigin/runtime "$work/compiler.c" -o "$work/$1"
+    "${CC:-cc}" -std=c11 -O2 -Icj/origin/runtime "$work/compiler.c" -o "$work/$1"
 }
 
 printf '%s\n' '1/5  Seed translates the Origin compiler'
-python3 origin/bootstrap/seed.py <"$work/combined.ori" >"$work/stage1.c"
+python3 cj/origin/bootstrap/seed.py <"$work/combined.ori" >"$work/stage1.c"
 native stage1
 printf '%s\n' '2/5  Origin recompiles its source'
 "$work/stage1" <"$work/combined.ori" >"$work/stage2.c"
@@ -39,8 +39,8 @@ else
 fi
 
 printf '%s\n' '4/5  Build the Fabric interpreter and the compiler image'
-"${CC:-cc}" -std=c11 -O2 -Iorigin/runtime -Ifabric \
-    fabric/main.c fabric/load.c fabric/verify.c fabric/vm.c -o "$work/fabric"
+"${CC:-cc}" -std=c11 -O2 -Icj/origin/runtime -Icj/fabric \
+    cj/fabric/main.c cj/fabric/load.c cj/fabric/verify.c cj/fabric/vm.c -o "$work/fabric"
 "$work/stage3" --fabric <"$work/combined.ori" >"$work/originc.fab"
 
 # Run both backends inside Fabric. The guest must reproduce the native

@@ -39,7 +39,7 @@ class Origin(unittest.TestCase):
         data = source.encode("ascii")
         code = self.success(COMPILER, data=data)
         exe = self.tmp / "native"
-        self.success(CC, "-std=c11", "-O2", "-Iorigin/runtime", "-x", "c", "-",
+        self.success(CC, "-std=c11", "-O2", "-Icj/origin/runtime", "-x", "c", "-",
                      "-o", exe, data=code)
         image = self.tmp / "guest.fab"
         image.write_bytes(self.success(COMPILER, "--fabric", data=data))

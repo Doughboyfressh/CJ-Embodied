@@ -86,7 +86,7 @@ def main():
         binary = Path(directory) / "check"
         image = Path(directory) / "check.fab"
         c = subprocess.check_output([compiler], input=program, timeout=20)
-        subprocess.run([cc, "-std=c11", "-O2", "-Iorigin/runtime", "-x", "c", "-",
+        subprocess.run([cc, "-std=c11", "-O2", "-Icj/origin/runtime", "-x", "c", "-",
                         "-o", binary], input=c, cwd=ROOT, check=True, timeout=30)
         image.write_bytes(subprocess.check_output([compiler, "--fabric"], input=program, timeout=20))
         native = subprocess.check_output([binary], timeout=10)

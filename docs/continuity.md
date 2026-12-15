@@ -4,10 +4,18 @@ The [archived README][archive] records the last version of CJ before the embodie
 
 ## What carries forward
 
-- [CJ’s Origin kernel](../cj/kernel.ori) includes Soma and Continuum. It reads the whole public event sequence, accepts corrections, reconstructs CJ’s energy, chooses a measurement and computes gripper drive. The [external world](../cj/terra.ori) returns a single sensor bit. Both programs run on the [Fabric VM](../fabric) and support native comparison.
-- The [journal](../cj/journal.py) stores trials and changes to evidence. On restart the [session](../cj/life.py) asks CJ and Terra to reproduce each result before accepting the next event. [Storage tests](../tests/test_journal.py) and [life tests](../tests/test_life.py) cover recovery, retries, conflicts, withdrawal and replay.
+- [CJ](../cj/machine.c) contains [Origin](../cj/origin/compiler), [Fabric](../cj/fabric), [the learner with Soma and Continuum](../cj/kernel.ori) and [Terra](../cj/terra.ori). Each trial uses one invocation with distinct inputs for the learner and world. The same executable includes independent native translations for comparison.
+- The [journal](../cj/journal.py) stores trials and changes to evidence. On restart the [session](../cj/life.py) asks CJ to reproduce each result before accepting the next event. [Storage tests](../tests/test_journal.py) and [life tests](../tests/test_life.py) cover recovery, retries, conflicts, withdrawal and replay.
 - The [timing comparison](../tests/transfer.py) tests a rule from one physical process on another with aligned public inputs. It also measures incorrect transfer. The [results](../README.md#what-the-comparison-showed) leave general transfer and autonomous representation discovery open.
 - The previous tabletop task, motor wiring, demonstrated words, synthetic sequences and legacy importer are preserved together on `archive/tabletop`. Their behavior still needs independent demonstrations through the new kernel. Keep tabletop journals on the matching archive branch.
+
+## Checks for the integrated executable
+
+- [x] Copy the executable into an empty directory with an empty executable search path. [Rebuild all three images](../tests/test_machine.py), run an Origin program and finish a grip trial using only that executable and the system libraries.
+- [x] Change the hidden load or circuit while holding public history fixed. The plan stays byte-identical and the reading can change. Repeat on the native translations.
+- [x] Give a trial exactly enough Fabric instructions, then one fewer. In the test with two prior readings, the three stages used 105,382, 101 and 698 instructions. The 106,181-step run succeeded. At 106,180 steps, the final stage stopped and emitted no receipt. The test measures its own threshold so it can follow code changes.
+- [x] Compare the demo and [transfer report](../tests/transfer.py) against `78f5142`. Both JSON outputs matched byte for byte, including the 72 incorrect forecasts on the three mismatched scenes.
+- [ ] Demonstrate that the learner can invent a useful Origin program from experience, measure it on Fabric and reuse it under new conditions. Today the programmer supplies the source and the timing rule family.
 
 ## Checks for CJ’s body and history
 

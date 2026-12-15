@@ -1,1 +1,1 @@
-"""CJ Embodied. Origin performs induction, measurement selection and simulation."""
+"""CJ Embodied. One executable includes Origin, Fabric, the embodied learner and Terra."""

@@ -33,7 +33,11 @@ void *fabric_alloc(size_t bytes) {
     return block + 1;
 }
 
-static uint64_t instruction_budget(void) {
+void fabric_init(void) {
+    if (atexit(release_blocks) != 0) fabric_error("cannot register cleanup");
+}
+
+uint64_t instruction_budget(void) {
     const char *s = getenv("FABRIC_FUEL");
     if (!s) return UINT64_C(100000000);
     if (!*s) fabric_error("empty FABRIC_FUEL");
@@ -47,12 +51,14 @@ static uint64_t instruction_budget(void) {
     return n;
 }
 
+#ifndef FABRIC_EMBEDDED
 int main(int argc, char **argv) {
     if (argc < 2) fabric_error("usage: fabric IMAGE [ARG...]");
-    if (atexit(release_blocks) != 0) fabric_error("cannot register cleanup");
+    fabric_init();
     uint64_t fuel = instruction_budget();
     const char *stats = getenv("FABRIC_STATS");
     Program p = load_program(argv[1]);
     verify_program(p);
     return (int)execute(p, fuel, stats && strcmp(stats, "1") == 0, argc - 2, argv + 2);
 }
+#endif

@@ -65,6 +65,45 @@ class Commands(unittest.TestCase):
         self.command("why", "1", reject=True)
         self.assertFalse(self.path.exists())
 
+    def test_embedded_tools_preserve_binary_output_and_arguments(self):
+        def output(*args):
+            return subprocess.check_output([CLI, *args], cwd=self.folder, timeout=120)
+
+        path = Path(output("build").decode().strip())
+        self.assertTrue(path.is_absolute() and path.is_file())
+        verified = json.loads(output("verify"))
+        for image in ("origin", "kernel", "terra"):
+            self.assertIs(verified[image], True)
+        source = self.folder / "my experiment.ori"
+        source.write_text('''fn main() -> Int {
+            write(chr(0));
+            write(arg(0));
+            write(arg(1));
+            write(arg(2));
+            write(chr(255));
+            return 0;
+        }''')
+        self.assertEqual(output("run", source.name, "a b", "--", "--life"),
+                         b"\x00a b----life\xff")
+        self.assertEqual(list(self.folder.iterdir()), [source])
+
+    def test_origin_program_status_is_distinct_from_a_trap(self):
+        path = self.folder / "status.ori"
+        for end, code, stdout in (("7", 7, b"done\n"), ("1 / 0", 1, b"")):
+            path.write_text('fn main() -> Int { print("done"); return ' + end + '; }')
+            result = subprocess.run([CLI, "run", path], capture_output=True, timeout=120)
+            self.assertEqual((result.returncode, result.stdout), (code, stdout))
+            self.assertEqual(bool(result.stderr), code == 1)
+
+    def test_machine_commands_reject_life_settings(self):
+        for args in (("build",), ("verify",), ("run", "missing.ori")):
+            self.assertIn("--life", self.command(*args, reject=True))
+            proc = subprocess.run([CLI, "--backend", "native", *args], cwd=self.folder,
+                                  capture_output=True, timeout=120)
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn(b"fabric", proc.stderr)
+        self.assertFalse(self.path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

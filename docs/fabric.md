@@ -1,13 +1,35 @@
 # Fabric 1 · Reference virtual machine
 
-Fabric runs a single verified Origin program in a typed stack machine. The
-[Origin compiler](../origin/compiler) can produce C11 source for a native
+Fabric executes verified Origin programs on a typed stack machine. The
+[Origin compiler](../cj/origin/compiler) can produce C11 source for a native
 build or a compact binary image for Fabric. Both targets share the
-[Origin runtime](../origin/runtime/origin.h) for checked arithmetic, byte
-strings, lists and I/O. The [reference interpreter](../fabric/vm.c) is
+[Origin runtime](../cj/origin/runtime/origin.h) for checked arithmetic, byte
+strings, lists and I/O. The [reference interpreter](../cj/fabric/vm.c) is
 written in C11.
 
-## Run a program
+## Inside CJ
+
+[The CJ executable](../cj/machine.c) includes this interpreter, the Origin
+compiler, the learner with Soma and Continuum, and Terra. The build
+compiles the three images with Origin running on Fabric, compares them to
+native compiler output and verifies them again inside the new executable.
+Only a successful build enters the [cache](../cj/runtime.py).
+
+```sh
+cj="$(./cj.sh build)"
+"$cj" verify
+"$cj" compile < examples/clock.ori > build/clock-from-cj.fab
+"$cj" run Terra < examples/hello.ori
+```
+
+`verify` recompiles the embedded Origin sources and checks each image byte
+for byte. `compile` emits FAB1. `run` shares a single instruction budget
+between compilation and execution. The compiler consumes the source on
+standard input. The guest then receives empty input and its own arguments.
+A normal return preserves its output and exit code. A trap discards buffered
+output. These operations leave a saved life untouched.
+
+## Standalone development tools
 
 From the project root, use a POSIX shell, Python 3 and a C11 compiler.
 
@@ -46,32 +68,38 @@ drive and checks the energy budget. [Terra](../cj/terra.ori) receives
 `scene bias x y tick drive` and returns one signal byte. Scene (0–4)
 and bias (0–5) stay private to Terra. Soma supplies the drive (0–13).
 
-From the project root, run five grip trials and ask CJ to predict the
-reading at tick 7. The [runner](../cj/runtime.py) checks that Fabric and
-native execution produce identical bytes on every call.
+For a complete trial, send `scene bias x y idle tick` followed by the public
+history to `step`. The following example compares Fabric and native
+execution on five grips, then previews a reading at tick 7.
 
 ```sh
 python3 - <<'PYTHON'
 from cj.runtime import run
 
-def plan(tick, history):
-    query = bytes([2, 3, 0, tick])  # x, y, idle, requested tick
-    return run("kernel", query + history, backend="check").decode().splitlines()
-
 history = b""
 for _ in range(5):
-    reply = plan(0, history)
-    tick = int(reply[3].split()[1])
-    drive, cost, ready = map(int, reply[4].split())
-    assert ready
-    grip = bytes([0, 1, 2, 3, tick, drive])
-    signal = run("terra", grip, backend="check")
-    print(tick, drive, cost, signal[0])
-    history += bytes([2, 3, 0, tick]) + signal
+    packet = bytes([0, 1, 2, 3, 0, 0]) + history
+    result = run("step", packet, backend="check")
+    lines, event = result[:-5].splitlines(), result[-5:]
+    drive, cost, allowed = map(int, lines[4].split())
+    assert allowed
+    print(event[3], drive, cost, event[4])
+    history += event
 
-print(*plan(7, history), sep="\n")
+query = bytes([2, 3, 0, 7])
+print(run("kernel", query + history, backend="check").decode(), end="")
 PYTHON
 ```
+
+A `step` reply contains the five plan lines below, then three updated
+history lines and one binary five-byte event. Read the final five bytes
+before splitting lines. A tick of 10 is itself a newline byte. Internally,
+the learner appends tick and drive to the plan in action mode. Terra takes
+those values as given. The learner accepts a new public event containing
+the returned bit. The machine publishes its reply only after that succeeds.
+The raw `kernel` and `terra` commands remain available to test each part
+independently. Prefix `step`, `kernel` or `terra` with `--native` on the bare
+executable to use the C11 translations for comparison.
 
 The trials print `tick drive cost signal`. CJ chooses ticks 9, 4, 7, 6 and 5.
 All 30 surviving models agree the grip becomes secure at tick 6. The final
@@ -103,7 +131,7 @@ only the first three reply lines.
 
 The four bytes `FAB1` identify version 1. All integers in the image use
 little-endian byte order with no alignment padding. All indices start at
-zero. The [loader](../fabric/load.c) rejects truncation and extra bytes.
+zero. The [loader](../cj/fabric/load.c) rejects truncation and extra bytes.
 
 | Field | Encoding |
 |---|---|
@@ -179,7 +207,7 @@ For instance, `TTII` means `slice(Text, Int, Int) -> Text`.
 
 ## Verification and control flow
 
-The [verifier](../fabric/verify.c) checks all functions, including unused
+The [verifier](../cj/fabric/verify.c) checks all functions, including unused
 functions and instructions after an early return, before the guest can
 produce output. It resolves structured branch targets within each function.
 The image cannot supply arbitrary jump addresses.
@@ -212,8 +240,9 @@ result type. Every function must end with RET.
 | Cumulative guest output | 16 MiB including newlines from print and fail |
 
 The process also allocates the image, decoded instructions and VM stacks
-outside the guest arena. Reading input consumes arena space. The arena
-retains allocations until the process exits.
+outside the guest arena. Reading input consumes arena space. Each stage gets
+a fresh guest arena and output allowance. A normal return releases the
+arena. Decoded programs and VM stacks live until process exit.
 
 `FABRIC_FUEL` sets the instruction budget in decimal digits, from 0 through
 2⁶⁴ − 1. The default is 100,000,000. Entering the initial frame is free.
@@ -223,14 +252,20 @@ before the next instruction. A HOST instruction counts as one step even
 when copying or comparing large buffers costs more host time. Fuel does
 not bound elapsed time or a blocking read.
 
-Set `FABRIC_STATS=1` to report steps, maximum simultaneous occupied slots
+A CJ step shares the budget across prediction, world response and acceptance.
+Running out at any stage discards the entire reply. This budget counts
+Fabric instructions separately from the simulated energy in Soma.
+The native comparison executes without a Fabric instruction meter.
+
+On the bare executable, set `FABRIC_STATS=1` to report steps per stage,
+maximum simultaneous occupied slots
 and maximum live frames on standard error after a normal return, including
 a nonzero exit code. Arguments passed in place count once. Peak slots
 exclude unused capacity. A program can return a status from 0 to 255.
 
 Image rejection and VM limit faults report a `fabric:` diagnostic and
 exit 1. Origin runtime traps use `origin:`. A guest calling `fail` writes
-its message and exits 1. A runtime failure can leave earlier output visible.
+its message and exits 1. A failure in the standalone `build/fabric` driver can leave earlier output visible.
 Fuel, verification and memory limits do not provide operating-system
 isolation. Use the reference interpreter with trusted programs.
 

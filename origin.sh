@@ -37,19 +37,19 @@ fresh() {
     binary=$1
     shift
     [ -x "$binary" ] || return 1
-    for file in "$@" "$root/origin/runtime/origin.h" "$root/tools/bootstrap.sh"; do
+    for file in "$@" "$root/cj/origin/runtime/origin.h" "$root/tools/bootstrap.sh"; do
         [ -e "$file" ] || return 1
         [ ! "$file" -nt "$binary" ] || return 1
     done
 }
 
 compiler_ready() {
-    fresh "$compiler" "$root/origin/compiler" "$root"/origin/compiler/*.ori \
-        "$root/origin/bootstrap/seed.py"
+    fresh "$compiler" "$root/cj/origin/compiler" "$root"/cj/origin/compiler/*.ori \
+        "$root/cj/origin/bootstrap/seed.py"
 }
 
 fabric_ready() {
-    fresh "$fabric" "$root/fabric" "$root"/fabric/*.c "$root"/fabric/*.h
+    fresh "$fabric" "$root/cj/fabric" "$root"/cj/fabric/*.c "$root"/cj/fabric/*.h
 }
 
 command=${1:-}
@@ -121,7 +121,7 @@ if [ "$command" = emit-c ]; then
     cat "$tmp/program.c"
     exit 0
 fi
-"${CC:-cc}" -std=c11 -O2 -I"$root/origin/runtime" "$tmp/program.c" -o "$tmp/program" \
+"${CC:-cc}" -std=c11 -O2 -I"$root/cj/origin/runtime" "$tmp/program.c" -o "$tmp/program" \
     || die "native compilation failed"
 if [ "$command" = compile ]; then
     mv -f -- "$tmp/program" "$output"

@@ -51,7 +51,7 @@ static inline int64_t o_mod(int64_t a, int64_t b) {
     return a % b;
 }
 
-/* One process-lifetime arena. Slices and aliases stay valid until exit.
+/* One arena per execution. Slices and aliases stay valid for the entire run.
    Each header and each allocation is aligned for any ordinary C object. */
 typedef struct rt_Block {
     struct rt_Block *next;
@@ -156,15 +156,18 @@ static inline int64_t o_set(OList xs, int64_t i, int64_t value) {
     return value;
 }
 
+/* Embedders can supply private streams per execution. */
+static FILE *rt_input, *rt_output;
 static inline OText o_read(void) {
-    if (feof(stdin)) return o_text("");
+    FILE *input = rt_input ? rt_input : stdin;
+    if (feof(input)) return o_text("");
     int64_t n = 0, capacity = 4096;
     char *data = rt_alloc(capacity, 1);
     for (;;) {
-        size_t taken = fread(data + n, 1, (size_t)(capacity - n), stdin);
+        size_t taken = fread(data + n, 1, (size_t)(capacity - n), input);
         n += (int64_t)taken;
-        if (ferror(stdin)) rt_trap("stdin read failed");
-        if (feof(stdin)) return (OText){data, n};
+        if (ferror(input)) rt_trap("stdin read failed");
+        if (feof(input)) return (OText){data, n};
         if (n == capacity) {
             capacity = o_mul(capacity, 2);
             char *next = rt_alloc(capacity, 1);
@@ -174,13 +177,14 @@ static inline OText o_read(void) {
     }
 }
 static inline int64_t o_write(OText s) {
-    if (fwrite(s.data, 1, (size_t)s.len, stdout) != (size_t)s.len)
+    FILE *output = rt_output ? rt_output : stdout;
+    if (fwrite(s.data, 1, (size_t)s.len, output) != (size_t)s.len)
         rt_trap("stdout write failed");
     return 0;
 }
 static inline int64_t o_print(OText s) {
     o_write(s);
-    if (putchar('\n') == EOF) rt_trap("stdout write failed");
+    if (fputc('\n', rt_output ? rt_output : stdout) == EOF) rt_trap("stdout write failed");
     return 0;
 }
 static inline _Noreturn int64_t o_fail(OText s) {

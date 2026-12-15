@@ -1,4 +1,4 @@
-"""Transport public events to CJ and route his actions to a private Terra setup."""
+"""Submit whole steps to CJ and verify the returned events before recording them."""
 
 import json
 from pathlib import Path
@@ -26,26 +26,50 @@ def _integer(name, value, low, high):
     _require(type(value) is int and low <= value <= high, f"{name} must be {low}..{high}")
 
 
-def _kernel(backend, history, query=_STATUS):
-    """Decode CJ's view of the complete history, optionally with a plan."""
+def _query(x, y, idle, tick, probe):
+    _integer("x", x, 1, 4)
+    _integer("y", y, 1, 4)
+    _integer("idle", idle, 0, 4)
+    _integer("tick", tick, 0, 14)
+    _require(not (probe and tick), "A probe selects its own tick")
+    return bytes((x, y, idle, 255 if probe else tick))
+
+
+def _call(backend, command, packet):
     try:
-        lines = run("kernel", query + history, backend=backend).splitlines()
+        return run(command, packet, backend=backend)
     except RuntimeError as exc:
-        if str(exc).startswith(("Continuum:", "Soma:")):
+        if str(exc).startswith(("Continuum:", "Soma:")) or str(exc) in (
+                "Contradictory evidence. No automatic action.", "Not enough energy for this trial"):
             raise ValueError(str(exc)) from exc
         raise
-    _require(len(lines) == (3 if query == _STATUS else 5), "Incomplete kernel result")
+
+
+def _lines(data, count):
+    fields = data.split(b"\n")
+    _require(len(fields) == count + 1 and not fields[-1], "Incomplete CJ result")
+    return fields[:-1]
+
+
+def _read_status(lines, history):
     revision, trials, spent, remaining, cost, value = map(int, lines[0].split())
     withdrawn = list(map(int, lines[1].split()))
     refs = list(map(int, lines[2].split()))
-    _require(5 * revision == len(history) and trials == len(withdrawn) + len(refs)
+    _require(5 * revision == len(history) and trials == len(withdrawn) + len(refs) <= revision
              and min(spent, remaining, cost) >= 0 and value in (0, 1),
              "Invalid history result")
     status = dict(revision=revision, trials=trials, spent=spent, remaining=remaining,
                   withdrawn=withdrawn)
-    if query == _STATUS:
-        return status, cost, value
+    return status, cost, value, refs
 
+
+def _status(backend, history):
+    reply = _call(backend, "kernel", _STATUS + history)
+    return _read_status(_lines(reply, 3), history)
+
+
+def _read_plan(lines, history, query):
+    status, _, _, refs = _read_status(lines, history)
     n, selected, answer, lo, hi, votes, *rule = map(int, lines[3].split())
     drive, cost, allowed = map(int, lines[4].split())
     forced = query[3] if query[3] != 255 else 0
@@ -55,7 +79,7 @@ def _kernel(backend, history, query=_STATUS):
                   (n == lo == hi == 0 and selected == forced and answer == -1)),
              "Invalid kernel decision")
     _require(0 <= drive <= 13 and allowed in (0, 1) and cost >= 0
-             and (not allowed or (selected and 0 < cost <= remaining)),
+             and (not allowed or (selected and 0 < cost <= status["remaining"])),
              "Invalid body plan")
     decision = dict(models=n, tick=selected or None, prediction=None if answer < 0 else answer,
                     onset=[lo, hi] if n else None, votes=dict(yes=votes, no=n-votes),
@@ -78,7 +102,7 @@ class State:
         return branch
 
     def status(self):
-        return _kernel(self.backend, self._history)[0]
+        return _status(self.backend, self._history)[0]
 
     @property
     def revision(self):
@@ -90,12 +114,9 @@ class State:
 
     def plan(self, x, y, idle=0, tick=0, *, probe=False):
         """Preview CJ's decision and motor output without contacting Terra."""
-        _integer("x", x, 1, 4)
-        _integer("y", y, 1, 4)
-        _integer("idle", idle, 0, 4)
-        _integer("tick", tick, 0, 14)
-        _require(not (probe and tick), "A probe selects its own tick")
-        return _kernel(self.backend, self._history, bytes((x, y, idle, 255 if probe else tick)))
+        query = _query(x, y, idle, tick, probe)
+        reply = _call(self.backend, "kernel", query + self._history)
+        return _read_plan(_lines(reply, 5), self._history, query)
 
     def decide(self, x, y, idle=0, tick=0, *, probe=False):
         return self.plan(x, y, idle, tick, probe=probe)["decision"]
@@ -103,18 +124,22 @@ class State:
     def _measure(self, scene, x, y, idle, tick, bias, probe):
         _require(scene in SCENES, "Unknown scenario")
         _integer("bias", bias, 0, 5)
-        plan = self.plan(x, y, idle, tick, probe=probe)
-        decision, body = plan["decision"], plan["body"]
-        when = decision["tick"]
-        _require(when is not None, "Contradictory evidence. No automatic action.")
-        _require(body["allowed"], "Not enough energy for this trial")
-        packet = bytes((SCENES.index(scene), bias, x, y, when, body["drive"]))
-        signal = run("terra", packet, backend=self.backend)
-        _require(signal in (b"\x00", b"\x01"), "Invalid world signal")
-
-        history = self._history + bytes((x, y, idle, when)) + signal
-        status, cost, reading = _kernel(self.backend, history)
-        _require(cost == body["cost"] and reading == signal[0], "Inconsistent trial receipt")
+        query = _query(x, y, idle, tick, probe)
+        packet = bytes((SCENES.index(scene), bias)) + query + self._history
+        reply = _call(self.backend, "step", packet)
+        # The binary event can itself contain a newline (tick 10).
+        lines, event = _lines(reply[:-5], 8), reply[-5:]
+        plan = _read_plan(lines, self._history, query)
+        before, decision, body = plan["status"], plan["decision"], plan["body"]
+        history = self._history + event
+        status, cost, reading, refs = _read_status(lines[5:], history)
+        _require(body["allowed"] and event == bytes((x, y, idle, decision["tick"], reading))
+                 and cost == body["cost"] and status["spent"] == before["spent"] + cost
+                 and status["remaining"] == before["remaining"] - cost
+                 and status["trials"] == before["trials"] + 1
+                 and status["withdrawn"] == before["withdrawn"]
+                 and refs == decision["evidence"] + [status["revision"]],
+                 "Inconsistent trial receipt")
         self._history = history
         return dict(decision=decision, drive=body["drive"], reading=reading, cost=cost,
                     spent=status["spent"])
@@ -133,7 +158,7 @@ class State:
             ref = request["ref"]
             _integer("ref", ref, 1, 0xffffffff)
             history = self._history + bytes([_EDITS[kind]]) + ref.to_bytes(4, "little")
-            status, cost, active = _kernel(self.backend, history)
+            status, cost, active, _ = _status(self.backend, history)
             _require(cost == 0, "Invalid correction receipt")
             self._history = history
             return dict(ref=ref, active=bool(active), spent=status["spent"])

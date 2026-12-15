@@ -20,18 +20,18 @@ The long-term hypothesis is that the same process can take an earlier transforma
 
 ## What each part contributes
 
-The [architectural constitution](../README.md#architectural-constitution) defines four foundations. The prototype implements a limited version of each.
+The [architectural constitution](../README.md#architectural-constitution) puts the language, machine, learner, body, history and world inside CJ. A single [executable](../cj/machine.c) runs the trial from the initial choice to the accepted observation.
 
-| Foundation | Responsibility | Current boundary |
+| Inside CJ | Responsibility | Current implementation |
 | --- | --- | --- |
-| [Origin](origin.md) | Express executable computations | Self-hosting compiler with a Python seed and C11 runtime |
-| [Fabric](fabric.md) | Execute and bound computation | Software VM with a reproducible compiler image. Both the learner and Terra run on Fabric and can be checked against native execution. |
-| [CJ](../cj/kernel.ori) | Sense, remember, reason, learn and act through one continuous life | Reconstruct body and memory, test timing rules, plan a measurement within budget, drive the gripper and learn from its outcome |
-| [Terra](../cj/terra.ori) | Supply the world and physical consequences | One external response to CJ’s action, with hidden load conditions or lamp dynamics |
+| [Origin](origin.md) | Express and compile computations | A self-hosted compiler running inside Fabric can regenerate the three embedded bytecode images. |
+| [Fabric](fabric.md) | Verify and execute programs | Each trial gets a common instruction budget. Each stage has a private input stream and fresh guest memory. |
+| [Learning kernel](../cj/kernel.ori) | Sense, remember, reason, learn and act through one continuous life | Reconstruct Soma and Continuum, test timing rules, plan within budget, drive the gripper and learn from the result. |
+| [Terra](../cj/terra.ori) | Simulate physical consequences | The action encounters hidden load conditions or lamp dynamics after the learner commits to a plan. |
 
-**Soma** and **Continuum** are parts of CJ. The same Origin program reconstructs the energy he has spent and the readings he can still rely on. When he withdraws a reading, it can change the timing and travel of his next grip. When energy is low, he can choose an earlier measurement that still distinguishes competing rules. The simulator receives the resulting action. It cannot select CJ’s memories or set his remaining energy.
+**Soma** and **Continuum** are parts of CJ. The same Origin program reconstructs the energy he has spent and the readings he can still rely on. When he withdraws a reading, it can change the timing and travel of his next grip. When energy is low, he can choose an earlier measurement that still distinguishes competing rules. Terra receives the resulting action. It cannot select CJ’s memories or set his remaining energy.
 
-The host keeps the [journal](../cj/journal.py) and [replays](../cj/life.py) decisions and consequences for verification. Only public events reach CJ. His present body has one gripper, one binary observation per trial and a finite energy reserve. Each trial resets the external apparatus. Persistent objects, fatigue and biological adaptation remain future work.
+The host keeps the [journal](../cj/journal.py) and [replays](../cj/life.py) decisions and consequences for verification. Only public events reach the learning kernel. His present body has one gripper, one binary observation per trial and a finite energy reserve. Each trial resets the external apparatus. Persistent objects, fatigue and biological adaptation remain future work.
 
 Three names describe capabilities within CJ. **Axiom** concerns what evidence supports a claim. Current checks cover rule consistency, execution agreement and replay. The earlier Origin policy is archived and matching it remains an open task. **Horizon** concerns imagined consequences. Today CJ can preview a step without changing his history. **Genesis** concerns improving how CJ discovers things. The search policy in the new kernel is still supplied by the programmer.
 

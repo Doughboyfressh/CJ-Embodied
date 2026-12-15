@@ -4,9 +4,9 @@ Run these commands from the project root. The [Origin compiler](../docs/origin.m
 builds automatically on first use.
 
 ```sh
-./origin.sh run examples/hello.ori
-./origin.sh run examples/hello.ori Terra
-./origin.sh run-fabric examples/clock.ori
+./cj.sh run examples/hello.ori
+./cj.sh run examples/hello.ori Terra
+./cj.sh run examples/clock.ori
 ```
 
 - [Hello](hello.ori) prints `Hello, CJ!` by default. The second command passes a name and prints `Hello, Terra!`.
@@ -17,7 +17,7 @@ Each `.out` file gives the exact expected output without arguments.
 compiler, the native compiler and [Fabric](../docs/fabric.md).
 
 [Run Terra and CJ’s kernel](../docs/fabric.md#run-terra-and-the-kernel)
-to sample two grips, predict a later reading and compare Fabric with
+to sample five grips, predict a later reading and compare Fabric with
 native execution.
 
 The [stream experiment and its recorded observations](https://github.com/Doughboyfressh/CJ-Embodied/blob/archive/cj-v1/examples/README.md#cj-at-the-stream)

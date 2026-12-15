@@ -63,31 +63,44 @@ class LifeTests(unittest.TestCase):
         self.assertEqual(Session(self.path).why(event["seq"]),
                          dict(event=event, withdrawn_since=[]))
 
-    def test_guest_inputs_and_order(self):
+    def test_each_measurement_is_one_step_and_previews_receive_only_public_events(self):
         with patch.object(life, "run", wraps=runtime.run) as guest:
             current = self.session.read()
             current.apply(trial("grip", 2, 3, idle=4, tick=6, bias=5))
             current.apply(trial("lamp", 1, 4, idle=2, tick=8, bias=1))
             current.apply(dict(kind="forget", ref=1))
             preview = current.plan(3, 2)
-        # Even withdrawn samples reach CJ in their original positions.
-        # Only Terra sees the scene and bias, and only after CJ has decided.
+        # Each step receives the setup once. Only the returned public event
+        # crosses into the next query, even when later withdrawn.
         first = bytes([2, 3, 4, 6, 0])
         both = first + bytes([1, 4, 2, 8, 1])
         corrected = both + bytes([0, 1, 0, 0, 0])
         self.assertEqual([c.args for c in guest.call_args_list], [
-            ("kernel", bytes([2, 3, 4, 6])),
-            ("terra", bytes([0, 5, 2, 3, 6, 4])),
-            ("kernel", bytes(4) + first),
-            ("kernel", bytes([1, 4, 2, 8]) + first),
-            ("terra", bytes([1, 1, 1, 4, 8, 7])),
-            ("kernel", bytes(4) + both),
+            ("step", bytes([0, 5, 2, 3, 4, 6])),
+            ("step", bytes([1, 1, 1, 4, 2, 8]) + first),
             ("kernel", bytes(4) + corrected),
             ("kernel", bytes([3, 2, 0, 0]) + corrected),
         ])
         self.assertEqual(preview["decision"]["evidence"], [2])
         self.assertEqual(preview["status"]["spent"], 24)
         self.assertFalse(self.path.exists())
+
+    def test_replay_uses_whole_steps_with_binary_ticks_and_probe(self):
+        session = Session(self.path, backend="check")
+        session.commit(trial("grip", 1, 4, tick=10))
+        session.commit(trial("lamp", 3, 4, tick=13))
+        session.commit(trial("lamp", 2, 1, probe=True))
+        first = bytes([1, 4, 0, 10, 1])
+        both = first + bytes([3, 4, 0, 13, 1])
+        with patch.object(life, "run", wraps=runtime.run) as guest:
+            state = session.read()
+        self.assertEqual([c.args for c in guest.call_args_list], [
+            ("step", bytes([0, 2, 1, 4, 0, 10])),
+            ("step", bytes([1, 2, 3, 4, 0, 13]) + first),
+            ("step", bytes([1, 2, 2, 1, 0, 255]) + both),
+        ])
+        self.assertTrue(all(c.kwargs == {"backend": "check"} for c in guest.call_args_list))
+        self.assertEqual(state.status()["trials"], 3)
 
     def test_cli_plan_reopens_without_consuming_a_trial(self):
         self.session.commit(trial("grip", 3, 2, tick=6))
@@ -195,7 +208,7 @@ class LifeTests(unittest.TestCase):
         with patch.object(life, "run", wraps=runtime.run) as guest:
             with self.assertRaisesRegex(ValueError, "energy"):
                 current.apply(trial("grip", 1, 1, tick=7))
-        self.assertEqual([c.args[0] for c in guest.call_args_list], ["kernel"])
+        self.assertEqual([c.args[0] for c in guest.call_args_list], ["step"])
         self.assertEqual(current.plan(1, 1), plan)
         last = current.apply(trial("grip", 1, 1))
         self.assertEqual(last, dict(decision=plan["decision"], drive=3, cost=6, reading=1, spent=512))
@@ -205,24 +218,38 @@ class LifeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "energy"):
             current.apply(trial("grip", 1, 1))
 
-    def test_malformed_world_or_failed_acceptance_leaves_life_unmodified(self):
+    def test_malformed_step_or_failed_acceptance_leaves_life_unmodified(self):
         current = self.session.read()
         request = trial("grip", 1, 1, tick=3)
         planned = runtime.run("kernel", bytes([1, 1, 0, 3]))
-        for answers, error in (([planned, b"\x01\x05"], ValueError),
-                               ([planned, b"\x02"], ValueError),
-                               ([planned, b"\x01", RuntimeError("trap")], RuntimeError),
-                               ([planned, b"\x01", b"1 1 5 507 5 0\n\n1\n"], ValueError)):
-            with patch.object(life, "run", side_effect=answers), self.assertRaises(error):
-                current.apply(request)
-            self.assertEqual(current.status()["revision"], 0)
+        accepted = b"1 1 5 507 5 0\n\n1\n"
+        event = bytes([1, 1, 0, 3, 0])
+        malformed = [
+            planned, planned + accepted, planned + accepted + event + b"\0",
+            planned + b"1 1 5 507 5 1\n\n1\n" + event,  # conflicting signal
+            planned + b"2 1 5 507 5 0\n\n1\n" + event,  # wrong revision
+            planned + b"1 0 5 507 5 0\n\n\n" + event,   # lost trial
+            planned + b"1 1 6 506 6 0\n\n1\n" + event,  # altered cost
+            planned + b"1 1 6 506 5 0\n\n1\n" + event,  # excess charge
+            planned + b"1 1 5 506 5 0\n\n1\n" + event,  # incorrect balance
+            planned + b"1 1 5 507 5 0\n1\n\n" + event,  # unsolicited withdrawal
+            planned + b"1 1 5 507 5 0\n\n2\n" + event,  # wrong evidence
+        ]
+        for i in range(len(event)):
+            changed = event[:i] + bytes([event[i] + 2]) + event[i+1:]
+            malformed.append(planned + accepted + changed)
+        for reply in malformed:
+            with self.subTest(reply=reply):
+                with patch.object(life, "run", return_value=reply), self.assertRaises(ValueError):
+                    current.apply(request)
+                self.assertEqual(current.status()["revision"], 0)
         self.assertFalse(self.path.exists())
 
-    def test_no_fallback_or_measurement_after_kernel_failure(self):
+    def test_no_fallback_or_commit_after_step_failure(self):
         with patch.object(life, "run", side_effect=RuntimeError("trap")) as guest:
             with self.assertRaisesRegex(RuntimeError, "trap"):
                 self.session.commit(trial("lamp", 2, 3))
-        self.assertEqual([c.args[0] for c in guest.call_args_list], ["kernel"])
+        self.assertEqual([c.args[0] for c in guest.call_args_list], ["step"])
         self.assertFalse(self.path.exists())
 
 

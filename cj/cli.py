@@ -1,8 +1,9 @@
-"""Run the Origin timing experiment, or inspect a persistent life."""
+"""Build CJ, run Origin programs on Fabric, or explore a persistent life."""
 
 import argparse
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
@@ -10,6 +11,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from cj.life import SCENES, Session, trial
+from cj.runtime import invoke, machine
 
 
 def _grip_copy(state):
@@ -52,8 +54,16 @@ def arguments():
     parser = argparse.ArgumentParser(prog="./cj.sh", description=__doc__)
     parser.add_argument("--backend", choices=("fabric", "native", "check"), default="fabric",
                         help="Use Fabric, native Origin, or compare both outputs")
-    parser.add_argument("--life", type=Path, help="Journal path. Required except for demo.")
+    parser.add_argument("--life", type=Path, help="Journal path for life commands. Optional for demo.")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("build", help="Build CJ and print the executable path")
+    commands.add_parser("verify", help="Recompile and verify CJ’s embedded Origin images")
+    run = commands.add_parser("run", usage="%(prog)s SOURCE [ARG ...]",
+                              help="Compile and run an Origin file on CJ’s Fabric VM")
+    # Keep the source with the remaining words so even a literal '--' after
+    # the filename reaches the Origin program unchanged.
+    run.add_argument("program", nargs=argparse.REMAINDER, metavar="SOURCE [ARG ...]",
+                     help="Origin source file followed by its program arguments")
     commands.add_parser("demo", help="Run 12 grip trials and check the first lamp decision")
     commands.add_parser("status", help="Verify the journal and report remaining energy")
     for name, help_text in (("ask", "Preview a decision without acting"),
@@ -77,12 +87,33 @@ def arguments():
         cmd.add_argument("--at", type=int, help="Require this previous revision")
         cmd.add_argument("--op", help="Unique identifier for a retryable request")
     args = parser.parse_args()
-    if args.command != "demo" and args.life is None:
+    if args.command in ("build", "verify", "run"):
+        if args.life is not None:
+            parser.error(f"{args.command} does not accept --life")
+        if args.backend != "fabric":
+            parser.error(f"{args.command} requires the fabric backend")
+        if args.command == "run" and not args.program:
+            parser.error("run requires an Origin source file")
+    elif args.command != "demo" and args.life is None:
         parser.error("Set --life FILE before the command")
     return args
 
 
 def execute(args):
+    if args.command == "build":
+        return machine().resolve()
+    if args.command == "verify":
+        return invoke([machine(), "verify"])
+    if args.command == "run":
+        source, *words = args.program
+        data = Path(source).read_bytes()
+        # Origin permits any normal exit status from 0 to 255. Preserve
+        # that status and binary stdout. The executable buffers traps.
+        try:
+            proc = subprocess.run([machine(), "run", *words], input=data, timeout=120)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("Origin program timed out") from exc
+        raise SystemExit(proc.returncode)
     if args.command == "demo":
         if args.life:
             return demo(args.life, args.backend)
@@ -106,6 +137,12 @@ def execute(args):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(execute(arguments()), indent=2))
+        result = execute(arguments())
+        if isinstance(result, bytes):
+            sys.stdout.buffer.write(result)
+        elif isinstance(result, Path):
+            print(result)
+        else:
+            print(json.dumps(result, indent=2))
     except (ValueError, OSError, RuntimeError) as exc:
         sys.exit(f"CJ: {exc}")

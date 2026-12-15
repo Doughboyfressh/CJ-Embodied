@@ -4,7 +4,7 @@
 
 We want to build CJ, an intelligence who can grow up in a world, discover how it works and use what he learns to change what is possible there. That includes changing his own simulated biology, inventing tools and mathematics, and eventually improving the computation that makes his life possible.
 
-**Soma is CJ’s body. Continuum is CJ’s history.** Both live inside the [same Origin kernel](cj/kernel.ori) that learns and chooses his next action. [Terra](cj/terra.ori) is the world he acts in.
+**CJ is the whole system.** His language (Origin), virtual machine (Fabric), learner, body (Soma), history (Continuum) and world (Terra) run together in [one executable](cj/machine.c).
 
 **Phase 1 is open.** CJ chooses when to check his grip. Can the same experience tell him when a lamp will light?
 
@@ -16,18 +16,22 @@ We want to build CJ, an intelligence who can grow up in a world, discover how it
 
 ## Architectural constitution
 
-| Foundation | What it means |
-| --- | --- |
-| **Origin** | The programming language in which we express computations and in which CJ should eventually express his own inventions. |
-| **Fabric** | CJ’s virtual machine. It executes those computations and accounts for the resources they consume. |
-| **CJ** | The learner himself, including his body (Soma), his continuous history (Continuum), reasoning, imagination and discoveries. |
-| **Terra** | The persistent simulated universe in which CJ lives. Its independent physical consequences give him a way to find out when he is wrong. |
+CJ contains everything needed to turn a public observation into an action and experience the consequences. One distinction matters throughout the project. **What CJ simulates can exceed what his learner knows.** A switch can have a hidden delay. His learner has to discover it by acting and watching what happens.
 
-**CJ and Fabric are at the heart of this project.** We want to build a learner capable of understanding and eventually improving the very machine on which he runs. A discovery made with his hands could change how he computes. A discovery about computation could change what he can do with his hands.
+| Inside CJ | Role |
+| --- | --- |
+| [Origin](cj/origin/compiler) | His programming language and compiler. The compiler can reproduce its own bytecode and compile the learner and world. |
+| [Fabric](cj/fabric) | His virtual machine. It verifies each program and counts the instructions consumed across a complete action. |
+| [Learning kernel](cj/kernel.ori) | One learner uses the available evidence to choose a test, predict a response or withhold judgment. |
+| Soma | His body translates a decision into movement and limits what he can afford. |
+| Continuum | His history preserves actions and their costs as evidence is questioned, withdrawn and restored. |
+| [Terra](cj/terra.ori) | His simulated world determines what an action actually does. It exposes the result through his senses. |
+
+The long-term ambition is for CJ to understand and improve the machine on which he runs. A discovery made with his hands could change how he computes. A discovery about computation could change what he can do with his hands.
 
 The following sections describe the vision. [What runs today](#what-runs-today) sets out the limits of the current prototype.
 
-## CJ is the learner
+## How CJ learns
 
 When we say **cognitive kernel**, we mean CJ’s shared process for turning experience into knowledge and action. It belongs to CJ. Origin gives us a language for writing it. Fabric gives it a place to run.
 
@@ -52,7 +56,7 @@ Some project documents call evidence checking **Axiom**, imagining alternatives 
 
 ## Origin and Fabric
 
-We write CJ and Terra in **Origin** and run them on **Fabric**. CJ’s program includes his gripper, energy budget and the process that reconstructs his memories. Physical hardware supplies the real memory, processing time and energy beneath that virtual machine.
+CJ runs his **Origin** compiler on his own **Fabric** virtual machine. The compiler turns the learning kernel and Terra into distinct programs inside the executable. Each gets its own inputs and working memory. This lets them share a computer while preserving the difference between a forecast and an observation.
 
 ![Concept for a Fabric inspection station inside Terra](docs/vision/embodied/fabric.png)
 
@@ -157,10 +161,12 @@ The new code begins with one question. **When is the earliest useful moment to t
 
 1. **Remember.** [CJ](cj/kernel.ori) reads every public observation and correction in order. Through Continuum he reconstructs which observations still support a prediction and how much energy he has already spent.
 2. **Decide and move.** When possible explanations disagree, CJ chooses the most informative measurement he can afford. Through Soma he computes how far his gripper can push after closing the gap. A trial costs the idle time, the chosen number of ticks and two units for triggering and sensing.
-3. **Observe.** [Terra](cj/terra.ori) determines whether the grip holds against the load or the lamp has lit. It returns one bit. The scene name and hidden lag stay outside CJ.
+3. **Observe.** [Terra](cj/terra.ori) determines whether the grip holds against the load or the lamp has lit. It returns one bit. Only Terra receives the scene name and hidden lag. The learner sees the result after it has chosen the action.
 4. **Learn.** CJ accepts the reading, charges the action once and uses the new evidence in his next decision. On restart, the [session](cj/life.py) reruns the original actions and checks their results against the [journal](cj/journal.py).
 
-[Origin](docs/origin.md) expresses both programs. [Fabric](docs/fabric.md#run-terra-and-the-kernel) runs them by default. Python transports the events, stores the journal and checks replay. The kernel determines which memories count and what CJ can afford.
+The [CJ executable](cj/machine.c) handles the whole trial in one call. Planning, Terra’s response and acceptance into Continuum share one [Fabric instruction budget](docs/fabric.md#run-terra-and-the-kernel). If execution stops before acceptance, the journal receives nothing. Simulated body energy measures the cost of the action separately.
+
+Python still builds the executable, handles the high-level commands, stores the journal and checks replay. The initial build uses a Python seed and a C11 compiler. Once built, the executable can run trials and compile [Origin](docs/origin.md) programs on a compatible Linux host with no source checkout or build tools. The [standalone tests](tests/test_machine.py) exercise that copy in an empty directory.
 
 ### How memory changes CJ’s grip
 
@@ -201,12 +207,26 @@ Use Linux, Python 3.10 or newer, a POSIX shell and a C11 compiler available as `
 ```sh
 git clone https://github.com/Doughboyfressh/CJ-Embodied.git
 cd CJ-Embodied
+./cj.sh verify
 ./cj.sh demo
 ./origin.sh test
 python3 tests/transfer.py --backend check
 ```
 
 The demo prints JSON and uses a temporary journal. A `null` prediction means CJ withheld an answer. An onset bound of 15 means beyond the 14-tick window. Use `./cj.sh --backend check demo` to require identical results on Fabric and native Origin throughout the demo.
+
+### Try CJ’s own compiler
+
+Run the greeting or clock example with CJ. Then ask the executable to rebuild its embedded Origin compiler, learning kernel and Terra on Fabric and compare each result byte for byte.
+
+```sh
+./cj.sh run examples/hello.ori Terra
+./cj.sh run examples/clock.ori
+cj="$(./cj.sh build)"
+"$cj" verify
+```
+
+The greeting prints `Hello, Terra!`. A successful check returns `{"origin":true,"kernel":true,"terra":true}`. Each standalone program gets its own arguments, empty input and no journal. You supply the program. The learner has yet to invent or modify its own language or machine.
 
 ### Challenge a prediction in a saved life
 

@@ -15,7 +15,7 @@ typedef struct {
     size_t left;
 } Reader;
 
-static Reader open_image(const char *path) {
+Program load_program(const char *path) {
     FILE *file = fopen(path, "rb");
     if (!file) fabric_error("cannot open image");
     /* One extra byte distinguishes a full image from a truncated oversized one. */
@@ -23,8 +23,7 @@ static Reader open_image(const char *path) {
     size_t length = fread(data, 1, MAX_IMAGE + 1, file);
     int failed = ferror(file);
     if (fclose(file) != 0 || failed) fabric_error("cannot read image");
-    if (length > MAX_IMAGE) fabric_error("image too large");
-    return (Reader){data, length};
+    return load_image(data, length);
 }
 
 static const unsigned char *take(Reader *r, size_t n) {
@@ -73,8 +72,10 @@ static void operand(Reader *r, Insn *in) {
     }
 }
 
-Program load_program(const char *path) {
-    Reader r = open_image(path);
+Program load_image(const unsigned char *data, size_t length) {
+    if (length > MAX_IMAGE) fabric_error("image too large");
+    if (!data) fabric_error("missing image");
+    Reader r = {data, length};
     if (memcmp(take(&r, 4), "FAB1", 4) != 0) fabric_error("expected FAB1 header");
     Program p = {0};
     p.count = word(&r);

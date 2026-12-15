@@ -31,7 +31,13 @@ Both forward calls and recursion are legal.
 Try the [greeting and sensor clock examples](../examples/README.md) to see
 arguments and recursion. [CJ’s kernel](../cj/kernel.ori) runs Soma, Continuum
 and the learner. [Terra](../cj/terra.ori) computes the world’s response.
-Both Origin programs read binary requests with `read()`.
+They run as separate images in [one CJ executable](../cj/machine.c), each
+reading its own binary request with `read()`. The [compiler](../cj/origin/compiler)
+runs there too. `./cj.sh verify` uses that compiler to reproduce all three
+images on Fabric. `./cj.sh run examples/hello.ori Terra` compiles a file and
+runs it with the argument `Terra` and an empty standard input stream.
+
+The standalone development commands still support both compilation targets.
 Check their types from the project root, then [run them on Fabric and
 natively](fabric.md#run-terra-and-the-kernel).
 

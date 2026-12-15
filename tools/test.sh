@@ -11,8 +11,8 @@ python3 tests/fabric_compiler.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do
     # Also compare independently translated seed examples against the fixtures.
-    python3 origin/bootstrap/seed.py <"$src" >"$work/seed.c"
-    "${CC:-cc}" -std=c11 -Iorigin/runtime "$work/seed.c" -o "$work/seed"
+    python3 cj/origin/bootstrap/seed.py <"$src" >"$work/seed.c"
+    "${CC:-cc}" -std=c11 -Icj/origin/runtime "$work/seed.c" -o "$work/seed"
     "$work/seed" >"$work/seed.out"
     cmp "$work/seed.out" "${src%.ori}.out"
     ./origin.sh run "$src" >"$work/self.out"
