@@ -5,7 +5,8 @@ reading alone is insufficient. Fixed schedules make no onset forecasts.
 Energy counts idle + sample tick + two actions. Training is charged once
 across six separate lives. Every scene reports its own evaluation costs.
 The paired diagnostic reuses the trained sample and pays for a second
-trial. Neither reading enters CJ's history or repairs the original score.
+trial. Every held-out trial runs on its own fork of CJ. Neither reading
+changes the source history or repairs the original score.
 """
 
 import argparse
@@ -16,7 +17,6 @@ import sys
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from cj import runtime
 from cj.life import State, trial
 
 GRIPS = ((1, 1, 0), (4, 1, 0), (1, 4, 0), (1, 1, 4)) * 3
@@ -24,11 +24,15 @@ HELD_OUT = ((2, 2), (2, 3), (3, 4), (4, 4))
 IDLE = 2
 
 
-def measure(scene, bias, x, y, tick, first, backend):
-    packet = bytes((scene, bias, x, y, IDLE, tick))
-    reading, cost = runtime.run("terra", packet, backend=backend)
-    if reading != (tick >= first) or cost != IDLE + tick + 2:
-        raise ValueError("Terra disagrees with independent scorer")
+def measure(source, request, choice, first):
+    result = source.fork().apply(request)
+    if result["decision"] != choice:
+        raise ValueError("Trial differs from frozen decision")
+    tick = choice["tick"]
+    reading, cost = result["reading"], result["cost"]
+    if (reading != (tick >= first) or cost != request["idle"] + tick + 2 or
+            result["spent"] != source.status()["spent"] + cost):
+        raise ValueError("Trial disagrees with independent scorer")
     return reading, cost
 
 
@@ -42,7 +46,7 @@ def score(report, choices, samples, first):
         row["hits"] += hits[policy]
         row["positive_samples"] += reading
         row["energy"] += cost
-        if "onset" in choice:
+        if policy in ("trained", "cold"):
             bounds = choice["onset"]
             unresolved = bounds is None or bounds[0] != bounds[1]
             row["unresolved"] = row.get("unresolved", 0) + unresolved
@@ -74,20 +78,28 @@ def evaluate(backend="fabric"):
             result = trained.apply(trial("grip", x, y, idle, bias=bias))
             training["grip_samples"] += 1
             training["energy"] += result["cost"]
+        before = trained.status(), cold.status()
+        policies = dict(trained=(trained, 0), cold=(cold, 0),
+                        fixed_1=(cold, 1), fixed_14=(cold, 14))
         for x, y in HELD_OUT:
             # The same frozen decisions face all four worlds, including the
             # controls on which prior experience may make things worse.
-            choices = dict(trained=trained.decide(x, y, IDLE), cold=cold.decide(x, y, IDLE),
-                           fixed_1=dict(tick=1), fixed_14=dict(tick=14))
+            choices = {policy: source.decide(x, y, IDLE, tick)
+                       for policy, (source, tick) in policies.items()}
             probe = trained.decide(x, y, IDLE, probe=True)
             # Scoring key stays outside CJ. Tick 15 means dark through tick 14.
             onsets = (x + y + bias, 1, 15, x + bias)
-            for scene, (name, first) in enumerate(zip(names, onsets), 1):
-                samples = {k: measure(scene, bias, x, y, v["tick"], first, backend)
-                           for k, v in choices.items()}
+            for name, first in zip(names, onsets):
+                samples = {}
+                for policy, (source, tick) in policies.items():
+                    request = trial(name, x, y, IDLE, tick=tick, bias=bias)
+                    samples[policy] = measure(source, request, choices[policy], first)
                 score(scenes[name], choices, samples, first)
-                earlier = measure(scene, bias, x, y, probe["tick"], first, backend)
+                request = trial(name, x, y, IDLE, bias=bias, probe=True)
+                earlier = measure(trained, request, probe, first)
                 diagnose(paired[name], choices["trained"], probe, samples["trained"], earlier)
+        if before != (trained.status(), cold.status()):
+            raise ValueError("Evaluation changed a source life")
     return dict(samples_per_policy_per_case=1, training=training, scenes=scenes,
                 paired=dict(samples_per_case=2, scenes=paired))
 

@@ -1,16 +1,118 @@
-// CJ's first question: when should I measure a response?
-//
-// A query is four bytes (x, y, idle, tick). A zero query tick asks CJ
-// to choose a measurement. Query tick 255 asks for a falsification
-// probe just before an agreed onset. Five-byte observations follow with
-// the same fields plus one sensed bit. The experiment's identity and
-// private setup never enter this program.
+// CJ's body (Soma), lived history (Continuum) and timing learner.
+// The header is x, y, idle, tick. Tick 0 chooses a measurement, 255
+// requests a probe. Four zero bytes ask only to reconstruct the life.
+// Each subsequent five-byte event is a public observation or correction.
+// Private world settings and proposed answers never enter this program.
 
 fn valid(data: Text, i: Int) -> Bool {
     return at(data, i) >= 1 && at(data, i) <= 4 &&
            at(data, i+1) >= 1 && at(data, i+1) <= 4 &&
            at(data, i+2) <= 4 && (at(data, i+3) <= 14 ||
                                   (i == 0 && at(data, i+3) == 255));
+}
+
+// Soma charges for the trigger, elapsed time and one sensor sample.
+// The gripper travels one unit per tick. It must close the gap before
+// it can push against the load. Terra decides how the load responds.
+fn effort(idle: Int, tick: Int) -> Int {
+    return idle + tick + 2;
+}
+
+fn soma(gap: Int, idle: Int, tick: Int, remaining: Int) -> Int {
+    if tick == 0 { return print("0 0 0"); }
+    let drive: Int = 0;
+    if tick > gap { drive = tick - gap; }
+    let cost: Int = effort(idle, tick);
+    write(str(drive));
+    write(cat(" ", str(cost)));
+    if cost <= remaining { return print(" 1"); }
+    return print(" 0");
+}
+
+// Trial numbers are positions in the complete history, including edits.
+// 1 = available, -1 = withdrawn, 0 = correction or the reserved index 0.
+fn references(flags: List, wanted: Int) -> Int {
+    let seq: Int = 1;
+    let first: Bool = true;
+    while seq < size(flags) {
+        if get(flags, seq) == wanted {
+            if !first { write(" "); }
+            write(str(seq));
+            first = false;
+        }
+        seq = seq + 1;
+    }
+    return print("");
+}
+
+// Replay in order. A correction changes support, never the energy spent
+// taking the original measurement. No balances or flags arrive from outside.
+fn continuum(data: Text, flags: List) -> Int {
+    let capacity: Int = 512;
+    let spent: Int = 0;
+    let trials: Int = 0;
+    let cost: Int = 0;
+    let value: Int = 0;
+    let i: Int = 4;
+    push(flags, 0);
+    while i < len(data) {
+        let tag: Int = at(data, i);
+        if tag == 0 || tag == 255 {
+            // Forget/restore, then the earlier event number in little endian.
+            let ref: Int = at(data,i+1) + 256*at(data,i+2) +
+                           65536*at(data,i+3) + 16777216*at(data,i+4);
+            if ref >= size(flags) || get(flags,ref) == 0 {
+                return fail("Continuum: expected a prior trial");
+            }
+            if tag == 0 {
+                if get(flags,ref) != 1 { return fail("Continuum: already withdrawn"); }
+                set(flags,ref,-1);
+                value = 0;
+            } else {
+                if get(flags,ref) != -1 { return fail("Continuum: already active"); }
+                set(flags,ref,1);
+                value = 1;
+            }
+            cost = 0;
+            push(flags,0);
+        } else {
+            if !valid(data,i) || at(data,i+3) == 0 || at(data,i+4) > 1 {
+                return fail("Invalid kernel observation");
+            }
+            cost = effort(at(data,i+2), at(data,i+3));
+            spent = spent + cost;
+            if spent > capacity { return fail("Soma: energy exhausted"); }
+            trials = trials + 1;
+            value = at(data,i+4);
+            push(flags,1);
+        }
+        i = i + 5;
+    }
+    // Summary followed by the last event's cost and reading or edit result.
+    write(str(size(flags)-1));
+    write(cat(" ",str(trials)));
+    write(cat(" ",str(spent)));
+    write(cat(" ",str(capacity-spent)));
+    write(cat(" ",str(cost)));
+    print(cat(" ",str(value)));
+    references(flags,-1);
+    references(flags,1);
+    return capacity-spent;
+}
+
+// Only active trials constrain the search. At least three units are
+// spent per trial, so the compact search input has at most 170 rows.
+fn evidence(data: Text, flags: List) -> Text {
+    let samples: Text = slice(data,0,4);
+    let seq: Int = 1;
+    while seq < size(flags) {
+        if get(flags,seq) == 1 {
+            let i: Int = 4 + 5*(seq-1);
+            samples = cat(samples, slice(data,i,i+5));
+        }
+        seq = seq + 1;
+    }
+    return samples;
 }
 
 // Search bounded integer expressions over two public readings and
@@ -60,14 +162,17 @@ fn search(data: Text, votes: List, rule: List) -> Int {
 }
 
 // Minimize the larger surviving set after either possible reading.
-// If no split exists, measure at the agreed onset or the deadline.
-fn choose(votes: List, count: Int, low: Int, high: Int) -> Int {
+// Prefer an affordable informative test. If none is affordable, report
+// the intended test and let Soma refuse it. Never silently substitute
+// an uninformative action or move an agreed onset.
+fn choose(votes: List, count: Int, low: Int, high: Int, limit: Int) -> Int {
     if low == high {
         if low > 14 { return 14; }
         return low;
     }
     let yes: Int = 0;
     let best: Int = 0;
+    let affordable: Int = 0;
     let tick: Int = 0;
     let t: Int = 1;
     while t <= 14 {
@@ -78,26 +183,28 @@ fn choose(votes: List, count: Int, low: Int, high: Int) -> Int {
             best = split;
             tick = t;
         }
+        if t <= limit && best > 0 { affordable = tick; }
         t = t + 1;
     }
+    if affordable > 0 { return affordable; }
     return tick;
 }
 
 fn main() -> Int {
-    let data: Text = read();
-    if len(data) < 4 || len(data) > 1284 || (len(data)-4)%5 != 0 || !valid(data,0) {
-        return fail("Invalid kernel query");
+    let history: Text = read();
+    if len(history) < 4 || (len(history)-4)%5 != 0 {
+        return fail("Invalid kernel packet");
     }
-    let i: Int = 4;
-    while i < len(data) {
-        if !valid(data,i) || at(data,i+3) == 0 || at(data,i+4) > 1 {
-            return fail("Invalid kernel observation");
-        }
-        i = i + 5;
-    }
+    let status: Bool = at(history,0) == 0 && at(history,1) == 0 &&
+                       at(history,2) == 0 && at(history,3) == 0;
+    if !status && !valid(history,0) { return fail("Invalid kernel query"); }
+    let flags: List = list();
+    let remaining: Int = continuum(history,flags);
+    if status { return 0; }
+    let data: Text = evidence(history,flags);
+    let i: Int = 0;
     let votes: List = list();
     let rule: List = list();
-    i = 0;
     while i < 16 {
         push(votes,0);
         if i < 4 { push(rule,0); }
@@ -121,7 +228,7 @@ fn main() -> Int {
         if tick == 255 && low == high && low > 1 && low <= 14 {
             tick = low - 1;
         } else {
-            tick = choose(votes,count,low,high);
+            tick = choose(votes,count,low,high,remaining-effort(at(data,2),0));
         }
     }
     let positives: Int = 0;
@@ -148,5 +255,5 @@ fn main() -> Int {
         i = i+1;
     }
     print("");
-    return 0;
+    return soma(at(data,0),at(data,2),tick,remaining);
 }

@@ -4,7 +4,9 @@
 
 We want to build CJ, an intelligence who can grow up in a world, discover how it works and use what he learns to change what is possible there. That includes changing his own simulated biology, inventing tools and mathematics, and eventually improving the computation that makes his life possible.
 
-**Phase 1 is open.** The new learner and a small world run as two Origin programs on Fabric. CJ chooses when to check his grip. Can the same experience tell him when a lamp will light?
+**Soma is CJ’s body. Continuum is CJ’s history.** Both live inside the [same Origin kernel](cj/kernel.ori) that learns and chooses his next action. [Terra](cj/terra.ori) is the world he acts in.
+
+**Phase 1 is open.** CJ chooses when to check his grip. Can the same experience tell him when a lamp will light?
 
 [Run CJ](#run-cj) · [Measured results](#what-runs-today) · [How the kernel works](cj/kernel.ori) · [Earlier work](docs/continuity.md#recover-the-previous-work)
 
@@ -18,7 +20,7 @@ We want to build CJ, an intelligence who can grow up in a world, discover how it
 | --- | --- |
 | **Origin** | The programming language in which we express computations and in which CJ should eventually express his own inventions. |
 | **Fabric** | CJ’s virtual machine. It executes those computations and accounts for the resources they consume. |
-| **CJ** | The learner himself. His body, memories, reasoning, imagination and discoveries belong to one developing intelligence. |
+| **CJ** | The learner himself, including his body (Soma), his continuous history (Continuum), reasoning, imagination and discoveries. |
 | **Terra** | The persistent simulated universe in which CJ lives. Its independent physical consequences give him a way to find out when he is wrong. |
 
 **CJ and Fabric are at the heart of this project.** We want to build a learner capable of understanding and eventually improving the very machine on which he runs. A discovery made with his hands could change how he computes. A discovery about computation could change what he can do with his hands.
@@ -44,13 +46,13 @@ The design we want gives each learned relationship an executable form, a record 
 | Language | He can explain what “slippery” means here and what would change his mind. |
 | Discovery | He may invent a way to measure the first sign of slipping and reuse it elsewhere. |
 
-**Continuum is the continuity of CJ’s life.** A correction can change what he believes now while preserving what he knew when he acted. If a pressure sensor turns out to have been faulty, conclusions that relied on it need review. The fall still happened. An unrelated skill should survive.
+**CJ remembers through Continuum.** A correction can change what he believes now while preserving what he knew when he acted. If a pressure sensor turns out to have been faulty, conclusions that relied on it need review. The fall still happened. An unrelated skill should survive.
 
 Some project documents call evidence checking **Axiom**, imagining alternatives **Horizon**, and improving discovery **Genesis**. Each name describes something CJ does. All draw on the same history and answer to the same evidence.
 
 ## Origin and Fabric
 
-Our long-term target is to write CJ’s cognitive kernel, the simulation of his body and the dynamics of Terra in **Origin**, and run them on **Fabric**. Physical hardware supplies the real memory, processing time and energy beneath that virtual machine.
+We write CJ and Terra in **Origin** and run them on **Fabric**. CJ’s program includes his gripper, energy budget and the process that reconstructs his memories. Physical hardware supplies the real memory, processing time and energy beneath that virtual machine.
 
 ![Concept for a Fabric inspection station inside Terra](docs/vision/embodied/fabric.png)
 
@@ -68,7 +70,7 @@ Sharing a machine still leaves information boundaries. CJ can inspect readings a
 
 **Soma is CJ’s body.** His ability to understand the world depends on what that body can sense, how it moves and what it costs to act. We want his simulated biology to develop alongside his intelligence.
 
-| CJ in Terra | Inside Soma |
+| CJ in Terra | Inside CJ’s body |
 | --- | --- |
 | ![CJ inspecting a red ball at the stream](docs/vision/embodied/cj.png) | ![Concept of CJ’s synthetic anatomy, sensing and actuation](docs/vision/embodied/soma.png) |
 
@@ -153,9 +155,23 @@ The [full evidence requirements](docs/goal.md#evidence-required-before-leaving-p
 
 The new code begins with one question. **When is the earliest useful moment to take a measurement?**
 
-- [CJ](cj/kernel.ori) receives two public values, the idle time before a trigger and the active observations from his life. Given a choice of sample times, he chooses the tick that best separates the remaining explanations. He can take a measurement while withholding a prediction.
-- [Terra and Soma](cj/terra.ori) simulate one fresh trial at a time. A gripper closes a gap, takes up slack and applies pressure. A lamp charges a capacitor and warms a filament. Each trial returns one sensor bit and an energy cost. CJ sees neither the scene name nor the hidden lag.
-- [Origin](docs/origin.md) expresses both programs. [Fabric](docs/fabric.md#run-terra-and-the-kernel) is their default execution target. Python handles [invocation](cj/runtime.py), [journal storage](cj/journal.py) and [replay](cj/life.py). The old tabletop controller has no role in this path.
+1. **Remember.** [CJ](cj/kernel.ori) reads every public observation and correction in order. Through Continuum he reconstructs which observations still support a prediction and how much energy he has already spent.
+2. **Decide and move.** When possible explanations disagree, CJ chooses the most informative measurement he can afford. Through Soma he computes how far his gripper can push after closing the gap. A trial costs the idle time, the chosen number of ticks and two units for triggering and sensing.
+3. **Observe.** [Terra](cj/terra.ori) determines whether the grip holds against the load or the lamp has lit. It returns one bit. The scene name and hidden lag stay outside CJ.
+4. **Learn.** CJ accepts the reading, charges the action once and uses the new evidence in his next decision. On restart, the [session](cj/life.py) reruns the original actions and checks their results against the [journal](cj/journal.py).
+
+[Origin](docs/origin.md) expresses both programs. [Fabric](docs/fabric.md#run-terra-and-the-kernel) runs them by default. Python transports the events, stores the journal and checks replay. The kernel determines which memories count and what CJ can afford.
+
+### How memory changes CJ’s grip
+
+Run `./cj.sh demo` and look for `grip_comparison`. After twelve trials, CJ tries the same load on [two disposable copies of his history](tests/test_life.py). Both start with 415 energy units. The only difference is whether CJ can rely on reading 10. A reading of 1 means the grip held.
+
+| Evidence | Possible onset | Chosen tick | Gripper push | Cost | Grip at that tick |
+| --- | --- | ---: | ---: | ---: | --- |
+| All twelve readings | 7 | 7 | 4 | 11 | Held |
+| Reading 10 withdrawn | 5 or 7 | 5 | 2 | 9 | Did not hold |
+
+Withdrawing the reading changed the movement. It left earlier actions and their costs intact. The reverse influence also matters. With no active readings and inputs `1, 1`, CJ usually checks at tick 7. With six energy units left, he picks tick 4. If no useful test fits, he declines to act. A fixed request keeps its requested time even when CJ cannot pay for it.
 
 ### What CJ actually learns
 
@@ -165,7 +181,7 @@ In the demo, CJ learns from twelve grip measurements. For a new pair of inputs h
 
 ### What the comparison showed
 
-The [evaluation](tests/transfer.py) trains six independent lives with different hidden lags. Each receives twelve grip trials. For each life we freeze the history and test four unseen input pairs per scene. A hit means sampling exactly at the first positive tick. No lamp readings feed back into training.
+The [evaluation](tests/transfer.py) trains six independent lives with different hidden lags. Each receives twelve grip trials. For each life we freeze the history and test four unseen input pairs per scene. A hit means sampling exactly at the first positive tick. Each held-out measurement runs through CJ on a disposable copy, including the fixed schedules. No lamp readings feed back into training.
 
 | Scene | After grip training | Without training | Pairs contradicting the learned rule |
 | --- | ---: | ---: | ---: |
@@ -199,18 +215,18 @@ Start with a fresh path. The demo finishes with event 15, the first lamp measure
 ```sh
 ./cj.sh --life lives/cj.json demo
 ./cj.sh --life lives/cj.json why 15
-./cj.sh --life lives/cj.json ask 3 2 --idle 2 --probe
+./cj.sh --life lives/cj.json plan 3 2 --idle 2 --probe
 ./cj.sh --life lives/cj.json trial instant 3 2 --idle 2 --probe --op challenge --at 15
 ./cj.sh --life lives/cj.json ask 3 2 --idle 2
 ./cj.sh --life lives/cj.json status
 ```
 
-The preview predicts darkness at tick 6. The instant lamp is already lit. The last query now reports zero compatible rules. The old action and its explanation survive. To study the effect of that one observation, run `./cj.sh --life lives/cj.json forget 16`, repeat the query, then run `./cj.sh --life lives/cj.json restore 16`. Withdrawing a reading never refunds energy.
+`plan` shows the evidence, prediction, gripper push, cost and permission to act. It leaves the journal unchanged. Here CJ predicts darkness at tick 6 and could spend 10 units on the test. The instant lamp is already lit. The last query now reports zero compatible rules. The old action and its explanation survive. To study the effect of that one observation, run `./cj.sh --life lives/cj.json forget 16`, repeat the query, then run `./cj.sh --life lives/cj.json restore 16`. Withdrawing a reading never refunds energy.
 
-Use `--op` to retry an identical request without charging twice and `--at` to require a particular prior revision. Each life starts with 512 energy units. The journal records the experimenter’s full setup for replay. Keep it in a trusted local directory. Hashing and replay detect inconsistencies but cannot authenticate a complete replacement or rollback.
+Use `--op` to retry an identical request without charging twice and `--at` to require a particular prior revision. Each life starts with 512 energy units. The journal records the experimenter’s full setup for replay. New trial receipts also store the gripper command as `drive`. Earlier timing receipts can be replayed with that command reconstructed from the original action. Keep it in a trusted local directory. Hashing and replay detect inconsistencies but cannot authenticate a complete replacement or rollback.
 
 ### Where the earlier work lives
 
-The previous [9 × 9 tabletop, word learning and numerical demonstrations](https://github.com/Doughboyfressh/CJ-Embodied/tree/archive/tabletop) remain runnable with their original tests. The new kernel starts with fresh journals. It has yet to recover those broader abilities or the [eight earlier research families](docs/continuity.md#open-parity-checks). Keep original journals with their matching versions.
+The previous [9 × 9 tabletop, word learning and numerical demonstrations](https://github.com/Doughboyfressh/CJ-Embodied/tree/archive/tabletop) remain runnable with their original tests. CJ can reopen [timing journals from the first Origin kernel](tests/test_compatibility.py). The earlier tabletop uses its own journal format. It has yet to recover those broader abilities or the [eight earlier research families](docs/continuity.md#open-parity-checks). Keep original journals with their matching versions.
 
 **What can CJ now discover, understand or do because of something he learned earlier in his life?**

@@ -4,10 +4,17 @@ The [archived README][archive] records the last version of CJ before the embodie
 
 ## What carries forward
 
-- The [Origin compiler](../origin/compiler) and [Fabric VM](../fabric) remain the execution foundation. The new [learner](../cj/kernel.ori) and [world](../cj/terra.ori) are separate Origin programs with distinct inputs. Both support native comparison.
-- A fresh [journal](../cj/journal.py) records trials and changes to evidence. The [session](../cj/life.py) replays decisions and observations before accepting the next event. [Storage tests](../tests/test_journal.py) and [life tests](../tests/test_life.py) check recovery, retries, conflicts, selective withdrawal and replay.
+- [CJ’s Origin kernel](../cj/kernel.ori) includes Soma and Continuum. It reads the whole public event sequence, accepts corrections, reconstructs CJ’s energy, chooses a measurement and computes gripper drive. The [external world](../cj/terra.ori) returns a single sensor bit. Both programs run on the [Fabric VM](../fabric) and support native comparison.
+- The [journal](../cj/journal.py) stores trials and changes to evidence. On restart the [session](../cj/life.py) asks CJ and Terra to reproduce each result before accepting the next event. [Storage tests](../tests/test_journal.py) and [life tests](../tests/test_life.py) cover recovery, retries, conflicts, withdrawal and replay.
 - The [timing comparison](../tests/transfer.py) tests a rule from one physical process on another with aligned public inputs. It also measures incorrect transfer. The [results](../README.md#what-the-comparison-showed) leave general transfer and autonomous representation discovery open.
-- The previous tabletop task, motor wiring, demonstrated words, synthetic sequences and legacy importer are preserved together on `archive/tabletop`. Their behavior still needs independent demonstrations through the new kernel. Do not use a prior journal as a fresh timing journal.
+- The previous tabletop task, motor wiring, demonstrated words, synthetic sequences and legacy importer are preserved together on `archive/tabletop`. Their behavior still needs independent demonstrations through the new kernel. Keep tabletop journals on the matching archive branch.
+
+## Checks for CJ’s body and history
+
+- [x] [Kernel tests](../tests/test_kernel.py) verify correction order, trial references above 255, unchanged energy after withdrawal, affordable alternatives and refusal when no informative test fits. Both execution targets match the independent calculation.
+- [x] [Life tests](../tests/test_life.py) withdraw observation 10 after twelve grips. With 415 units remaining in both cases, CJ’s chosen tick changes from 7 to 5. Gripper drive drops from 4 to 2 and the same load no longer holds. Restoring the observation recovers the original decision.
+- [x] [Compatibility tests](../tests/test_compatibility.py) reopen a synthetic seven-event timing journal from `f93d381`. A retry leaves the file and the 27 spent units intact. A new trial extends the same chain to eight events and 34 units spent. Old trials have no recorded gripper command. From the first explicit `drive` onward, replay rejects missing or changed commands even if the observed bit stays the same.
+- [ ] Carry a changing physical state across trials beyond the current energy balance. Show that CJ can learn about that change, separate it from a change in the world and recover the distinction after a restart.
 
 ## Open parity checks
 

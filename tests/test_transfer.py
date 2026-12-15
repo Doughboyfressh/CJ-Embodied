@@ -7,10 +7,12 @@ import unittest
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from cj.life import State, trial
+
 if __package__:
-    from .transfer import evaluate
+    from .transfer import evaluate, measure
 else:
-    from transfer import evaluate
+    from transfer import evaluate, measure
 
 
 class TransferTests(unittest.TestCase):
@@ -18,6 +20,20 @@ class TransferTests(unittest.TestCase):
     def setUpClass(cls):
         cls.report = evaluate(backend="check")
         cls.scenes = cls.report["scenes"]
+
+    def test_held_out_trial_checks_preview_and_scorer_without_teaching_source(self):
+        source = State(backend="check")
+        source.apply(trial("grip", 1, 1, tick=2, bias=0))
+        before = source.status()
+        choice = source.decide(2, 2, idle=2, tick=4)
+        request = trial("lamp", 2, 2, idle=2, tick=4, bias=0)
+        self.assertEqual(measure(source, request, choice, first=4), (1, 8))
+        with self.assertRaisesRegex(ValueError, "frozen decision"):
+            measure(source, request, dict(choice, evidence=[]), first=4)
+        with self.assertRaisesRegex(ValueError, "independent scorer"):
+            measure(source, request, choice, first=5)
+        self.assertEqual(source.status(), before)
+        self.assertEqual(source.decide(2, 2, idle=2, tick=4), choice)
 
     def test_frozen_grip_rule_beats_cold_sampling_on_lamp(self):
         lamp = self.scenes["lamp"]
@@ -28,6 +44,8 @@ class TransferTests(unittest.TestCase):
         # Waiting until the deadline guarantees light but misses every onset.
         self.assertEqual(lamp["fixed_14"]["positive_samples"], 24)
         self.assertEqual(lamp["fixed_14"]["hits"], 0)
+        for policy in ("fixed_1", "fixed_14"):
+            self.assertEqual(set(lamp[policy]), {"hits", "positive_samples", "energy"})
 
     def test_negative_transfer_and_false_confidence_remain_visible(self):
         for name in ("bypass", "instant", "broken"):

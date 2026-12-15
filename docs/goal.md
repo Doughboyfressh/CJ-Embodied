@@ -26,10 +26,12 @@ The [architectural constitution](../README.md#architectural-constitution) define
 | --- | --- | --- |
 | [Origin](origin.md) | Express executable computations | Self-hosting compiler with a Python seed and C11 runtime |
 | [Fabric](fabric.md) | Execute and bound computation | Software VM with a reproducible compiler image. Both the learner and Terra run on Fabric and can be checked against native execution. |
-| CJ | Sense, remember, reason, learn and act through one continuous life | Reject inconsistent timing rules, choose a measurement, forecast or abstain, and probe the boundary of a prediction |
-| Terra | Supply the world and physical consequences | One grip or lamp trial at a time with hidden lag and one observed bit |
+| [CJ](../cj/kernel.ori) | Sense, remember, reason, learn and act through one continuous life | Reconstruct body and memory, test timing rules, plan a measurement within budget, drive the gripper and learn from its outcome |
+| [Terra](../cj/terra.ori) | Supply the world and physical consequences | One external response to CJ’s action, with hidden load conditions or lamp dynamics |
 
-**Continuum** is CJ’s history, recorded in the [journal](../cj/journal.py) and reconstructed through [replay](../cj/life.py). **Soma** is his body, represented here by a simplified gripper, one sensor reading per trial and an energy budget.
+**Soma** and **Continuum** are parts of CJ. The same Origin program reconstructs the energy he has spent and the readings he can still rely on. When he withdraws a reading, it can change the timing and travel of his next grip. When energy is low, he can choose an earlier measurement that still distinguishes competing rules. The simulator receives the resulting action. It cannot select CJ’s memories or set his remaining energy.
+
+The host keeps the [journal](../cj/journal.py) and [replays](../cj/life.py) decisions and consequences for verification. Only public events reach CJ. His present body has one gripper, one binary observation per trial and a finite energy reserve. Each trial resets the external apparatus. Persistent objects, fatigue and biological adaptation remain future work.
 
 Three names describe capabilities within CJ. **Axiom** concerns what evidence supports a claim. Current checks cover rule consistency, execution agreement and replay. The earlier Origin policy is archived and matching it remains an open task. **Horizon** concerns imagined consequences. Today CJ can preview a step without changing his history. **Genesis** concerns improving how CJ discovers things. The search policy in the new kernel is still supplied by the programmer.
 
@@ -67,7 +69,7 @@ These boxes remain open until a reproducible test and independent review support
 
 Consider a wet object that slips. A discovery about friction might improve CJ's grip, suggest a new fingertip texture, motivate a tool or change the work surface. To separate causes, compare the original and proposed body on both the original and changed surface. Test other objects, wear, energy use and unexpected failure modes before keeping any change.
 
-Soma could develop richer perception, muscles, fatigue, thermal regulation and repair. Terra could grow from a stream into a persistent environment with materials, water, weather, organisms, tools, settlements and shared scientific work. New instruments could make previously hidden phenomena observable. Simulate finer detail where an experiment needs it and test whether coarser simulation changes its conclusions.
+CJ’s body could develop richer perception, muscles, fatigue, thermal regulation and repair. Terra could grow from a stream into a persistent environment with materials, water, weather, organisms, tools, settlements and shared scientific work. New instruments could make previously hidden phenomena observable. Simulate finer detail where an experiment needs it and test whether coarser simulation changes its conclusions.
 
 CJ might eventually propose concepts, mathematical languages, scientific experiments and changes to Origin or Fabric. Sandbox such proposals, account for physical computing limits and compare against the last working system. Preserve the original world and the distinction between lived experience and alternative worlds. No claim of open-ended self-improvement or superintelligence follows from today's tests.
 

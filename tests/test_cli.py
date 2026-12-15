@@ -33,7 +33,11 @@ class Commands(unittest.TestCase):
         self.assertEqual(demo["cold"]["models"], 608)
         self.assertEqual(demo["lamp"]["decision"], demo["trained"])
         self.assertIsNone(demo["without_trial_10"]["prediction"])
+        self.assertEqual(demo["grip_comparison"], dict(
+            all_readings=dict(remaining_before=415, tick=7, drive=4, cost=11, reading=1),
+            without_trial_10=dict(remaining_before=415, tick=5, drive=2, cost=9, reading=0)))
         self.assertEqual(demo["replayed"]["revision"], 15)
+        self.assertEqual(demo["replayed"]["spent"], 108)
         before = self.path.read_bytes()
         self.command("demo", reject=True)
         query = ["3", "2", "--idle", "2"]

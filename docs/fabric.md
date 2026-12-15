@@ -41,49 +41,63 @@ invoking the Python seed or a native C compiler again.
 
 ## Run Terra and the kernel
 
-[Terra](../cj/terra.ori) simulates a fresh trial. [CJ’s kernel](../cj/kernel.ori)
-fits possible response times to public observations. From the project root,
-compare Fabric with native execution for two grip trials and a prediction.
+[CJ’s kernel](../cj/kernel.ori) chooses a sample tick, computes gripper
+drive and checks the energy budget. [Terra](../cj/terra.ori) receives
+`scene bias x y tick drive` and returns one signal byte. Scene (0–4)
+and bias (0–5) stay private to Terra. Soma supplies the drive (0–13).
+
+From the project root, run five grip trials and ask CJ to predict the
+reading at tick 7. The [runner](../cj/runtime.py) checks that Fabric and
+native execution produce identical bytes on every call.
 
 ```sh
 python3 - <<'PYTHON'
-from subprocess import check_output
+from cj.runtime import run
 
-def run(name, data):
-    source = f"cj/{name}.ori"
-    guest = check_output(["./origin.sh", "run-fabric", source], input=data)
-    native = check_output(["./origin.sh", "run", source], input=data)
-    assert guest == native
-    return guest
+def plan(tick, history):
+    query = bytes([2, 3, 0, tick])  # x, y, idle, requested tick
+    return run("kernel", query + history, backend="check").decode().splitlines()
 
-rows = b""
-for tick in (5, 6):
-    public = bytes([2, 3, 0, tick])  # x, y, idle, sample tick
-    reading, energy = run("terra", bytes([0, 1]) + public)  # scene, bias
-    print(tick, reading, energy)
-    rows += public + bytes([reading])
+history = b""
+for _ in range(5):
+    reply = plan(0, history)
+    tick = int(reply[3].split()[1])
+    drive, cost, ready = map(int, reply[4].split())
+    assert ready
+    grip = bytes([0, 1, 2, 3, tick, drive])
+    signal = run("terra", grip, backend="check")
+    print(tick, drive, cost, signal[0])
+    history += bytes([2, 3, 0, tick]) + signal
 
-query = bytes([2, 3, 0, 7])
-print(run("kernel", query + rows).decode().strip())
+print(*plan(7, history), sep="\n")
 PYTHON
 ```
 
-Terra returns two bytes per trial, the reading and energy spent. The first
-lines are `5 0 7` and `6 1 8`. The grip becomes secure at tick 6. The kernel
-receives only the query and up to 256 observation rows, keeping the scene
-and bias private. Use 1–4 for each of `x` and `y`, 0–4 for idle time and
-1–14 for the sample tick. Query tick 0 asks CJ to choose a tick. Query tick 255 requests a probe.
-If every remaining candidate agrees on a first positive tick from 2 to 14,
-the probe samples one tick earlier. Otherwise it uses the usual selection.
-With contradictory evidence both automatic modes return tick 0 and abstain.
-Only ticks 1 to 14 are valid in prior observations.
+The trials print `tick drive cost signal`. CJ chooses ticks 9, 4, 7, 6 and 5.
+All 30 surviving models agree the grip becomes secure at tick 6. The final
+prediction leaves 471 of 512 energy units available.
 
-The final line is `30 7 1 6 6 30 0 0 0 0`. Its fields are
-`models tick prediction low high positives a b c d`. All 30 surviving
-models predict a positive reading at tick 7. Both onset bounds are 6.
-A prediction of `-1` means abstention. Only a unique model reports its
-coefficients for `a*x + b*y + c - d*idle`. Onset is clamped to 1–15,
-where 15 means beyond the observation window.
+| Kernel reply line | Fields | Final query |
+|---|---|---|
+| 1 | Events, trials, spent, remaining, last cost, last reading or edit result | `5 5 41 471 7 0` |
+| 2 | Event numbers of withdrawn trials | Empty |
+| 3 | Event numbers of active trials | `1 2 3 4 5` |
+| 4 | Models, tick, prediction, onset bounds, positive votes, coefficients | `30 7 1 6 6 30 0 0 0 0` |
+| 5 | Soma’s drive, cost and permission to act | `5 9 1` |
+
+Use 1–4 for `x` and `y`, 0–4 for idle time and 1–14 for measured ticks.
+Query tick 0 lets CJ choose. Tick 255 requests a probe one tick before an
+agreed onset of 2–14, falling back to automatic choice otherwise. Both
+automatic modes return tick 0 if no model survives. A prediction of
+`-1` means abstention. Only a unique model reports coefficients
+for `a*x + b*y + c - d*idle`. Onsets are clamped to 1–15, with 15 beyond
+the observation window.
+
+Continuum replays five-byte events after the query. A trial contains
+`x y idle tick signal`. To withdraw or restore a trial, use byte 0 or 255
+respectively followed by its one-based event number as a little-endian
+`u32`. Corrections preserve energy spent. A four-byte zero header requests
+only the first three reply lines.
 
 ## Image format
 

@@ -29,8 +29,9 @@ Both forward calls and recursion are legal.
 ## Programs in this repository
 
 Try the [greeting and sensor clock examples](../examples/README.md) to see
-arguments and recursion. [Terra](../cj/terra.ori) and [CJ’s kernel](../cj/kernel.ori)
-are separate Origin programs. Both read binary requests with `read()`.
+arguments and recursion. [CJ’s kernel](../cj/kernel.ori) runs Soma, Continuum
+and the learner. [Terra](../cj/terra.ori) computes the world’s response.
+Both Origin programs read binary requests with `read()`.
 Check their types from the project root, then [run them on Fabric and
 natively](fabric.md#run-terra-and-the-kernel).
 

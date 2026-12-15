@@ -12,6 +12,13 @@ if __name__ == "__main__":
 from cj.life import SCENES, Session, trial
 
 
+def _grip_copy(state):
+    """Compare a physical outcome on a copy without giving CJ an extra lesson."""
+    result = state.fork().apply(trial("grip", 3, 2, 2))
+    return dict(remaining_before=state.status()["remaining"], tick=result["decision"]["tick"],
+                drive=result["drive"], cost=result["cost"], reading=result["reading"])
+
+
 def demo(path, backend):
     """The harness sets up four grips. CJ chooses every sample time."""
     life = Session(path, backend=backend)
@@ -24,17 +31,21 @@ def demo(path, backend):
         event = life.commit(trial("grip", *setup), expected=n)
         result = event["result"]
         trace.append(dict(trial=n+1, models=result["decision"]["models"],
-                          tick=result["decision"]["tick"], reading=result["reading"]))
+                          tick=result["decision"]["tick"], drive=result["drive"],
+                          reading=result["reading"]))
     # Forecast on a different input before the first lamp reading. Test
     # dependence on the grip evidence before any lamp evidence exists.
-    learned = life.read().decide(3, 2, 2)
+    trained = life.read()
+    learned = trained.decide(3, 2, 2)
     life.commit(dict(kind="forget", ref=10), expected=12)
-    withdrawn = life.read().decide(3, 2, 2)
+    revised = life.read()
+    withdrawn = revised.decide(3, 2, 2)
+    copies = dict(all_readings=_grip_copy(trained), without_trial_10=_grip_copy(revised))
     life.commit(dict(kind="restore", ref=10), expected=13)
     lamp = life.commit(trial("lamp", 3, 2, 2), expected=14, op="first-lamp")
     reopened = Session(path, backend=backend)
     return dict(cold=before, grip=trace, trained=learned, without_trial_10=withdrawn,
-                lamp=lamp["result"], replayed=reopened.read().status())
+                grip_comparison=copies, lamp=lamp["result"], replayed=reopened.read().status())
 
 
 def arguments():
@@ -46,6 +57,7 @@ def arguments():
     commands.add_parser("demo", help="Run 12 grip trials and check the first lamp decision")
     commands.add_parser("status", help="Verify the journal and report remaining energy")
     for name, help_text in (("ask", "Preview a decision without acting"),
+                            ("plan", "Inspect CJ’s evidence, grip and energy before acting"),
                             ("trial", "Measure one response in Terra")):
         cmd = commands.add_parser(name, help=help_text)
         if name == "trial":
@@ -81,8 +93,9 @@ def execute(args):
         return life.read().status()
     if args.command == "why":
         return life.why(args.ref)
-    if args.command == "ask":
-        return life.read().decide(args.x, args.y, args.idle, args.tick, probe=args.probe)
+    if args.command in ("ask", "plan"):
+        plan = life.read().plan(args.x, args.y, args.idle, args.tick, probe=args.probe)
+        return plan if args.command == "plan" else plan["decision"]
     if args.command == "trial":
         request = trial(args.scene, args.x, args.y, args.idle, args.tick, args.bias,
                         probe=args.probe)
