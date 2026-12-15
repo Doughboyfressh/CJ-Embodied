@@ -975,14 +975,28 @@ fn active(log: List, id: Int) -> Bool {
     return observation(event(log, id)) && get(log, slot(id) + 77) == 0;
 }
 
+// All questions accumulate distinct predictions in the same way. Empty
+// means no proposal, one value means agreement, and a second distinct
+// value witnesses a persistent conflict. Repeating a vote adds no weight.
+fn offer(agreement: List, value: Int) -> Int {
+    if size(agreement) == 0 || (size(agreement) == 1 && get(agreement, 0) != value) {
+        push(agreement, value);
+    }
+    return size(agreement);
+}
+
 // A unanimous answer for this cube need not identify a unique rule.
 // Keep a disagreement distinct from evidence that eliminates every rule.
 fn decision(rules: List, rows: List, cube: Int) -> Int {
-    if size(rules) == 0 { return 3; }
-    let count: Int = votes(rules, rows, cube);
-    if count == size(rules) { return 1; }
-    if count == 0 { return 0; }
-    return 2;
+    let agreement: List = list();
+    let i: Int = 0;
+    while i < size(rules) {
+        if floats(get(rules, i), rows, cube) { offer(agreement, 1); } else { offer(agreement, 0); }
+        i = i + 1;
+    }
+    if size(agreement) == 0 { return 3; }
+    if size(agreement) > 1 { return 2; }
+    return get(agreement, 0);
 }
 
 // A cycle learns arbitrary values, not the shape of a wave. Each slot is
@@ -1048,6 +1062,7 @@ fn runStage(log: List, model: List, name: Int, x: Int, result: List) -> Int {
     push(result, x);
     push(result, get(model, 1));
     let code: Int = get(model, 0);
+    let agreement: List = list();
     if get(model, 1) != 1 { set(result, 2, 0); }
     let i: Int = 2;
     while i < size(model) {
@@ -1071,18 +1086,20 @@ fn runStage(log: List, model: List, name: Int, x: Int, result: List) -> Int {
                 if options % 257 > 0 {
                     let other: Int = lessonValue(log, options % 257, x);
                     if other == 2000000 { code = 5; }
-                    if code != 5 && value != other { code = 2; }
+                    offer(agreement, other);
                 }
             } else {
                 value = evaluate(tag, intercept, x);
             }
         }
-        if i == 2 {
-            set(result, 1, value);
-        } else {
-            if code != 5 && code != 8 && get(result, 1) != value { code = 2; }
-        }
+        offer(agreement, value);
         i = i + 2;
+    }
+    // Preserve an out-of-range step or an unfilled cycle even if some
+    // of the defined alternatives already disagree.
+    if code == 1 {
+        if size(agreement) > 1 { return 2; }
+        set(result, 1, get(agreement, 0));
     }
     return code;
 }
@@ -6087,7 +6104,7 @@ fn examine(input: Text) -> Int {
 // Study reads the same live final measurements as ordinary decisions.
 // Sort by the input coordinate. Keep independent reports at the same
 // coordinate in journal order so a contradiction can never disappear.
-fn studyObservations(log: List, name: Int) -> Int {
+fn studyIds(log: List, name: Int) -> List {
     let ids: List = list();
     let id: Int = 1;
     while id <= logSize(log) {
@@ -6102,12 +6119,16 @@ fn studyObservations(log: List, name: Int) -> Int {
         }
         id = id + 1;
     }
+    return ids;
+}
+
+fn studyObservations(log: List, name: Int, ids: List) -> Int {
     write(cat("study|", nameText(name)));
     write("|");
     let i: Int = 0;
     while i < size(ids) {
         if i > 0 { write("/"); }
-        id = get(ids, i);
+        let id: Int = get(ids, i);
         write(str(id));
         write(",");
         write(str(inputOf(log, id)));
@@ -6156,7 +6177,22 @@ fn replay(rows: List, log: List, cube: Int, input: Text, engine: Bool) -> Int {
     if !engine || argc() == 1 { return 0; }
     let target: Text = arg(2);
     let source: Int = 0;
-    if arg(1) == "--study" { return studyObservations(log, nameId(target)); }
+    if arg(1) == "--study" || arg(1) == "--focus" {
+        let name: Int = nameId(target);
+        let ids: List = studyIds(log, name);
+        if arg(1) == "--focus" {
+            // A disputed coordinate is still observed. Each sorted coordinate
+            // can advance the gap once, irrespective of its reported values.
+            let gap: Int = 0;
+            let item: Int = 0;
+            while item < size(ids) {
+                if inputOf(log, get(ids, item)) == gap { gap = gap + 1; }
+                item = item + 1;
+            }
+            proof(rows, log, cube, epoch, ticks, score, name, 0, gap, 0);
+        }
+        return studyObservations(log, name, ids);
+    }
     if arg(1) == "--query" {
         if len(target) > 0 && at(target, 0) == 64 {
             source = reference(log, slice(target, 1, len(target)));
@@ -6170,12 +6206,20 @@ fn replay(rows: List, log: List, cube: Int, input: Text, engine: Bool) -> Int {
     }
     if arg(1) != "--view" || target != "0" { source = reference(log, target); }
     if argc() == 4 { eventProof(rows, log, cube, epoch, ticks, score, source); }
-    if arg(1) == "--probe" {
+    if arg(1) == "--probe" || arg(1) == "--branch" {
         let omit: Int = reference(log, arg(3));
         let outer: Int = outerOf(log, source);
         let inner: Int = innerOf(log, source);
-        if event(log, source) != 5 || !active(log, omit) ||
-           (!relevant(outerOf(log, omit), outer, inner) && !usesSource(rows, log, cube, source, outerOf(log, omit))) {
+        if event(log, source) != 5 || !active(log, omit) {
+            fail("Expected a prediction and relevant active evidence.");
+        }
+        if !relevant(outerOf(log, omit), outer, inner) && !usesSource(rows, log, cube, source, outerOf(log, omit)) {
+            // Only the joint replay knows which additional sequences took
+            // part. Its host must verify membership and recompute the vote.
+            // Removing such a donor leaves the ordinary witness unchanged.
+            if arg(1) == "--branch" && outer != 0 && event(log, omit) == 13 {
+                return eventProof(rows, log, cube, epoch, ticks, score, source);
+            }
             fail("Expected a prediction and relevant active evidence.");
         }
         return proof(rows, log, cube, epoch, ticks, score, outer, inner, inputOf(log, source), omit);
@@ -6212,7 +6256,55 @@ fn heldOut(rows: List) -> Int {
     return sample(rows, 75, 125, 0, 0);
 }
 
+// Fold checked stage predictions with the supported study proposals.
+// The caller supplies a verified permission ceiling. An observation
+// conflict or dissent can revoke it. A proposal can never increase it.
+// This pure operation cannot mutate a journal or issue a receipt.
+fn resolveClaims(input: Text) -> Int {
+    // Presence, offset signed value, permission mask, observation conflict,
+    // candidate count and up to six individual unsigned predictions.
+    if len(input) > 46 { return fail("Oversized decision input."); }
+    let fields: List = list();
+    let pos: Int = 0;
+    while pos < len(input) {
+        let stop: Int = pos;
+        while stop < len(input) && at(input, stop) != 10 { stop = stop + 1; }
+        if stop == len(input) || size(fields) >= 11 { return fail("Invalid decision input."); }
+        push(fields, natural(slice(input, pos, stop), 7));
+        pos = stop + 1;
+    }
+    if size(fields) < 5 { return fail("Missing decision fields."); }
+    let base: Int = get(fields, 0);
+    let value: Int = get(fields, 1);
+    let mask: Int = get(fields, 2);
+    let blocked: Int = get(fields, 3);
+    if base > 1 || blocked > 1 || get(fields, 4) + 5 != size(fields) {
+        return fail("Invalid decision fields.");
+    }
+    let agreement: List = list();
+    if base == 1 {
+        if value < 983009 || value > 3016991 || (mask != 1 && mask != 3 && mask != 7) {
+            return fail("Invalid decision value or permissions.");
+        }
+        offer(agreement, value - 2000000);
+    } else {
+        if value != 0 || mask != 0 { return fail("Unexpected decision value or permissions."); }
+    }
+    let i: Int = 5;
+    while i < size(fields) {
+        if get(fields, i) > 9999 { return fail("Invalid study value."); }
+        offer(agreement, get(fields, i));
+        i = i + 1;
+    }
+    if blocked == 1 || size(agreement) > 1 { return print("conflict||0"); }
+    if size(agreement) == 0 { return print("withheld||0"); }
+    let status: Text = "provisional|";
+    if base == 1 { status = "accepted|"; }
+    return print(cat(status, cat(str(get(agreement, 0)), cat("|", str(mask)))));
+}
+
 fn main() -> Int {
+    if argc() == 1 && arg(0) == "--resolve" { return resolveClaims(read()); }
     if argc() == 1 && arg(0) == "--product" { return productCheck(read()); }
     if argc() == 1 && arg(0) == "--framework" { return frameworkCheck(read()); }
     if argc() == 1 && arg(0) == "--contrast" { return contrastCheck(read()); }
@@ -6223,11 +6315,11 @@ fn main() -> Int {
     if argc() > 0 {
         let single: Bool = arg(0) == "--one-test" || arg(0) == "--replay" || arg(0) == "--engine";
         let readMode: Bool = arg(1) == "--preview" || arg(1) == "--view";
-        let query: Bool = argc() == 3 && (arg(1) == "--query" || arg(1) == "--study" || readMode);
+        let query: Bool = argc() == 3 && (arg(1) == "--query" || arg(1) == "--study" || arg(1) == "--focus" || readMode);
         let full: Bool = argc() == 4 && ((readMode && arg(3) == "--current") ||
-            (arg(1) == "--view" && arg(3) == "--audit") || arg(1) == "--probe");
+            (arg(1) == "--view" && arg(3) == "--audit") || arg(1) == "--probe" || arg(1) == "--branch");
         if !(argc() == 1 && single) && !(arg(0) == "--engine" && (query || full)) {
-            fail("Usage: stream [--one-test | --replay | --engine [--study NAME | --query Q | --preview N | --view N [--audit] | --probe N M]]");
+            fail("Usage: stream [--one-test | --replay | --engine [--study NAME | --focus NAME | --query Q | --preview N | --view N [--audit] | --probe N M]]");
         }
         budget = 1;
     }

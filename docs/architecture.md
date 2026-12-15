@@ -14,6 +14,61 @@ and natively. The two executions must agree byte for byte.
 3. Every question uses the same decision header with its verdict, result and whether a unique explanation survives. Origin checks the intended use against this decision. Answering one question needs agreement at that input. Generalization needs a unique rule at each step. Acting on a saved prediction also requires current evidence and a unique explanation at each discovery stage.
 4. The [runner](../cj/engine.py) checks the output against the requested subjects and inputs. The store verifies every previous receipt and publishes at most one new record. A retry returns the original receipt alongside current evidence for its question. The most recent event may concern something else.
 
+### One executable decision
+
+The [profile contract](../tests/profile_contract.py) enumerates every command
+and arity. If the common replay fails, a request must fail before publication.
+The only persistent writer is [the store](../cj/store.py). An experiment
+under `tools/` can generate candidates and measure errors. It cannot commit
+an answer or change what a saved prediction permits.
+
+1. **Rebuild the prefix.** [Axiom](../cj/axiom.ori) supplies a witness for
+   each revision. Both targets must return the same bytes. The runner checks
+   which observations, lessons and scopes were available then. The
+   [replay](../cj/kernel.py) sees each change in that order before processing
+   the next one. Its cache lasts one request and keys evidence by immutable
+   event IDs, including donor IDs.
+2. **Execute the alternatives.** [One interpreter](../cj/program.py) runs
+   expressions built from integer operations, tables, tests, composition,
+   earlier measurements and bounded iteration. A missing cell abstains.
+   [Recipes](../cj/recipes.py) reconstruct even nested choices from earlier
+   lessons. [Discoveries](../cj/learning.py) must reproduce the design,
+   validation, monitoring and available future checks. A learned equation
+   must agree with its graph. Saved files supply no executable code.
+3. **Resolve each input.** Ordinary alternatives and independently tested
+   forecasts contribute their values. Duplicate values carry no extra
+   weight. Origin uses the same `offer` operation for the stream, numeric
+   procedures and the combined vote. The host [checks agreement](../cj/evaluation.py)
+   independently. A conflict at an inner stage stops the whole calculation.
+   A provisional value can feed an executable outer rule, but the result
+   remains provisional. Only an ordinary witness can supply permissions.
+4. **Replay any proposed use.** Recheck original permissions, current
+   results and the first loss of support before publishing. A new donor
+   can retire a prediction even when none of the target's measurements
+   changed. The loss propagates through frozen scopes, lessons and plans.
+   A probe temporarily removes a report from the same decision. It never
+   appends the resulting prediction. [Tests](../tests/decision_conflict.py)
+   cover both composition orders, reuse at a different input, dissent,
+   withdrawal, an edited receipt and a simulated evaluator mismatch.
+
+The same interpreter runs [search tactics](../cj/tactics.py) on earlier
+lesson roles and measured question costs. One form of [cross-task reuse](../cj/practice.py)
+learns a coordinate from a different, already measured sequence. It tries
+that coordinate on the history of roles in a search. Donor observations
+must predate the first solved lesson. A late repair cannot retroactively
+justify an earlier choice. The first ten or more solutions select a readout.
+At least twelve subsequent solutions must confirm it. On the same frozen
+question bank it must cost less than every fixed control and their rolling
+winner. A truncated bank or another active learned strategy prevents deployment.
+Every possible reply retains a branch. Only the order of measurement changes.
+
+The proposal searches and their evidence requirements remain specialized.
+Python performs the common expression execution, some discovery and search
+evaluation. Origin independently computes catalog results, checks selected
+mathematical witnesses and resolves votes on Fabric and the native runtime.
+A standalone Origin demonstration has no persistent profile or Python
+discovery search. Complete self-hosting of the learner remains open.
+
 ### Reasoning over the journal
 
 An observation belongs to one subject. In memory, its journal row has room
@@ -324,8 +379,8 @@ stay outside the planner and the journal.
 A [sequence study](study.md) can work with measured values even if
 there are no saved solutions. Both Origin runtimes and the host check
 the active observations against the same journal. A question about
-the first missing input can also consult this evidence directly from
-the verified question replay. The existing decision retains authority.
+the first missing input uses this evidence during the same replay,
+even when an ordinary procedure already supplies a value.
 
 The [search](../cj/study_search.py) proposes an order for reading
 previous values. Given just the measurements and order, Axiom derives
@@ -377,7 +432,7 @@ The [study coordinator](../cj/learning.py) receives the verified journal
 revision for a question, saved prediction review or explicit study.
 A shared [evidence and evaluation module](../cj/evaluation.py) handles
 input conflicts, validation, tie resolution and the provisional decision.
-Each model still supplies its own design and prediction procedure.
+Each model supplies a proposal and an independently checkable witness.
 The coordinator compares continuations across methods and asks for
 a measurement when independently supported hypotheses diverge.
 
@@ -389,7 +444,8 @@ one reachable subsystem. Both Axiom runtimes evaluate the selected
 graphs with `--framework` or `--product`. The [closure check](../cj/equations.py)
 can derive an equivalent table or a cycle of operations for further
 predictions. See [the evidence, bounds and evaluation](frameworks.md).
-The ordinary catalog and planner retain their existing authority.
+A supported dissent can veto an ordinary decision. Agreement with a
+forecast can never increase the permission granted by the catalog.
 
 ### Revising a decision
 

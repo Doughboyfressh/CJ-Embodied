@@ -1,7 +1,6 @@
 """One journal revision, one study, one provisional decision."""
 
-from . import analogy, equations, evaluation, framework, inquiry, rewrite, study, transfer
-from .study_primitives import predict
+from . import analogy, evaluation, inquiry, program, study, transfer
 
 
 def rollout(name, candidate, series, horizon=12):
@@ -9,28 +8,68 @@ def rollout(name, candidate, series, horizon=12):
     n = len(series)
     if not 1 <= horizon <= 268 - n or candidate["status"] != "supported":
         raise ValueError("Expected a supported rule and bounded horizon")
+    return program.rollout(program.compile_candidate(name, candidate), series, horizon)
+
+
+def _checked(name, candidate, data):
+    """Reconstruct the design, every test, the monitored tail and the sparse horizon."""
+    series = data.prefix
+    n, end = len(series), candidate["end"]
+    tests = 6 if name in ("transfer", "relation") else 12
+    # Lag fitting starts at 12. Every later value, including the first
+    # withheld one, must follow from earlier values alone.
+    seed = series[:12] if name == "report" else []
+    expr = program.compile_candidate(name, candidate)
+    path = seed + program.rollout(expr, seed, n + 12 - len(seed))
+    if (not len(seed) <= end <= n - tests or path[:n] != series
+            or len(path) <= n or (name != "report" and len(path) != n + 12)):
+        raise ValueError("Executable proposal disagrees with its measured history")
+    if "law" in candidate:
+        graph = program.compile_candidate(name, dict(model=candidate["model"]))
+        if program.rollout(graph, [], n + 12) != path:
+            raise ValueError("Visible law and graph disagree")
+    check = evaluation.judge(series, path, end, end + tests, data.values)
     if name == "report":
-        model = candidate["model"]
-        history = series.copy()
-        for _ in range(horizon):
-            y = predict(model["program"], model["order"], history)
-            if y is None:
-                break
-            history.append(y)
-        return history[n:]
-    if name in ("framework", "analogy"):
-        if "law" in candidate:
-            return [equations.predict(candidate["law"], i) for i in range(n, n + horizon)]
-        return [framework.predict(candidate["model"], i) for i in range(n, n + horizon)]
-    return [candidate["labels"][r] for r in rewrite.generate(candidate["grammar"], n + horizon)[n:]]
+        rows = candidate["trials"]
+        checks = [(r["input"], r["predicted"], r["actual"]) for r in rows]
+        valid = checks == [(i, path[i], series[i]) for i in range(end, n)]
+    else:
+        valid = candidate["validation"] == check["validation"]
+    if not valid or check["status"] != "supported" or candidate["forecast"] != check["forecast"]:
+        raise ValueError("Executable proposal disagrees with its validation or forecast")
+    return expr, path[n:]
 
 
-def _disagreement(record, data):
+def checked_source(history, *, native=False):
+    """Lend only an independently replayed recurrence from the current evidence."""
+    if history.conflict is None and len(history.prefix) >= 60:
+        source = inquiry.analyze(history.prefix, sparse=history.values, native=native)
+        if source["status"] == "supported":
+            _checked("framework", source, history)
+            return source
+    return None
+
+
+def _check_donors(record, histories):
+    """Check the exact grammar versions that contributed to a transfer."""
+    used = set()
+    for key in ("transfer", "relation"):
+        cross = record.get(key)
+        if cross and cross["status"] == "supported":
+            used.update(zip(cross["pair"], cross["versions"]))
+    for name, version in sorted(used):
+        source = record["transfer"]["sources"][name]
+        if source["status"] != "supported":
+            raise ValueError("Unsupported rewrite donor")
+        if version:
+            source = dict(source, grammar=source["alternatives"][version - 1])
+        _checked("replacement", source, histories[name])
+
+
+def _disagreement(paths, data):
     """Ask for the first missing measurement on which supported families disagree."""
-    support = record["decision"]["support"]
-    if len(support) < 2:
+    if len(paths) < 2:
         return None
-    paths = {key: rollout(key, record[key], data.prefix) for key in support}
     for j in range(12):
         x = len(data.prefix) + j
         predictions = {key: path[j] for key, path in paths.items() if j < len(path)}
@@ -54,24 +93,25 @@ def review(evidence, events, *, native=False):
         # Matching variable-length rewrite rules requires a pair. A validated
         # recurrence can instead contribute a single reachable subsystem.
         record.update(transfer.review(data, histories if len(histories) >= 2 else {}, native=native))
+        _check_donors(record, histories)
         if len(data.prefix) >= 48:
             local = inquiry.analyze(data.prefix, sparse=data.values, native=native)
             if local["status"] != "none":
                 record["framework"] = local
-        donors = {}
-        for name, history in histories.items():
-            if history.conflict is None and len(history.prefix) >= 60:
-                source = inquiry.analyze(history.prefix, sparse=history.values, native=native)
-                if source["status"] == "supported":
-                    donors[name] = source
+        donors = {name: source for name, history in histories.items()
+                  if (source := checked_source(history, native=native))}
         if donors:
             cross = analogy.analyze(data.prefix, donors, sparse=data.values, native=native)
             if cross["status"] != "no_fit":
                 record.update(analogy=cross, donors=donors)
         if "transfer" in record or "analogy" in record:
             record["sources"] = {name: references(items) for name, items in sources.items()}
+    record["programs"], paths = {}, {}
+    for name in evaluation.FAMILIES:
+        if name in record and record[name]["status"] == "supported":
+            record["programs"][name], paths[name] = _checked(name, record[name], data)
     record["decision"] = evaluation.decide(record)
-    test = _disagreement(record, data)
+    test = _disagreement(paths, data)
     if test:
         record["experiment"] = test
     return record

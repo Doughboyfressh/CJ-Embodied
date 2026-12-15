@@ -102,6 +102,13 @@ python3 tests/inquiry.py
 python3 tests/analogy.py
 python3 tests/framework_trials.py
 python3 tests/profile_learning.py
+python3 tests/recipes.py
+python3 tests/fold_origin.py
+python3 tests/replay_program.py
+python3 tests/practice.py
+python3 tests/profile_practice.py
+python3 tests/decision_conflict.py
+python3 tests/tactics.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

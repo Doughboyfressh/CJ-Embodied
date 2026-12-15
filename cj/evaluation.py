@@ -82,6 +82,16 @@ def separate(series, options, end, sparse, predict):
 FAMILIES = ("report", "replacement", "transfer", "relation", "framework", "analogy")
 
 
+def agreement(values, *, blocked=False):
+    """Return a single value or abstain. A duplicate can never outweigh dissent."""
+    distinct = {v for v in values if v is not None}
+    if blocked or len(distinct) > 1:
+        return "conflict", None
+    if distinct:
+        return "supported", distinct.pop()
+    return "withheld", None
+
+
 def decide(record):
     """A single decision across families. Duplicate explanations get no extra weight."""
     votes = {}
@@ -92,11 +102,5 @@ def decide(record):
             if type(value) is not int or not 0 <= value <= 9999:
                 raise ValueError("Invalid supported forecast")
             votes[name] = value
-    disputed = record["report"]["status"] == "conflict"
-    if disputed or len(set(votes.values())) > 1:
-        status, value = "conflict", None
-    elif votes:
-        status, value = "supported", next(iter(votes.values()))
-    else:
-        status, value = "withheld", None
+    status, value = agreement(votes.values(), blocked=record["report"]["status"] == "conflict")
     return dict(status=status, value=value, support=list(votes), forecasts=votes)

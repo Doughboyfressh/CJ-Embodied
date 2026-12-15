@@ -107,6 +107,11 @@ class ProfileStudy(ProfileCase):
         result = self.study("echo", rows)
         report = result["study"]["report"]
         self.assertEqual(before["study"], result["study"])
+        original = self.events[prediction]["decision"]
+        self.assertEqual(original, before["original_decision"])
+        self.assertEqual(original, result["decision"])
+        self.assertEqual((original["status"], original["value"]), ("provisional", values[48]))
+        self.assertFalse(any(original["permissions"].values()))
         for action, args in (("ask", ("echo", 48)), ("ask", (prediction,)),
                              ("explain", (prediction,))):
             read = self.call(action, *args)

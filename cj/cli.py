@@ -615,6 +615,13 @@ def conditional_note(revision, planner):
     return lines
 
 
+def weight_note(strategy, report):
+    """Distinguish earlier proposals from the tree that will actually be used."""
+    kind = "Earlier" if "practice" in strategy and report is not strategy["practice"] else "Current"
+    weights = ", ".join(map(str, report["weights"]))
+    return f"{kind} weights in alternative order are {weights}."
+
+
 def revision_note(strategy, view):
     revision = strategy.get("revision")
     if revision is None:
@@ -624,7 +631,7 @@ def revision_note(strategy, view):
         return intro
 
     weights = ", ".join(map(str, revision["weights"]))
-    planner = "The earlier planner" if "evolution" in strategy else "CJ"
+    planner = "The earlier planner" if "evolution" in strategy or "practice" in strategy else "CJ"
     if revision["program"] is None:
         return ("No revision qualified. CJ tested conditional repairs and looked for an interval "
                 "that repeated all six fit outcomes. Neither approach met the requirements for "
@@ -640,8 +647,9 @@ def revision_note(strategy, view):
         lines.append(f'For lesson {view.events[ref - 1]["id"]}, replay question counts were '
                      f'baseline {len(trial["path"])}, {method} {len(trial["repair"])}. '
                      f"{planner} uses the baseline until the next review.")
-    kind = "Recommended" if "evolution" in strategy else "Current"
-    lines.append(f"{kind} weights in alternative order are {weights}. Withdrawing evidence can change "
+    note = (f"Recommended weights in alternative order are {weights}."
+            if "evolution" in strategy and "practice" not in strategy else weight_note(strategy, revision))
+    lines.append(f"{note} Withdrawing evidence can change "
                  "or remove this revision when CJ replays the surviving lessons.")
     return "\n".join(lines)
 
@@ -731,7 +739,7 @@ def evolution_note(strategy, view, *, standalone=False):
         }[status])
     lag = evolution["lag"]
     candidate = strategy["evaluation"]["episodes"][-lag]["candidate"]
-    if "utility" in strategy:
+    if "utility" in strategy or "practice" in strategy:
         lines.append(f"The lag proposal favors alternative {candidate} at lag {lag}.")
     else:
         decision = "CJ uses that lag." if status == "active" else "CJ keeps the earlier planner's weights."
@@ -753,9 +761,10 @@ def utility_note(strategy, view, *, detailed=False):
     program = report["program"]
     status = report["status"]
     weights = ", ".join(map(str, report["weights"]))
-    replaced = any(strategy.get(key, {}).get("status") == "active" for key in MODEL_INTENTS)
+    grouped = any(strategy.get(key, {}).get("status") == "active" for key in MODEL_INTENTS)
+    replaced = grouped or "practice" in strategy
     current = (f"Before grouping alternatives, the planner proposed weights of {weights}."
-               if replaced else f"Current weights in alternative order are {weights}.")
+               if grouped else weight_note(strategy, report))
     if program is None:
         if not replaced:
             current = "CJ keeps the existing search. " + current
@@ -850,11 +859,9 @@ def representation_note(strategy, view, *, detailed=False):
             return language_note(strategy, view, detailed=detailed)
         if strategy.get("constructor", {}).get("program"):
             return constructor_note(strategy, view, detailed=detailed)
-        weights = ", ".join(map(str, report["weights"]))
         return ("No representation qualified. CJ needs a search with more than one question, "
                 "examples of every alternative and a rule that fits the evidence. A wider rule also needs "
-                "an independent check across distinct inputs. "
-                f"Current weights in alternative order are {weights}.")
+                "an independent check across distinct inputs. " + weight_note(strategy, report))
 
     status = report["status"]
     classes = program["classes"]
@@ -881,7 +888,7 @@ def representation_note(strategy, view, *, detailed=False):
             lines.append(f'At lag {lag}, lesson {view.events[lesson - 1]["id"]} supplies {role} {state}.')
     source = "inferred" if program["counts"][left][right] == 0 else "observed"
     prediction = f"At lags {a} and {b}, the {source} entry ({left}, {right})"
-    return state_proposal(lines, prediction, report, view, detailed)
+    return state_proposal(lines, prediction, strategy, report, view, detailed)
 
 
 def boundary_note(strategy, view, *, detailed=False):
@@ -901,10 +908,9 @@ def boundary_note(strategy, view, *, detailed=False):
             return language_note(strategy, view, detailed=detailed)
         if strategy.get("constructor", {}).get("program"):
             return constructor_note(strategy, view, detailed=detailed)
-        weights = ", ".join(map(str, report["weights"]))
         return ("No wider rule qualified. CJ requires evidence that two inputs are insufficient, "
                 "a unique rule and a way to check its predictions across different inputs. "
-                f"Current weights in alternative order are {weights}.")
+                + weight_note(strategy, report))
 
     lags = program["lags"]
     letters = "ABCDEF"[:len(lags)]
@@ -949,7 +955,7 @@ def boundary_note(strategy, view, *, detailed=False):
     context = sum(bit << i for i, bit in enumerate(report["operands"]))
     source = "observed" if program["counts"][context] else "inferred"
     prediction = f'The {source} context {letters}={"".join(map(str, report["operands"]))}'
-    return state_proposal(lines, prediction, report, view, detailed)
+    return state_proposal(lines, prediction, strategy, report, view, detailed)
 
 
 def algebra_note(algebra):
@@ -1019,11 +1025,9 @@ def language_note(strategy, view, *, detailed=False):
                         "a replacement. " + explain(strategy, view, detailed=detailed))
         if strategy.get("constructor", {}).get("program"):
             return constructor_note(strategy, view, detailed=detailed)
-        weights = ", ".join(map(str, report["weights"]))
         return ("No state machine qualified. CJ needs four alternatives, a search requiring more than "
                 "one question, conflicting outcomes after the same six groups and a unique smallest "
-                "machine with two to four states and evidence for every transition. "
-                f"Current weights in alternative order are {weights}.")
+                "machine with two to four states and evidence for every transition. " + weight_note(strategy, report))
 
     classes = program["classes"]
     lines = [f'The learned state machine is {report["status"]}. '
@@ -1067,7 +1071,7 @@ def language_note(strategy, view, *, detailed=False):
         lines.append(f'Lesson {view.events[lesson - 1]["id"]} supplied event {event}, taking the machine '
                      f'from state {report["trials"][-1]["state"]} to state {report["state"]}.')
     prediction = f'The current state {report["state"]}'
-    return state_proposal(lines, prediction, report, view, detailed, outcome="group")
+    return state_proposal(lines, prediction, strategy, report, view, detailed, outcome="group")
 
 
 def construction_note(machine, word, source_size):
@@ -1102,11 +1106,9 @@ def constructor_note(strategy, view, *, detailed=False):
             if strategy[key]["program"]:
                 return ("An earlier method fit the current design cases. CJ cannot use the later checks "
                         "to choose another method. " + explain(strategy, view, detailed=detailed))
-        weights = ", ".join(map(str, report["weights"]))
         return ("No rule maker qualified. CJ needs four alternatives, a source machine from 18 lessons "
                 "and eight more cases with at least one error under the ordinary update. CJ needs both "
-                "events, both groups and exactly one shortest update that fits. "
-                f"Current weights in alternative order are {weights}.")
+                "events, both groups and exactly one shortest update that fits. " + weight_note(strategy, report))
 
     word, source, design = program["word"], program["source"], program["design"]
     lines = [f'The learned rule maker is {report["status"]}. Its update is {word}.',
@@ -1169,14 +1171,13 @@ def constructor_note(strategy, view, *, detailed=False):
                      f'Using H = {updates["H"]} and X = {updates["X"]}, {word} visits '
                      f'source states {joined(list(map(str, path)))} in order.')
     prediction = f'The current map {report["map"]} sends source state 0 to state {report["map"][0]} and'
-    return state_proposal(lines, prediction, report, view, detailed, outcome="group")
+    return state_proposal(lines, prediction, strategy, report, view, detailed, outcome="group")
 
 
-def state_proposal(lines, prediction, report, view, detailed, *, outcome="state"):
+def state_proposal(lines, prediction, strategy, report, view, detailed, *, outcome="state"):
     """All learned state models share the same checks and deployment policy."""
     status = report["status"]
-    weights = ", ".join(map(str, report["weights"]))
-    current = f"Current weights in alternative order are {weights}."
+    current = weight_note(strategy, report)
     members = joined(list(map(str, report["members"])))
     kind = "alternative" if len(report["members"]) == 1 else "alternatives"
     lines.append(f'{prediction} predicts {outcome} {report["predicted"]}. '
@@ -1202,7 +1203,7 @@ def state_proposal(lines, prediction, report, view, detailed, *, outcome="state"
         lines.append("The proposal passed. An earlier strategy is active and keeps priority.")
     if status == "active":
         lines.append("CJ uses these weights to plan the questions. " + current)
-    elif detailed:
+    elif detailed and "practice" not in strategy:
         lines.append("CJ keeps the earlier search. " + current)
     return "\n".join(lines)
 
@@ -1215,6 +1216,17 @@ def search_note(strategy, view=None, *, intent="search"):
     lines = [f'Measure {name}({root["input"]}) first.']
     if view is not None:
         operators = next(s["operators"] for s in view.state["stages"] if s["name"] == name)
+
+    if "practice" in strategy:
+        learned = strategy["practice"]
+        source = learned["source"]
+        if "axis" in learned:
+            source = f'coordinate {learned["axis"]} of {source}'
+        lines.append(f'CJ reused a pattern from {source} to predict alternative {learned["predicted"]}. '
+                     f'On replay of {len(learned["validation"])} later lessons, this search needed '
+                     f'{learned["cost"]} measurements to identify the solutions. The best comparison '
+                     f'policy ({learned["rival"]}) needed {learned["baseline"]}. '
+                     f'This changes only the order of questions. {weight_note(strategy, learned)}')
 
     def label(number):
         if view is None:
@@ -1429,6 +1441,11 @@ def read_view(action, view, intent=None):
         strategy = audit["strategy"]
         result["strategy"] = dict(strategy, sources=[
             [events[n - 1]["id"] for n in refs] for refs in strategy["sources"]])
+        if "practice" in strategy:
+            practice = strategy["practice"]
+            result["strategy"]["practice"] = dict(
+                practice, evidence=[events[i - 1]["id"] for i in practice["evidence"]],
+                validation=[dict(r, lesson=events[r["lesson"] - 1]["id"]) for r in practice["validation"]])
         for section in REVIEW_INTENTS:
             if section not in strategy:
                 continue
@@ -1500,19 +1517,34 @@ def execute(req):
     elif req.action != "init":
         result.update(read_view(req.action, view, req.intent))
 
-    evidence = view.details if req.action == "study" else view.consultation
-    if evidence:
+    result["decision"] = view.decision
+    if view.without is not None:
+        result["without_decision"] = view.without
+    if view.original is not None:
+        result["original_decision"] = view.original
+    if view.study and req.action in ("study", "ask", "recall", "explain", "probe"):
         from cj import learning, study
-        record = learning.review(evidence, view.events, native=req.native)
+        record = result["study"] = view.study
         subject = record["subject"]
-        result["study"] = record
         note = learning.explain(subject, record, study.explain(subject, record["report"]))
+        decision = view.decision
+        if decision["status"] == "conflict" and record["decision"]["status"] == "supported":
+            disputed = decision["stages"][-1]
+            note = (f'At {disputed["name"]}({disputed["input"]}), the surviving rules disagree. '
+                    'CJ withholds the result and cannot use it for a lesson or action.')
+            if req.action == "ask":
+                result["reply"] = note
         if req.action == "study":
             result["reply"] = note
-        elif req.action == "ask" and req.intent not in SEARCH_INTENTS:
-            if view.state["verdict"] == "conflict" and req.intent is None:
-                result["reply"] = f'The current catalog cannot resolve {subject}({view.state["input"]}).'
-            result["reply"] += " " + note
+        elif req.action == "ask" and req.intent not in SEARCH_INTENTS and result["reply"] != note:
+            if decision["status"] == "provisional" and "/" in view.state["subject"]:
+                note = (f'The provisional forecast for {view.state["subject"]}({view.state["input"]}) '
+                        f'is {decision["value"]}. It cannot authorize an action or lesson.')
+                result["reply"] = note
+            else:
+                if view.state["verdict"] == "conflict" and req.intent is None:
+                    result["reply"] = f'The current catalog cannot resolve {subject}({view.state["input"]}).'
+                result["reply"] += " " + note
     return result
 
 

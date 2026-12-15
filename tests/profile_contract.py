@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from cj import cli, engine, store
+from cj import cli, engine, kernel, store
 
 
 # Public requests in order, paired with the only event each may append.
@@ -80,8 +80,12 @@ class ProfileContract(unittest.TestCase):
                 patch.object(store, "_publish", wraps=store._publish) as commit, \
                 redirect_stdout(out), redirect_stderr(err):
             if fail:
-                run.side_effect = ValueError("engine unavailable")
-            code = cli.main(argv)
+                # Keep the entire Origin wire operational. A profile must
+                # still fail closed if the common program execution fails.
+                with patch.object(kernel.Replay, "decide", side_effect=ValueError("engine unavailable")):
+                    code = cli.main(argv)
+            else:
+                code = cli.main(argv)
         resolve.assert_called_once()
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], journal)
@@ -158,7 +162,10 @@ class ProfileContract(unittest.TestCase):
                     self.request(argv, journal, fail=True)
                     result = self.request(argv, journal, publish=bool(command) or request == "init")
                     profile = result["profile"]
+                    self.assertIn(result["decision"]["status"],
+                                  ("accepted", "provisional", "withheld", "conflict"))
                     if command:
+                        self.assertEqual(result["event"]["decision"], result["decision"])
                         self.assertEqual(result["event"]["command"], command)
                         self.assertFalse(result["duplicate"])
                         self.request(argv, journal, fail=True)

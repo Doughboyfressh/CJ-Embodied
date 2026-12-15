@@ -157,6 +157,27 @@ Each result includes the profile ID, revision (event count) and
 or `history` when a command needs an ID. The form is `PROFILE:N`. Numbers in
 `state.active` and stored command strings are local to this profile.
 
+Every command returns a joint `decision`. The `stages` list runs from the
+inner input to the final result. Each stage shows the ordinary value,
+eligible forecasts and permissions. Each stage also carries a `basis` digest of active observation IDs and
+executable choices. A participating discovery adds its measurements,
+donor evidence and program to that digest. The top-level status governs the entire question.
+
+| Status | Meaning |
+|---|---|
+| `accepted` | The ordinary rules supply a result and no supported proposal contradicts it. Check `permissions` separately for each use. |
+| `provisional` | A tested program supplies a value for investigation. `answer` stays empty and no action or lesson is authorized. |
+| `withheld` | No executable proposal resolves the complete question. |
+| `conflict` | Observations, procedures or supported predictions disagree, or a required lesson has lost authority. |
+
+New events record this decision and the corresponding state together. Version
+1 journals remain readable. On the next append, version 2 records the index
+of the first joint receipt in `first`. Earlier events retain their original
+shape and verify against the earlier Origin witness. Each subsequent event
+must reproduce its full decision as well. Replaying a saved prediction
+returns `original_decision` alongside today's result. A probe also returns
+`without_decision` for its private branch.
+
 ### Read without changing the profile
 
 | Command | Result |
@@ -262,12 +283,17 @@ the measurements that test these individual changes. `experiment`
 can suggest a specific measurement. Only `supported` results vote.
 If supported procedures disagree, the reply withholds the forecast.
 
-When a single-name question asks for that first missing input and the
-regular catalog has no answer, `ask`, `recall` and `explain` can consult
-the same observations and include the same study. The study cannot
-alter `state`, `answer`, `permissions` or a saved prediction. Choose
-`study` if the catalog already has an answer or to explore a different
-measurement. Read [the example and field definitions](study.md).
+When any stage reaches the first missing input, the same eligible proposals
+participate in questions, saved predictions and proposed uses, including
+when the catalog can already answer. The nested `study.decision` describes
+only the sequence proposals. Read the top-level `decision` for the result
+after comparison with ordinary procedures. A contradiction can revoke
+support. A study can never grant an action or a lesson.
+
+A new observation of another subject can make a transferred proposal
+eligible and retire an earlier plan. A probe can omit that donor report.
+A real withdrawal can restore agreement for a fresh question. It cannot
+revive a retired plan. See [the executable example](../tests/decision_conflict.py).
 
 ### Read a prediction across revisions
 
@@ -683,6 +709,8 @@ replay. Each new host request still reads and verifies the journal from
 the beginning.
 
 The Python host [parses commands and presents results](../cj/cli.py).
+It [executes proposals and resolves their combined effects](../cj/kernel.py)
+under the same profile lock before the CLI formats any reply.
 [The runner](../cj/engine.py) checks output formats and requires byte-for-byte
 agreement. [The store](../cj/store.py) assigns identities, locks the parent
 directory and checks each saved decision against replay. A fault or mismatch

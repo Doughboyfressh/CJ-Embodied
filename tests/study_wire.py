@@ -51,9 +51,13 @@ class StudyWire(unittest.TestCase):
         self.assertEqual(actual, dict(subject="longname", observations=expected))
 
     def test_well_formed_substitutions_and_noncanonical_measurements(self):
-        rows = self.output(self.history, "--study", "z")
+        rows = self.output(self.history, "--focus", "z")
         encoded = "study|z|16,0,0/2,2,20/3,2,20/15,2,21/7,10,102/17,999,9999"
         self.assertEqual(rows[-1], encoded)
+        # A complete observation list cannot excuse a forged focus point.
+        other = self.output(self.history, "--query", "z 3")
+        with self.assertRaises(ValueError):
+            self.receive(self.history, rows[:-2] + [other[-1], encoded], study="z")
         edits = [
             "", "study|z|", encoded + "|", encoded + "/", encoded.replace("study|", "Study|"),
             encoded.replace("|z|", "|other|"), encoded.replace("/3,2,20", ""),
@@ -80,7 +84,7 @@ class StudyWire(unittest.TestCase):
             self.receive(forged, rows[:-1] + [encoded.replace("999,9999", "999,10000")], study="z")
 
     def test_backend_disagreement_invalidates_the_entire_read(self):
-        rows = self.output(self.history, "--study", "z")
+        rows = self.output(self.history, "--focus", "z")
         expected = ("\n".join(rows) + "\n").encode("ascii")
         other = expected.replace(b"7,10,102", b"7,10,101")
         with patch.object(engine, "_native", return_value="unused"), \

@@ -38,6 +38,10 @@ class ProfileInvention(ProfileCase):
                          operators=[], pairs=[], rules=[])],
             verdict="missing", value=None, act=False, answer=False, learn=False,
             epoch=0, score=0, ticks=0))
+        # Recreate the complete v1 prefix. Legacy rows can precede the
+        # first joint receipt but cannot be spliced into a v2 suffix.
+        for event in self.events.values():
+            event.pop("decision")
         self.events[pin] = legacy
         document = dict(profile=self.profile, events=list(self.events.values()))
         self.path.write_bytes(store._encode(document))

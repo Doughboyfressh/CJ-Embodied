@@ -203,8 +203,13 @@ def _validate(doc: dict) -> None:
         raise ValueError("Expected at most 256 events.")
 
     seen = set()
+    fields = {"id", "command", "state", "op", "at"}
     for i, event in enumerate(events, 1):
-        if type(event) is not dict or set(event) != {"id", "command", "state", "op", "at"}:
+        if type(event) is dict and "decision" in event:
+            fields.add("decision")
+            if type(event["decision"]) is not dict:
+                raise ValueError("Invalid decision record.")
+        if type(event) is not dict or set(event) != fields:
             raise ValueError("Invalid event fields.")
         if event["id"] != f"{profile}:{i}" or event["at"] not in (None, f"{profile}:{i - 1}"):
             raise ValueError("Invalid event identity or revision.")
@@ -227,7 +232,11 @@ def _json(value: dict) -> bytes:
 
 
 def _encode(doc: dict) -> bytes:
-    body = {"version": 1, **doc}
+    # A v1 prefix remains byte-for-byte reproducible. All appends from
+    # the first v2 decision onward must include the executable result.
+    first = next((i for i, e in enumerate(doc["events"], 1)
+                  if type(e) is dict and "decision" in e), None)
+    body = {"version": 1, **doc} if first is None else {"version": 2, "first": first, **doc}
     body["sha256"] = hashlib.sha256(_json(body)).hexdigest()
     return _json(body) + b"\n"
 
@@ -444,6 +453,10 @@ class Snapshot:
     details: dict | None = None
     omitted: int | None = None
     consultation: dict | None = None
+    decision: dict | None = None
+    original: dict | None = None
+    without: dict | None = None
+    study: dict | None = None
 
 
 def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False, lookup=None) -> Snapshot:
@@ -463,8 +476,8 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False,
     elif op is not None or at is not None:
         raise ValueError("only appends accept --op and --at")
     if action == "init":
-        initial = engine.run([], native=native)[0]
-        return Snapshot(_init(path), [], initial)
+        initial = engine.run([], native=native)
+        return Snapshot(_init(path), [], initial[0], decision=initial.current.decision)
 
     with _locked(path, writing) as directory:
         doc = _decode(_read(directory, path.name))
@@ -506,31 +519,36 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False,
         preview = number if action == "simulate" else None
         omitted = _reference(args[1], profile, events) if action == "probe" else None
         probe = (number, omitted) if omitted is not None else None
-        consult = action in ("ask", "explain", "recall")
         states = engine.run(commands, native=native, preview=preview, view=view, query=query,
-                            audit=audit, probe=probe, study=study, consult=consult)
+                            audit=audit, probe=probe, study=study, profile=profile)
         # After the initial proof and saved receipts, a study adds only its
         # observations. Other requests add a current proof and optional details.
         extra = preview is not None or view is not None or probe is not None
-        if len(states) != len(events) + 2 + int(extra) + int(consult):
+        if len(states) != len(events) + 2 + int(extra):
             raise ValueError("unexpected number of proofs")
-        consultation = states.pop() if consult else None
         details = states.pop() if extra or study is not None else None
         for n, event in enumerate(events, 1):
-            if event["state"] != states[n]:
+            current_format = "decision" in event
+            if current_format and _json(event["decision"]) != _json(states.original[n]):
+                raise ValueError(f"stored decision differs from replay at event {n}")
+            if event["state"] != (states.recorded[n] if current_format else states[n]):
                 raise ValueError(f"stored proof differs from replay at event {n}")
-        state = states[-1]
+        outcome = states.current
+        state = outcome.state
+        result = dict(decision=outcome.decision, study=outcome.record,
+                      original=states.original.get(number),
+                      without=states.without.decision if states.without else None)
         if not writing:
             return Snapshot(profile, events, state, number=number, details=details,
-                            omitted=omitted, consultation=consultation)
+                            omitted=omitted, consultation=outcome.evidence, **result)
         if prior is not None:
             # A retried operation may have died between rename and directory sync.
             _sync_directory(directory)
-            return Snapshot(profile, events, state, receipt=prior, duplicate=True)
+            return Snapshot(profile, events, state, receipt=prior, duplicate=True, **result)
 
         receipt = dict(id=f"{profile}:{len(events) + 1}", command=command,
-                       state=state, op=op, at=at)
+                       state=state, decision=outcome.decision, op=op, at=at)
         events.append(receipt)
         _validate(doc)
         _publish(directory, path.name, _encode(doc))
-        return Snapshot(profile, events, state, receipt=receipt)
+        return Snapshot(profile, events, state, receipt=receipt, **result)

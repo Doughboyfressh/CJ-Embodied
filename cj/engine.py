@@ -13,6 +13,8 @@ from math import prod
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import tactics
+
 _ROOT = Path(__file__).resolve().parents[1]
 _DRIVER = _ROOT / "origin.sh"
 _SOURCE = _ROOT / "cj/axiom.ori"
@@ -1442,7 +1444,9 @@ class _SearchReview:
             singles[pos] = self._paths(row, episodes[pos], options)
         for pos, options in repairs.items():
             singles[pos] = {lag: options[0, lag] for lag in _SINGLE_LAGS}
-        return _check_evolution(episodes, singles, revision, fields[1:5])
+        report = _check_evolution(episodes, singles, revision, fields[1:5])
+        tactics.evolution(report, episodes, singles, revision["weights"])
+        return report
 
     def _check_baselines(self, sequence: list, first: int, lessons: list) -> None:
         # The rolling policy depends on all eight trials preceding
@@ -1504,7 +1508,11 @@ class _SearchReview:
             else:
                 lags = program["lags"]
 
-            def predict(pos):
+            from . import program as executable
+            offset = first - (26 if kind == "constructor" else 18)
+            expression = executable.compile_candidate(kind, program)
+
+            def witness(pos):
                 if kind == "constructor":
                     row = forecasts[pos - first]
                     return outputs[row["map"][0]], dict(map=row["map"], ordinary=row["ordinary"])
@@ -1518,6 +1526,13 @@ class _SearchReview:
                     return result, dict(operands=inputs, inferred=counts[x] == 0)
                 left, right = inputs
                 return program["table"][left][right], dict(operands=inputs, inferred=counts[left][right] == 0)
+
+            def predict(pos):
+                expected, details = witness(pos)
+                value = executable.evaluate(expression, pos - offset, sequence[offset:pos])
+                if value != expected:
+                    raise ValueError("Executable strategy disagrees with its witness")
+                return value, details
 
             # A predicted class changes weights throughout the tree. Verify
             # each distinct plan once and reuse its depths on every trial.
@@ -1625,8 +1640,9 @@ class _SearchReview:
             priors, _ = self._priors(sequence[:pos], episodes[pos][0])
             paths[pos] = self._paths(row, episodes[pos], dict(zip(_POLICIES, priors)))
 
-        scores = _policy_scores(paths, k)
-        best = min(scores, key=scores.get)
+        scores, best = tactics.prices(paths, k)
+        if scores != _policy_scores(paths, k):
+            raise ValueError("Executable search costs disagree with policy paths")
         winner = _number(policy, len(_POLICIES) - 1)
         priors, suffix = self._priors(sequence)
         if (_POLICIES[winner] != best
@@ -1646,12 +1662,14 @@ class _SearchReview:
                 options = {pair: _repair_weights(episodes, pos, len(actual), pair) for pair in pairs}
                 alternatives[pos] = self._paths(row, episodes[pos], options)
             revision = _check_revision(episodes, paths, alternatives, actual, extra[1:4])
+            tactics.revision(revision, episodes, paths, actual)
             reports["revision"] = revision
             actual = revision["weights"]
             if evolution:
                 reports["evolution"] = self._evolution(evolution, episodes, alternatives, revision)
                 reports["utility"] = _check_utility(self.bank, sequence, uniform, forced,
                                                     reports, utility)
+                tactics.utility(reports["utility"], sequence, self.bank, reports["evolution"]["weights"])
                 actual = reports["utility"]["weights"]
                 if any(w != 1 for w in actual):
                     self._check_plan(actual)
@@ -2292,6 +2310,7 @@ class _History:
                 or _number(cost, total) != total or _number(depth, n - 1) != height):
             raise ValueError("Inconsistent search summary")
         self.check_questions(stage, questions, leaves, stop)
+        self.bank = review.bank
         return dict(name=stage["name"], sources=sources, cost=total, depth=height,
                     partitions=partitions, truncated=truncated, tree=tree, **reports)
 
@@ -2381,11 +2400,12 @@ def _check_use(op: str, command: str, source: dict, current: dict) -> None:
         raise ValueError("Changed source decision")
 
 
-def _check_targets(commands: list[str], proofs: list[dict], request: Optional[str]) -> _History:
+def _check_targets(commands: list[str], proofs: list[dict], request: Optional[str], replay) -> _History:
     # Check the identity of each receipt against its request. A valid proof
     # from another question or catalog cannot be substituted for this one.
     history = _History(proofs)
     history.check(proofs[0], "cube")
+    replay.current = replay.decide(proofs[0], history, 0)
     for number, command in enumerate(commands, 1):
         op, *words = command.split(" ")
         if op in ("teach", "trace", "predict") and words:
@@ -2424,20 +2444,26 @@ def _check_targets(commands: list[str], proofs: list[dict], request: Optional[st
             target = "cube"
         history.advance(number, op, words, target)
         history.check(proofs[number], target)
+        replay.observe(history, number, op, words)
     if request is not None:
         target = _target(proofs[int(request[1:])]) if request.startswith("@") else request
         history.check(proofs[-1], target)
     return history
 
 
-def _probe(line: str, revision: int, proofs: list[dict], omitted: int, history: _History) -> dict:
+def _probe(line: str, revision: int, proofs: list[dict], omitted: int, history: _History, outcome) -> dict:
     current = proofs[-1]
     without = _proof(line, revision)
     # An indirect report must belong to a lesson in an attempted stage.
     # Its original lesson receipt establishes the report's identity.
     if omitted not in current["active"] and not any(
             history.depends_on(stage.get("scope", []), omitted) for stage in current.get("stages", [])):
-        raise ValueError("Unrelated evidence probe")
+        donors = (outcome.evidence or {}).get("sources", {})
+        if without != current or not any(ref == omitted for rows in donors.values() for ref, _, _ in rows):
+            raise ValueError("Unrelated evidence probe")
+        # Origin attested that this is an active final observation with
+        # no ordinary role. The joint evaluator removes its sequence role.
+        return without
     unchanged = ("catalog", "generation", "epoch", "ticks", "score")
     if (_target(without) != _target(current)
             or without["active"] != [n for n in current["active"] if n != omitted]
@@ -2485,6 +2511,41 @@ def _sequence_evidence(subject: str, observations: list, history: _History) -> d
     return evidence
 
 
+def _practice(details, history, native):
+    """A measured process can predict a role in the search for a different lesson."""
+    strategy = details.get("strategy", {})
+    episodes = strategy.get("evaluation", {}).get("episodes", [])
+    if len(episodes) < 22:
+        return
+    from . import evaluation, learning, practice
+
+    start = episodes[0]["lesson"]
+    excluded = {"cube", strategy["name"]}
+    # No part of a solved problem (even a rejected alternative in its
+    # scope) can be its own independent demonstration.
+    for ref in history._ancestry([e["lesson"] for e in episodes]):
+        excluded.add(history.proofs[ref]["subject"])
+    for n, changed in history.changes.items():
+        if n >= start:
+            excluded.update(changed)
+    donors, evidence = {}, {}
+    for name in sorted(set(history.active.values()) - excluded):
+        rows = _measurements(name, history)
+        if len(rows) < 60 or any(ref >= start for ref, _, _ in rows):
+            continue
+        source = learning.checked_source(evaluation.read(rows), native=native)
+        if source:
+            donors[name] = source
+            evidence[name] = [r[0] for r in rows]
+    if donors:
+        patch = practice.improve(strategy, history.bank, donors, native=native)
+        if patch:
+            details["challenge"] = patch.pop("challenge")
+            info = patch["practice"]
+            info["evidence"] = evidence[info["source"]]
+            strategy.update(patch)
+
+
 def _study(line: str, subject: str, history: _History) -> dict:
     observations = _measurements(subject, history)
     encoded = "/".join(f"{ref},{x},{y}" for ref, x, y in observations)
@@ -2493,10 +2554,14 @@ def _study(line: str, subject: str, history: _History) -> dict:
     return _sequence_evidence(subject, observations, history)
 
 
+class Proofs(list):
+    """Original wire receipts together with the decision they currently support."""
+
+
 def run(commands: list[str], native: bool = False, preview: Optional[int] = None,
         view: Optional[int] = None, query: Optional[str] = None, audit: bool = False,
         probe: Optional[tuple[int, int]] = None, study: Optional[str] = None,
-        consult: bool = False) -> list[dict]:
+        consult: bool = False, profile: Optional[str] = None) -> Proofs:
     """Return the initial and event proofs, then any current proof and read details."""
     # Check framing here. Origin validates each command and authorizes uses.
     if not isinstance(commands, list) or len(commands) > 256:
@@ -2516,7 +2581,7 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
     if study is not None:
         if not isinstance(study, str) or len(subjects(study)) != 1:
             raise ValueError("Expected a single numeric subject for study")
-        args.extend(["--study", study])
+        args.extend(["--focus", study])
     if query is not None:
         if not isinstance(query, str):
             raise ValueError("Invalid query")
@@ -2537,7 +2602,7 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
                 or any(type(n) is not int or not 1 <= n <= len(commands) for n in probe)):
             raise ValueError("Expected prediction and evidence IDs")
         request = f"@{probe[0]}"
-        args.extend(["--probe", str(probe[0]), str(probe[1])])
+        args.extend(["--branch", str(probe[0]), str(probe[1])])
     if preview is not None:
         if type(preview) is not int or not 1 <= preview <= len(commands):
             raise ValueError("Expected an earlier prediction ID")
@@ -2546,14 +2611,42 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
 
     output = _both(args, payload, native)
     detail = preview is not None or view is not None or probe is not None
-    count = len(commands) + 1 + (query is not None) + 2 * detail + audit + (study is not None)
+    count = len(commands) + 1 + (query is not None) + 2 * detail + audit + 2 * (study is not None)
     if not output.endswith(b"\n") or output.count(b"\n") != count:
         raise ValueError("Missing or extra proof records")
     lines = output[:-1].decode("ascii").split("\n")
     audit_row = lines.pop() if audit else None
     trailer = lines.pop() if detail or study is not None else None
-    proofs = [_proof(line, min(index, len(commands))) for index, line in enumerate(lines)]
-    history = _check_targets(commands, proofs, request)
+    from .kernel import Replay
+    replay = Replay(profile, len(commands), native)
+    proofs = Proofs(_proof(line, min(index, len(commands))) for index, line in enumerate(lines))
+    history = _check_targets(commands, proofs, request, replay)
+    if study is not None:
+        positions = {x for _, x, _ in _measurements(study, history)}
+        gap = next(i for i in range(257) if i not in positions)
+        history.check(proofs[-1], f"{study} {gap}")
+    state = proofs[-1]
+    writing = request is None and study is None and bool(commands)
+    if writing:
+        outcome = replay.current
+        lost = replay.loss.get(len(commands))
+    else:
+        outcome = replay.decide(state, history, len(commands), explicit=study is not None)
+        # The current answer can recover while the original receipt stays
+        # retired. Only the latter governs a preview or a renewed use.
+        lost = replay.restrict(outcome, history) or replay.loss.get(preview or view)
+    if writing and (commands[-1].partition(" ")[0] in
+                    ("predict", "learn", "plan", "act", "execute", "renew", "apply", "scope")):
+        if lost or (state["answer"] and outcome.veto):
+            raise ValueError("Conflicting evidence prevents this use")
+    if preview and (lost or outcome.veto):
+        raise ValueError("Conflicting evidence prevents this preview")
+    proofs.current = outcome
+    proofs.original = replay.original
+    proofs.recorded = replay.states
+    proofs.without = None
+    if study is not None:
+        proofs.pop()
     ref = probe[0] if probe else view
     if ref and commands[ref - 1].split()[0] not in ("predict", "apply", "renew"):
         raise ValueError("Expected a prediction")
@@ -2571,6 +2664,13 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
                     raise ValueError("Invalid profile authority")
         if audit:
             details.update(_audit(audit_row, details, view, proofs[view], proofs[-1], history))
+            strategy = details.get("strategy")
+            if strategy and any(n in replay.loss for group in strategy["sources"] for n in group):
+                # Its historical costs would include a disqualified lesson.
+                del details["strategy"]
+                details["challenge"] = None
+            elif strategy:
+                _practice(details, history, native)
             required = {n for n in proofs[-1]["active"]
                         if history.versions.get(history.active[n]) in (DISCOVERY, CYCLE)}
             for ids in details["support"].values():
@@ -2579,9 +2679,27 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
             barriers = history.revisions(proofs[view], view, hard=True)
             if barriers and (not details["lost"]["answer"] or details["lost"]["answer"] > barriers[0]):
                 raise ValueError("Inconsistent answer continuity")
+        if view and (lost or (outcome.veto and state["answer"])):
+            details["usable"] = False
+            if lost and lost > view:
+                details["freshness"] = "stale"
+                details["changes"] = sorted(set(details["changes"]) | {lost})
+            if audit:
+                details["permissions"] = dict(answer=False, lesson=False, act=False)
+                if outcome.veto:
+                    details["support"] = dict(answer=[], lesson=[])
+                for gate in details["lost"]:
+                    prior = details["lost"][gate] or len(commands)
+                    details["lost"][gate] = min(prior, max(view, lost or len(commands)))
+        if not view:
+            for field in ("lessons", "plans"):
+                details[field] = [n for n in details[field] if n not in replay.loss]
         proofs.append(details)
     if probe is not None:
-        proofs.append(_probe(trailer, len(commands), proofs, probe[1], history))
+        branch = _probe(trailer, len(commands), proofs, probe[1], history, outcome)
+        proofs.without = replay.decide(branch, history, len(commands), omitted=probe[1])
+        replay.restrict(proofs.without, history)
+        proofs.append(proofs.without.state)
     if study is not None:
         proofs.append(_study(trailer, study, history))
     if preview is not None:
@@ -2590,19 +2708,9 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
         if projected != dict(proofs[-1], ticks=proofs[-1]["ticks"] + 1):
             raise ValueError("Inconsistent action preview")
         proofs.append(projected)
+    if request is not None:
+        proofs[len(commands) + 1] = outcome.state
     if consult:
-        # The verified proof and the advice share exactly the same evidence
-        # revision. Keep advisory data out of receipts and authorization.
-        target = proofs[len(commands) + 1]
-        subject = target.get("subject", "")
-        advice = {}
-        if (subject and "/" not in subject and not target["answer"]
-                and 16 <= target["input"] <= len(commands)):
-            observations = _measurements(subject, history)
-            inputs = {x for _, x, _ in observations}
-            if target["input"] not in inputs and all(t in inputs for t in range(target["input"])):
-                evidence = _sequence_evidence(subject, observations, history)
-                if target["input"] >= 48 or "sources" in evidence:
-                    advice = evidence
-        proofs.append(advice)
+        # This optional wire projection has no effect on the decision.
+        proofs.append(outcome.evidence or {})
     return proofs

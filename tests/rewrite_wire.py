@@ -68,15 +68,15 @@ class RewriteWire(unittest.TestCase):
             self.assertEqual(engine.run(log, study="target")[-1], expected)
             self.assertIn("sources", ask(self.sources + series("target", x), x))
 
-    def test_only_an_unanswered_single_subject_at_the_next_input_can_consult(self):
+    def test_only_a_stage_at_the_next_input_consults_even_if_already_answered(self):
         log = self.sources + series("target", 16)
         for query in ("cube", "target 15", "target 17", "target/alpha 16"):
             self.assertEqual(engine.run(log, query=query, consult=True)[-1], {})
         values = self.sources + [f"teach target {i} {2 * i + 1}" for i in range(16)]
         proof, advice = engine.run(values, query="target 16", consult=True)[-2:]
         self.assertTrue(proof["answer"])
-        self.assertEqual(advice, {})
-        self.assertIn("sources", engine.run(values, study="target")[-1])
+        self.assertEqual(advice, engine.run(values, study="target")[-1])
+        self.assertIn("sources", advice)
 
     def test_study_ask_and_saved_reviews_share_one_replay_each(self):
         log = self.sources + series("target", 16) + ["predict target 16"]
@@ -94,7 +94,13 @@ class RewriteWire(unittest.TestCase):
                                  ("ask", [ref]), ("explain", [ref]), ("recall", [ref])):
                 with patch.object(engine, "_both", wraps=engine._both) as replay:
                     view = store.resolve(path, action, args)
-                replay.assert_called_once()
+                # One journal replay. The same locked call also verifies
+                # selected programs on native Origin and Fabric.
+                modes = [call.args[0][0] for call in replay.call_args_list]
+                self.assertEqual(modes.count("--engine"), 1)
+                self.assertEqual(modes[0], "--engine")
+                self.assertIn("--rewrite", modes)
+                self.assertEqual(view.decision, proofs.current.decision)
                 self.assertEqual(view.details if action == "study" else view.consultation, expected)
                 self.assertEqual(view.state, proofs[-1])
                 self.assertEqual(path.read_bytes(), raw)
