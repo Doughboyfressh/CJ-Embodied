@@ -5865,6 +5865,186 @@ fn contrastCheck(input: Text) -> Int {
     return print("");
 }
 
+// Follow a position through the proposed recursive subsequences. Each
+// state supplies its own divisor, so the position strictly decreases.
+fn frameworkAt(data: List, states: List, position: Int) -> Int {
+    let row: Int = get(states, 0);
+    while position > 0 {
+        let width: Int = get(data, row + 1);
+        let child: Int = get(data, row + 2 + position % width);
+        row = get(states, child);
+        position = position / width;
+    }
+    return get(data, row);
+}
+
+// Check the whole graph, including branches that a short prefix misses.
+// At position zero the first child must agree with the parent label.
+fn frameworkGraph(data: List, states: List) -> Bool {
+    let seen: List = studyFilled(size(states), 0);
+    let queue: List = list();
+    push(queue, 0);
+    set(seen, 0, 1);
+    let i: Int = 0;
+    while i < size(queue) {
+        let row: Int = get(states, get(queue, i));
+        let j: Int = 0;
+        while j < get(data, row + 1) {
+            let child: Int = get(data, row + 2 + j);
+            if j == 0 && get(data, get(states, child)) != get(data, row) { return false; }
+            if get(seen, child) == 0 {
+                set(seen, child, 1);
+                push(queue, child);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return size(queue) == size(states);
+}
+
+// Both recursive models use the same measurement and sparse evidence
+// format. Only a single graph supplies its state count before the data.
+fn frameworkData(input: Text, first: Int, fields: Int) -> List {
+    if len(input) > 6 * fields { fail("Oversized framework input."); }
+    let data: List = list();
+    let pos: Int = 0;
+    while pos < len(input) {
+        let stop: Int = pos;
+        while stop < len(input) && at(input, stop) != 10 { stop = stop + 1; }
+        if stop == len(input) || size(data) >= fields { fail("Invalid framework input."); }
+        push(data, natural(slice(input, pos, stop), 5));
+        pos = stop + 1;
+    }
+    if size(data) < first { fail("Missing framework input."); }
+    let n: Int = get(data, 0);
+    let future: Int = size(data) - 12;
+    if n < 16 || n > 256 || future < first + n {
+        fail("Invalid framework dimensions.");
+    }
+    pos = first;
+    while pos < first + n {
+        if get(data, pos) > 9999 { fail("Invalid framework measurement."); }
+        pos = pos + 1;
+    }
+    if get(data, future) != 0 { fail("Expected a framework gap."); }
+    pos = future;
+    while pos < size(data) {
+        if get(data, pos) > 10000 { fail("Invalid future measurement."); }
+        pos = pos + 1;
+    }
+    return data;
+}
+
+// Record row offsets and return the first position after the graph.
+// An axis of zero means the graph emits raw measurement values.
+fn frameworkRows(data: List, pos: Int, k: Int, axis: Int, states: List) -> Int {
+    if k < 1 || k > 5 { return fail("Invalid framework state count."); }
+    let future: Int = size(data) - 12;
+    let used: List = studyFilled(axis, 0);
+    let missing: Int = axis;
+    while size(states) < k {
+        if pos + 2 > future || get(data, pos) > 9999 { return fail("Invalid framework state."); }
+        if axis > 0 {
+            let label: Int = get(data, pos);
+            if label >= axis { return fail("Invalid product coordinate."); }
+            if get(used, label) == 0 {
+                set(used, label, 1);
+                missing = missing - 1;
+            }
+        }
+        let width: Int = get(data, pos + 1);
+        let end: Int = pos + 2 + width;
+        if width < 2 || width > 4 || end > future { return fail("Invalid framework width."); }
+        push(states, pos);
+        pos = pos + 2;
+        while pos < end {
+            if get(data, pos) >= k { return fail("Invalid framework child."); }
+            pos = pos + 1;
+        }
+    }
+    if missing > 0 { return fail("Missing product coordinate."); }
+    if !frameworkGraph(data, states) { return fail("Inconsistent framework graph."); }
+    return pos;
+}
+
+fn frameworkScore(data: List, first: Int, predictions: List) -> Int {
+    let n: Int = get(data, 0);
+    let future: Int = size(data) - 12;
+    let miss: Int = -1;
+    let t: Int = 0;
+    while t < n + 12 {
+        let observed: Int = -1;
+        if t < n {
+            observed = get(data, first + t);
+        } else {
+            observed = get(data, future + t - n) - 1;
+        }
+        if observed >= 0 && observed != get(predictions, t) && miss < 0 { miss = t; }
+        t = t + 1;
+    }
+    writeNumbers(predictions, 0, size(predictions));
+    return print(cat("|", str(miss)));
+}
+
+fn frameworkCheck(input: Text) -> Int {
+    let data: List = frameworkData(input, 2, 300);
+    let n: Int = get(data, 0);
+    let states: List = list();
+    let end: Int = frameworkRows(data, 2 + n, get(data, 1), 0, states);
+    if end != size(data) - 12 { return fail("Expected a framework gap."); }
+    let predictions: List = list();
+    while size(predictions) < n + 12 {
+        push(predictions, frameworkAt(data, states, size(predictions)));
+    }
+    return frameworkScore(data, 2, predictions);
+}
+
+// Two independently traversed graphs select a row and column in a
+// proposed table. The table can assign any distinct labels to its cells.
+fn productCheck(input: Text) -> Int {
+    // 1 + 256 measurements, two dimensions, nine labels, two graphs
+    // of up to 31 fields each, and twelve sparse measurements.
+    let data: List = frameworkData(input, 1, 342);
+    let n: Int = get(data, 0);
+    let future: Int = size(data) - 12;
+    let grid: Int = n + 3;
+    if grid > future { return fail("Missing product dimensions."); }
+    let height: Int = get(data, n + 1);
+    let width: Int = get(data, n + 2);
+    if height < 2 || height > 3 || width < 2 || width > 3 {
+        return fail("Invalid product dimensions.");
+    }
+    let pos: Int = grid + height * width;
+    if pos >= future { return fail("Missing product graph."); }
+    let i: Int = grid;
+    while i < pos {
+        if get(data, i) > 9999 { return fail("Invalid product label."); }
+        let j: Int = grid;
+        while j < i {
+            if get(data, i) == get(data, j) { return fail("Duplicate product label."); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    let rows: List = list();
+    let columns: List = list();
+    pos = frameworkRows(data, pos + 1, get(data, pos), height, rows);
+    if pos >= future { return fail("Missing product graph."); }
+    pos = frameworkRows(data, pos + 1, get(data, pos), width, columns);
+    if pos != future { return fail("Extra product fields."); }
+
+    let predictions: List = list();
+    let t: Int = 0;
+    while t < n + 12 {
+        let y: Int = frameworkAt(data, rows, t);
+        let x: Int = frameworkAt(data, columns, t);
+        push(predictions, get(data, grid + y * width + x));
+        t = t + 1;
+    }
+    return frameworkScore(data, 1, predictions);
+}
+
 fn examine(input: Text) -> Int {
     let data: List = list();
     let pos: Int = 0;
@@ -6033,6 +6213,8 @@ fn heldOut(rows: List) -> Int {
 }
 
 fn main() -> Int {
+    if argc() == 1 && arg(0) == "--product" { return productCheck(read()); }
+    if argc() == 1 && arg(0) == "--framework" { return frameworkCheck(read()); }
     if argc() == 1 && arg(0) == "--contrast" { return contrastCheck(read()); }
     if argc() == 1 && arg(0) == "--align" { return alignCheck(read()); }
     if argc() == 1 && arg(0) == "--rewrite" { return rewriteCheck(read()); }

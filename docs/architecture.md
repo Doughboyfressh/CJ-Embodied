@@ -371,6 +371,26 @@ host. Only earlier recorded symbols can influence a scored output.
 Generated parents are allowed when proposing future experiments.
 [Paired tests](relations.md) show why the distinction matters.
 
+### Sharing a learning process across mathematical representations
+
+The [study coordinator](../cj/learning.py) receives the verified journal
+revision for a question, saved prediction review or explicit study.
+A shared [evidence and evaluation module](../cj/evaluation.py) handles
+input conflicts, validation, tie resolution and the provisional decision.
+Each model still supplies its own design and prediction procedure.
+The coordinator compares continuations across methods and asks for
+a measurement when independently supported hypotheses diverge.
+
+[State discovery](../cj/framework.py) and [coordinate discovery](../cj/factor.py)
+use the same recursive equations. The [revision procedure](../cj/inquiry.py)
+retains the earlier model as a rival and tests each change against
+fresh observations. A [new subject](../cj/analogy.py) can reuse just
+one reachable subsystem. Both Axiom runtimes evaluate the selected
+graphs with `--framework` or `--product`. The [closure check](../cj/equations.py)
+can derive an equivalent table or a cycle of operations for further
+predictions. See [the evidence, bounds and evaluation](frameworks.md).
+The ordinary catalog and planner retain their existing authority.
+
 ### Revising a decision
 
 A new observation can force a longer program or a different search

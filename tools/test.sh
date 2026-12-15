@@ -94,6 +94,14 @@ python3 tests/contrast_origin.py
 python3 tests/relation_repair.py
 python3 tests/relation.py
 python3 tests/profile_relation.py
+python3 tests/framework_search.py
+python3 tests/framework_origin.py
+python3 tests/factor.py
+python3 tests/factor_origin.py
+python3 tests/inquiry.py
+python3 tests/analogy.py
+python3 tests/framework_trials.py
+python3 tests/profile_learning.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

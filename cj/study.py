@@ -1,6 +1,6 @@
 """Provisional sequence hypotheses rebuilt from a single verified journal."""
 
-from . import engine, study_experiment
+from . import engine, evaluation, study_experiment
 from .study_primitives import predict
 from .study_search import design
 
@@ -13,17 +13,12 @@ def _trial(series, model, end):
         rows.append(dict(input=t, predicted=y, actual=series[t],
                          copy=series[t-lag], last=series[t-1]))
     following = predict(model["program"], model["order"], series)
-    status = "supported"
+    path = [None] * end + [r["predicted"] for r in rows] + [following]
+    status = evaluation.judge(series, path, end, end + 12, {})["status"]
     for window in (rows[:6], rows[6:12]):
-        if (any(r["predicted"] != r["actual"] for r in window)
-                or any(all(r[k] == r["actual"] for r in window) for k in ("last", "copy"))):
+        if any(all(r[k] == r["actual"] for r in window) for k in ("last", "copy")):
             status = "rejected"
             break
-    if status == "supported":
-        if any(r["predicted"] != r["actual"] for r in rows[12:]):
-            status = "retired"
-        elif following is None:
-            status = "unknown"
     return dict(status=status, copy_lag=lag, trials=rows,
                 forecast=following if status == "supported" else None)
 
@@ -112,13 +107,10 @@ def _verify(series, report, values, native):
 
 def review(observations, *, native=False):
     """Numeric input is sequence position. Never close gaps or vote on conflicts."""
-    values = {}
-    for _, x, y in observations:
-        if values.setdefault(x, y) != y:
-            return dict(status="conflict", input=x, forecast=None)
-    series = []
-    while len(series) in values:
-        series.append(values[len(series)])
+    evidence = evaluation.read(observations)
+    if evidence.conflict is not None:
+        return dict(status="conflict", input=evidence.conflict, forecast=None)
+    series, values = evidence.prefix, evidence.values
     if len(series) < 48:
         return dict(status="insufficient", length=len(series), next_input=len(series), forecast=None)
     report = analyze(series, observed=values)

@@ -2473,6 +2473,15 @@ def _sequence_evidence(subject: str, observations: list, history: _History) -> d
     names = sorted(name for name, inputs in coverage.items() if required <= inputs)
     if len(names) >= 2:
         evidence["sources"] = {name: _measurements(name, history) for name in names}
+    elif names and set(range(22)).issubset(x for _, x, _ in observations):
+        # One example can teach a recursive subsystem if the original
+        # problem demonstrates the insufficiency of a twelve-lag rule.
+        from . import evaluation, rewrite
+
+        rows = _measurements(names[0], history)
+        source = evaluation.read(rows)
+        if source.conflict is None and rewrite.collision(source.prefix):
+            evidence["sources"] = {names[0]: rows}
     return evidence
 
 

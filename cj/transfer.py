@@ -1,9 +1,8 @@
 """Learn shared variables in fixed-point grammars from independent subjects."""
 
-from collections import Counter
 from itertools import combinations, product
 
-from . import rewrite
+from . import evaluation, rewrite
 
 
 def _list(grammar):
@@ -87,19 +86,9 @@ def _check(series, grammar, end, stop, observed):
     expected = [labels[r] for r in rewrite.generate(grammar, min(268, n + 32))]
     if expected[:end] != list(series[:end]):
         raise ValueError("Grammar does not reconstruct its design prefix")
-    result = dict(grammar=_list(grammar), labels=list(labels), end=end,
-                  validation=[dict(input=i, predicted=expected[i], actual=series[i])
-                              for i in range(end, min(stop, n))], forecast=None, path=[])
-    for i in range(end, n + 12):
-        actual = series[i] if i < n else observed.get(i)
-        if actual is not None and expected[i] != actual:
-            status = "challenged" if i >= n else "rejected" if i < stop else "retired"
-            result.update(status=status, challenge=dict(input=i, predicted=expected[i], actual=actual))
-            return result
-    if n < stop:
-        result.update(status="pending")
-    else:
-        result.update(status="supported", forecast=expected[n], path=expected[n:])
+    result = evaluation.judge(series, expected, end, stop, observed)
+    result.update(grammar=_list(grammar), labels=list(labels), end=end,
+                  path=expected[n:] if result["status"] == "supported" else [])
     return result
 
 
@@ -170,20 +159,7 @@ def _separate(series, labels, proposals, observed):
     """Eliminate rivals in time order. Reserve six NEW cases after the last tie."""
     n = len(series)
     paths = {g: [labels[r] for r in rewrite.generate(g, n + 12)] for g in proposals}
-    for t in range(10, n):
-        paths = {g: path for g, path in paths.items() if path[t] == series[t]}
-        if len(paths) <= 1:
-            return next(iter(paths), None), t + 1, dict(remaining=len(paths))
-    # Sparse evidence can veto an experiment, never select its winner.
-    live = [path for path in paths.values()
-            if all(i not in observed or path[i] == observed[i] for i in range(n, n + 12))]
-    best = None
-    for i in range(n, n + 12):
-        votes = Counter(path[i] for path in live)
-        separated = (len(live) ** 2 - sum(c*c for c in votes.values())) // 2
-        if separated and (best is None or separated > best["separated"]):
-            best = dict(input=i, separated=separated, votes=[list(v) for v in sorted(votes.items())])
-    return None, n, dict(remaining=len(paths), viable=len(live), experiment=best)
+    return evaluation.separate(series, paths, 10, observed, lambda g, t: paths[g][t])
 
 
 def analyze(series, sources, *, observed=None, extra=None, single=False):
@@ -284,14 +260,8 @@ def _verify(series, observed, report, native):
 
 
 def _series(rows):
-    values = {}
-    for _, x, y in rows:
-        if values.setdefault(x, y) != y:
-            return None, {}
-    prefix = []
-    while len(prefix) in values:
-        prefix.append(values[len(prefix)])
-    return prefix, values
+    data = evaluation.read(rows)
+    return (None, {}) if data.conflict is not None else (data.prefix, data.values)
 
 
 def review(observations, sources, *, native=False):
@@ -338,14 +308,18 @@ def review(observations, sources, *, native=False):
 
 
 def explain(subject, study, original):
-    """Keep disagreement visible without presenting either rival as the answer."""
+    """Use the common decision even when called by a standalone experiment."""
+    from . import learning
+
+    return learning.explain(subject, study, original)
+
+
+def describe(study):
     local = study.get("replacement")
     cross = study.get("transfer")
     aligned = study.get("relation")
     if not local and not aligned and (not cross or cross["status"] in ("no_fit", "no_pair")):
-        if cross and study["report"]["status"] == "insufficient":
-            return "No shared rewrite pattern qualified for this subject. " + original
-        return original
+        return [], study["report"].get("length")
     n = study["report"]["length"]
     lines = []
     next_input = n
@@ -358,7 +332,7 @@ def explain(subject, study, original):
         elif local["status"] == "supported":
             lines.append("A recursive rewrite rule passed twelve further measurements.")
         else:
-            lines.append("CJ cannot establish a reliable replacement yet.")
+            lines.append("No single rewrite rule passed the checks.")
     if cross and (not aligned or cross["status"] not in ("no_fit", "no_pair")):
         if cross["status"] == "supported":
             a, b = cross["pair"]
@@ -395,13 +369,4 @@ def explain(subject, study, original):
         experiment = aligned.get("experiment") or aligned.get("probe")
         if experiment:
             next_input = experiment["input"]
-    votes = {r["forecast"] for r in (study["report"], local, cross, aligned)
-             if r and r["status"] == "supported"}
-    if len(votes) > 1:
-        lines.append("The surviving rules disagree. CJ withholds a forecast.")
-    elif votes:
-        lines.append(f"The provisional forecast for {subject}({n}) is {next(iter(votes))}.")
-    else:
-        lines.append("CJ withholds a forecast.")
-    lines.append(f"Measure {subject}({next_input}) next. This study cannot authorize an answer, action or lesson.")
-    return " ".join(lines)
+    return lines, next_input

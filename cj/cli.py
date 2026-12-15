@@ -1502,21 +1502,11 @@ def execute(req):
 
     evidence = view.details if req.action == "study" else view.consultation
     if evidence:
-        from cj import study, transfer
-        observations = evidence["observations"]
-        analysis = study.review(observations, native=req.native)
-        subject = evidence["subject"]
-
-        def references(rows):
-            return [[view.events[i - 1]["id"], x, y] for i, x, y in rows]
-
-        sources = evidence.get("sources", {})
-        record = dict(subject=subject, report=analysis, observations=references(observations))
-        record.update(transfer.review(observations, sources, native=req.native))
-        if "transfer" in record:
-            record["sources"] = {name: references(rows) for name, rows in sources.items()}
+        from cj import learning, study
+        record = learning.review(evidence, view.events, native=req.native)
+        subject = record["subject"]
         result["study"] = record
-        note = transfer.explain(subject, record, study.explain(subject, analysis))
+        note = learning.explain(subject, record, study.explain(subject, record["report"]))
         if req.action == "study":
             result["reply"] = note
         elif req.action == "ask" and req.intent not in SEARCH_INTENTS:

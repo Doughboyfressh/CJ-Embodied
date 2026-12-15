@@ -224,6 +224,10 @@ cannot supply values.
 | `sources` | Other subjects in this same revision with at least 60 consecutive values. When the target has at least 16 values and two such peers exist, each peer's active final measurements are shown with their own IDs. A conflict disqualifies that peer. |
 | `transfer` | A [shared pattern](transfer.md#what-transfers-between-subjects) can be tested even when the target is too short for a regular study. Only the status `supported` permits a provisional forecast. |
 | `relation` | An optional [comparison of role mappings](relations.md) reuses those source reports. A proposal can be tested even when first-appearance transfer found no compatible pair. |
+| `framework` | [Equations on the input index](frameworks.md) including design attempts, distinguishing inputs, earlier failures and fresh comparisons. A supported rule can include an equivalent visible `law`. |
+| `donors` and `analogy` | A target of 22 or more measurements can also consult a single source with 60 measurements and a demonstrated twelve-value collision. When transfer fits, `sources` includes the source event IDs. The selected `root` and optional `axis` identify which part transferred. |
+| `decision` | One provisional value, its supporting procedures and their individual forecasts. A conflict withholds the value. |
+| `experiment` | First unmeasured input within the next twelve where supported procedures predict different outcomes. |
 
 In `transfer.sources`, each report lists the role labels, chosen
 grammar, other equally short explanations still consistent with
@@ -250,7 +254,7 @@ derivations of the selected target grammar. `revisions` records failed
 leaders. Each entry in `edits` identifies a contradicted position and
 the earlier evidence for leaving other positions unchanged.
 
-A `pending` proposal needs six fresh checks after selection. An
+For a role mapping, a `pending` proposal needs six fresh checks after selection. An
 `untested` revision passed six checks but still lacks a distinguishing
 measurement. `contrasts` compares earlier rules on common inputs.
 `interventions` undoes one change at a time, and `split_checks` records
