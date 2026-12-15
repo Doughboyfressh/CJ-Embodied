@@ -1,1 +1,1 @@
-"""Host adapters for Axiom decisions and persistent CJ profiles."""
+"""CJ Universe. One replayable, sensor-driven embodied experiment."""

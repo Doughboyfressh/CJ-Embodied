@@ -26,6 +26,14 @@ fn total(samples: List) -> Int {
 The program prints `Total = 5` followed by a newline. Function order is free.
 Both forward calls and recursion are legal.
 
+## Programs in this repository
+
+Try the [greeting and sensor clock examples](../examples/README.md) to see
+arguments and recursion. The current [projection checker](../cj/transform.ori)
+uses `read()` to consume binary input and `List` to store signed integers.
+[Run it on Fabric](fabric.md#check-a-projection) or check its types from the
+project root with `./origin.sh check cj/transform.ori`.
+
 ## Source and tokens
 
 - Source accepts printable ASCII (32–126), tab, LF and CR. Outside a literal,
