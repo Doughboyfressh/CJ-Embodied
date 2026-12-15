@@ -40,7 +40,7 @@ who produced a profile.
 ## Reproduce the source check
 
 The measurements come from the first 96 outputs of
-[`binary_partitions`](https://github.com/Doughboyfressh/CJ-Universe/blob/792b5ab04badd102e6be86726ffd4610273de078/tools/challenges/second.py)
+[`binary_partitions`](https://github.com/Doughboyfressh/CJ-Embodied/blob/792b5ab04badd102e6be86726ffd4610273de078/tools/challenges/second.py)
 on `archive/cj-v1`. The archived engine processed 96 `teach binary INDEX VALUE`
 commands. The fixture stores the resulting v1 receipts and passes the original
 runtime's history replay. It contains no measurements from index 96 onward.

@@ -100,10 +100,14 @@ def parse(argv):
     commands.add_parser("why", help="Show historical reasons, evidence and effects").add_argument("ref", type=int)
     commands.add_parser("status", help="Verify, replay and inspect the current body")
     commands.add_parser("watch", help="Write an offline replay to a new file").add_argument("html")
-    prediction = commands.add_parser("predict", help="Predict from active measurements")
-    prediction.add_argument("name")
-    prediction.add_argument("x", type=int, nargs="?")
-    prediction.add_argument("--source", help="Transfer an independently tested feature selection")
+    for prediction in (
+        commands.add_parser("predict", help="Predict from active measurements"),
+        commands.add_parser("anticipate", help="Preview the movement labeled name=value for a forecast"),
+        write("follow", "Perform the movement labeled name=value for a forecast"),
+    ):
+        prediction.add_argument("name")
+        prediction.add_argument("x", type=int, nargs="?")
+        prediction.add_argument("--source", help="Transfer an independently tested feature selection")
     return parser.parse_args(argv)
 
 
@@ -125,6 +129,8 @@ def execute(args):
             request = dict(kind=k, word=args.word, ref=args.ref)
         elif k == "import":
             request = dict(kind=k, subjects=experience.legacy(args.profile))
+        elif k == "follow":
+            request = dict(kind=k, name=args.name, x=args.x, source=args.source)
         else:
             request = dict(kind=k, ref=args.ref)
         return session.commit(request, op=args.op, expected=args.at)
@@ -140,6 +146,8 @@ def execute(args):
         raise ValueError("Expected a movement reference")
     if k == "predict":
         return life.forecast(args.name, args.x, args.source)
+    if k == "anticipate":
+        return life.anticipate(args.name, args.x, args.source)
     return life.decide(action=getattr(args, "action", None))
 
 

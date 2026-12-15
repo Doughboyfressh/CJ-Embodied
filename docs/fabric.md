@@ -197,7 +197,7 @@ isolation. Use the reference interpreter with trusted programs.
 
 ## Earlier measurements
 
-The [stream benchmarks](https://github.com/Doughboyfressh/CJ-Universe/blob/archive/cj-v1/docs/fabric.md#initial-measurements)
-and [journal replay measurements](https://github.com/Doughboyfressh/CJ-Universe/blob/archive/cj-v1/docs/fabric.md#phase-1-journal-replay)
+The [stream benchmarks](https://github.com/Doughboyfressh/CJ-Embodied/blob/archive/cj-v1/docs/fabric.md#initial-measurements)
+and [journal replay measurements](https://github.com/Doughboyfressh/CJ-Embodied/blob/archive/cj-v1/docs/fabric.md#phase-1-journal-replay)
 describe the programs on `archive/cj-v1`. Use `FABRIC_STATS=1` with the
 current program and input to measure its execution.

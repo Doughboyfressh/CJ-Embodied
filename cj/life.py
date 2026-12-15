@@ -15,6 +15,7 @@ from . import continuum, fabric, mind, terra
 _FIELDS = {
     "birth": {"seed", "wiring"}, "scene": {"seed"},
     "move": {"action", "word"}, "label": {"word", "ref"},
+    "follow": {"name", "x", "source"},
     "import": {"subjects"}, "forget": {"ref"}, "restore": {"ref"},
 }
 
@@ -78,8 +79,8 @@ class Life:
         return decision
 
     def _verify(self):
-        fabric.verify(self._cases)
-        self._cases.clear()
+        cases, self._cases = self._cases, []
+        fabric.verify(cases)
 
     def decide(self, action=None, word=None):
         decision = self._choose(action, word)
@@ -90,20 +91,42 @@ class Life:
         return {s["name"]: (ref, s["points"]) for ref, subjects in self.imports.items()
                 if self._active(ref) for s in subjects}
 
-    def forecast(self, name, x=None, source=None):
+    def _forecast(self, name, x, source):
         available = self.subjects()
-        if name not in available or (source is not None and source not in available):
+        if (type(name) is not str or name not in available or
+                (source is not None and (type(source) is not str or source not in available))):
             raise ValueError("No active measurements for that subject")
         if source == name:
             raise ValueError("Transfer requires two different subjects")
         ref, points = available[name]
         donor = available[source][1] if source is not None else None
         result, cases = mind.forecast(points, x, donor=donor)
-        fabric.verify(cases)
         evidence = {ref}
         if source is not None:
             evidence.add(available[source][0])
-        return dict(result, name=name, source=source, evidence=sorted(evidence))
+        return dict(result, name=name, source=source, evidence=sorted(evidence)), cases
+
+    def forecast(self, name, x=None, source=None):
+        result, cases = self._forecast(name, x, source)
+        fabric.verify(cases)
+        return result
+
+    def _anticipate(self, name, x, source):
+        # A forecast can only select an explicitly demonstrated word. Verify
+        # the measurement and motor witnesses together before publication.
+        forecast, cases = self._forecast(name, x, source)
+        if forecast["value"] is None:
+            raise ValueError("No supported forecast for this movement")
+        decision = self._choose(word=f"{name}={forecast['value']}")
+        self._cases.extend(cases)
+        decision["forecast"] = forecast
+        decision["evidence"] = sorted(set(decision["evidence"]) | set(forecast["evidence"]))
+        return decision
+
+    def anticipate(self, name, x=None, source=None):
+        decision = self._anticipate(name, x, source)
+        self._verify()
+        return decision
 
     def status(self):
         return dict(revision=self.revision, senses=terra.sense(self.world), moves=len(self.frames),
@@ -126,8 +149,11 @@ class Life:
                 raise ValueError("Expected four motor letters")
             self.world = terra.new(request["seed"], wiring=wiring)
             result = dict(senses=terra.sense(self.world))
-        elif k == "move":
-            decision = self._choose(request["action"], request["word"])
+        elif k in ("move", "follow"):
+            if k == "follow":
+                decision = self._anticipate(request["name"], request["x"], request["source"])
+            else:
+                decision = self._choose(request["action"], request["word"])
             if decision["action"] is None:
                 raise ValueError(decision["reason"])
             before = terra.sense(self.world)
