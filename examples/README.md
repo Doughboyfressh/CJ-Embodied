@@ -16,7 +16,9 @@ Each `.out` file gives the exact expected output without arguments.
 `./origin.sh test` checks both examples against these files via the seed
 compiler, the native compiler and [Fabric](../docs/fabric.md).
 
-For a program used by the current learner, see
-[how to run the projection check](../docs/fabric.md#check-a-projection).
+[Run Terra and CJ’s kernel](../docs/fabric.md#run-terra-and-the-kernel)
+to sample two grips, predict a later reading and compare Fabric with
+native execution.
+
 The [stream experiment and its recorded observations](https://github.com/Doughboyfressh/CJ-Embodied/blob/archive/cj-v1/examples/README.md#cj-at-the-stream)
 are preserved on `archive/cj-v1`.

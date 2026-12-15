@@ -1,4 +1,4 @@
-"""Small command surface for inspecting, teaching and living one life."""
+"""Run the Origin timing experiment, or inspect a persistent life."""
 
 import argparse
 import json
@@ -6,153 +6,93 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-if __package__ in ("", None):
+if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from cj import experience, terra, view
-from cj.life import Session
+from cj.life import SCENES, Session, trial
 
 
-def export(path, frames):
-    page = view.render(frames)
-    with Path(path).open("x", encoding="utf-8") as dest:
-        dest.write(page)
-    return dict(file=str(path), moves=len(frames))
+def demo(path, backend):
+    """The harness sets up four grips. CJ chooses every sample time."""
+    life = Session(path, backend=backend)
+    initial = life.read()
+    if initial.revision:
+        raise ValueError("Use an unused path for the demo")
+    before = initial.decide(3, 2, 2)
+    trace = []
+    for n, setup in enumerate([(1, 1, 0), (4, 1, 0), (1, 4, 0), (1, 1, 4)] * 3):
+        event = life.commit(trial("grip", *setup), expected=n)
+        result = event["result"]
+        trace.append(dict(trial=n+1, models=result["decision"]["models"],
+                          tick=result["decision"]["tick"], reading=result["reading"]))
+    # Forecast on a different input before the first lamp reading. Test
+    # dependence on the grip evidence before any lamp evidence exists.
+    learned = life.read().decide(3, 2, 2)
+    life.commit(dict(kind="forget", ref=10), expected=12)
+    withdrawn = life.read().decide(3, 2, 2)
+    life.commit(dict(kind="restore", ref=10), expected=13)
+    lamp = life.commit(trial("lamp", 3, 2, 2), expected=14, op="first-lamp")
+    reopened = Session(path, backend=backend)
+    return dict(cold=before, grip=trace, trained=learned, without_trial_10=withdrawn,
+                lamp=lamp["result"], replayed=reopened.read().status())
 
 
-def run(session, limit):
-    if not 1 <= limit <= 256:
-        raise ValueError("Use a limit between 1 and 256 steps")
-    life = session.read()
-    frames = []
-    revision = life.revision
-    senses = terra.sense(life.world)
-    start = senses["energy"]
-    reason = "Step limit reached."
-    for _ in range(limit):
-        if senses["placed"]:
-            break
-        event = session.commit(dict(kind="move", action=None, word=None), expected=revision)
-        revision = event["seq"]
-        frame = event["result"]
-        frames.append(frame)
-        senses = frame["after"]
-    if senses["placed"]:
-        reason = "Parcel delivered."
-    return dict(moves=len(frames), revision=revision, placed=bool(senses["placed"]), reason=reason,
-                energy_change=senses["energy"] - start, probes=sum(f["probes"] for f in frames),
-                predicted=sum(len(f["predicted"]) for f in frames),
-                errors=sum(len(f["errors"]) for f in frames))
-
-
-def demo(args):
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / "life.json"
-        session = Session(path)
-        session.commit(dict(kind="birth", seed=28, wiring=args.wiring))
-        cold = run(session, 48)
-        session = Session(path)
-        session.commit(dict(kind="scene", seed=28))
-        repeat = run(session, 48)
-        session = Session(path)
-        session.commit(dict(kind="scene", seed=6))
-        transfer = run(session, 48)
-        life = Session(path).read()
-        result = dict(cold=cold, repeat=repeat, transfer=transfer,
-                      review=life.decide()["review"], replayed=life.revision)
-        if args.html is not None:
-            result["replay"] = export(args.html, life.frames)
-        return result
-
-
-def parse(argv):
-    if argv and argv[0] == "demo":
-        parser = argparse.ArgumentParser(prog="cj.sh demo")
-        parser.add_argument("--html", help="Write the replay to a new HTML file")
-        parser.add_argument("--wiring", default="abcd")
-        parser.set_defaults(command="demo")
-        return parser.parse_args(argv[1:])
-    parser = argparse.ArgumentParser(prog="cj.sh", description="Run './cj.sh demo' for a complete experiment.")
-    parser.add_argument("path", help="Local journal in a trusted directory")
+def arguments():
+    parser = argparse.ArgumentParser(prog="./cj.sh", description=__doc__)
+    parser.add_argument("--backend", choices=("fabric", "native", "check"), default="fabric",
+                        help="Use Fabric, native Origin, or compare both outputs")
+    parser.add_argument("--life", type=Path, help="Journal path. Required except for demo.")
     commands = parser.add_subparsers(dest="command", required=True)
-
-    def write(name, description):
-        p = commands.add_parser(name, help=description)
-        p.add_argument("--op", help="An idempotency key unique to this request")
-        p.add_argument("--at", type=int, help="Require this journal revision")
-        return p
-
-    birth = write("init", "Start a new life")
-    birth.add_argument("--seed", type=int, default=28)
-    birth.add_argument("--wiring", default="abcd")
-    write("scene", "Reset the scene and body, retaining experience").add_argument("--seed", type=int, required=True)
-    write("step", "Act once or demonstrate a control").add_argument("action", nargs="?", choices=terra.ACTIONS)
-    label = write("label", "Name a demonstrated movement")
-    label.add_argument("ref", type=int)
-    label.add_argument("word")
-    write("do", "Act on a grounded word").add_argument("word")
-    write("import", "Read active measurements from a legacy profile").add_argument("profile")
-    for name in ("forget", "restore"):
-        write(name, f"{name.title()} evidence").add_argument("ref", type=int)
-    commands.add_parser("run", help="Act until delivery or the limit").add_argument("--limit", type=int, default=48)
-    commands.add_parser("ask", help="Show the next decision without acting")
-    commands.add_parser("imagine", help="Predict a control without acting").add_argument("action", choices=terra.ACTIONS)
-    commands.add_parser("why", help="Show historical reasons, evidence and effects").add_argument("ref", type=int)
-    commands.add_parser("status", help="Verify, replay and inspect the current body")
-    commands.add_parser("watch", help="Write an offline replay to a new file").add_argument("html")
-    for prediction in (
-        commands.add_parser("predict", help="Predict from active measurements"),
-        commands.add_parser("anticipate", help="Preview the movement labeled name=value for a forecast"),
-        write("follow", "Perform the movement labeled name=value for a forecast"),
-    ):
-        prediction.add_argument("name")
-        prediction.add_argument("x", type=int, nargs="?")
-        prediction.add_argument("--source", help="Transfer an independently tested feature selection")
-    return parser.parse_args(argv)
+    commands.add_parser("demo", help="Run 12 grip trials and check the first lamp decision")
+    commands.add_parser("status", help="Verify the journal and report remaining energy")
+    for name, help_text in (("ask", "Preview a decision without acting"),
+                            ("trial", "Measure one response in Terra")):
+        cmd = commands.add_parser(name, help=help_text)
+        if name == "trial":
+            cmd.add_argument("scene", choices=SCENES)
+            cmd.add_argument("--bias", type=int, default=2, help="Hidden setup, 0 to 5")
+        cmd.add_argument("x", type=int, help="First public reading, 1 to 4")
+        cmd.add_argument("y", type=int, help="Second public reading, 1 to 4")
+        cmd.add_argument("--idle", type=int, default=0, help="Pre-trigger idle ticks, 0 to 4")
+        mode = cmd.add_mutually_exclusive_group()
+        mode.add_argument("--tick", type=int, default=0, help="1 to 14, or 0 to let CJ choose")
+        mode.add_argument("--probe", action="store_true",
+                          help="Try to disprove an onset by checking one tick earlier")
+    for name in ("forget", "restore", "why"):
+        commands.add_parser(name).add_argument("ref", type=int, help="Event number")
+    for name in ("trial", "forget", "restore"):
+        cmd = commands.choices[name]
+        cmd.add_argument("--at", type=int, help="Require this previous revision")
+        cmd.add_argument("--op", help="Unique identifier for a retryable request")
+    args = parser.parse_args()
+    if args.command != "demo" and args.life is None:
+        parser.error("Set --life FILE before the command")
+    return args
 
 
 def execute(args):
-    k = args.command
-    if k == "demo":
-        return demo(args)
-    session = Session(args.path)
-    if k == "run":
-        return run(session, args.limit)
-    if hasattr(args, "op"):
-        if k == "init":
-            request = dict(kind="birth", seed=args.seed, wiring=args.wiring)
-        elif k == "scene":
-            request = dict(kind="scene", seed=args.seed)
-        elif k in ("step", "do"):
-            request = dict(kind="move", action=getattr(args, "action", None), word=getattr(args, "word", None))
-        elif k == "label":
-            request = dict(kind=k, word=args.word, ref=args.ref)
-        elif k == "import":
-            request = dict(kind=k, subjects=experience.legacy(args.profile))
-        elif k == "follow":
-            request = dict(kind=k, name=args.name, x=args.x, source=args.source)
-        else:
-            request = dict(kind=k, ref=args.ref)
-        return session.commit(request, op=args.op, expected=args.at)
-    life = session.read()
-    if k == "status":
-        return life.status()
-    if k == "watch":
-        return export(args.html, life.frames)
-    if k == "why":
-        for f in life.frames:
-            if f["seq"] == args.ref:
-                return dict(f, withdrawn=sorted(set(f["evidence"] + [args.ref]) & life.withdrawn))
-        raise ValueError("Expected a movement reference")
-    if k == "predict":
-        return life.forecast(args.name, args.x, args.source)
-    if k == "anticipate":
-        return life.anticipate(args.name, args.x, args.source)
-    return life.decide(action=getattr(args, "action", None))
+    if args.command == "demo":
+        if args.life:
+            return demo(args.life, args.backend)
+        with TemporaryDirectory() as folder:
+            return demo(Path(folder) / "demo.json", args.backend)
+    life = Session(args.life, backend=args.backend)
+    if args.command == "status":
+        return life.read().status()
+    if args.command == "why":
+        return life.why(args.ref)
+    if args.command == "ask":
+        return life.read().decide(args.x, args.y, args.idle, args.tick, probe=args.probe)
+    if args.command == "trial":
+        request = trial(args.scene, args.x, args.y, args.idle, args.tick, args.bias,
+                        probe=args.probe)
+    else:
+        request = dict(kind=args.command, ref=args.ref)
+    return life.commit(request, op=args.op, expected=args.at)
 
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(execute(parse(sys.argv[1:])), sort_keys=True))
-    except (ValueError, OSError) as exc:
+        print(json.dumps(execute(arguments()), indent=2))
+    except (ValueError, OSError, RuntimeError) as exc:
         sys.exit(f"CJ: {exc}")

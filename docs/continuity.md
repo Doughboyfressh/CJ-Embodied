@@ -4,10 +4,10 @@ The [archived README][archive] records the last version of CJ before the embodie
 
 ## What carries forward
 
-- The [Origin compiler](../origin/compiler) and [Fabric VM](../fabric) still run. Both execute the same [projection](../cj/transform.ori) from observations and queries. [Tests](../tests/test_origin_transform.py) cover disagreements and contradictions outside the query.
-- The new [journal](../cj/continuum.py) records requests and outcomes in order. [Recovery tests](../tests/test_continuum.py) check replay, competing updates and retries after an interrupted write.
-- [CJ’s learner](../cj/transform.py) selects up to three supplied inputs. It withholds a value if equally ranked rules disagree or lack a matching observation. [The embodied task](../cj/mind.py) uses that operation for motor effects, movement words and choosing a motor from a desired movement. The delivery goal, candidate inputs and comparison against a fixed search order are supplied.
-- [Import](../cj/experience.py) extracts active numeric `teach` measurements from supported legacy profiles after corrections and withdrawals. Keep the originals for the old history, stream reports, traces, decisions and plans. [One sequence test](../tests/test_experience.py) predicts 4,000 further symbols from 96 readings and reuses the chosen inputs on a relabeled sequence. CJ learns the new output values afresh. This test uses supplied features and one generated family.
+- The [Origin compiler](../origin/compiler) and [Fabric VM](../fabric) remain the execution foundation. The new [learner](../cj/kernel.ori) and [world](../cj/terra.ori) are separate Origin programs with distinct inputs. Both support native comparison.
+- A fresh [journal](../cj/journal.py) records trials and changes to evidence. The [session](../cj/life.py) replays decisions and observations before accepting the next event. [Storage tests](../tests/test_journal.py) and [life tests](../tests/test_life.py) check recovery, retries, conflicts, selective withdrawal and replay.
+- The [timing comparison](../tests/transfer.py) tests a rule from one physical process on another with aligned public inputs. It also measures incorrect transfer. The [results](../README.md#what-the-comparison-showed) leave general transfer and autonomous representation discovery open.
+- The previous tabletop task, motor wiring, demonstrated words, synthetic sequences and legacy importer are preserved together on `archive/tabletop`. Their behavior still needs independent demonstrations through the new kernel. Do not use a prior journal as a fresh timing journal.
 
 ## Open parity checks
 
@@ -53,6 +53,7 @@ The public [CJ Universe](https://github.com/Doughboyfressh/CJ-Universe) project 
 
 ```sh
 git fetch origin
+git worktree add --detach ../cj-tabletop origin/archive/tabletop
 git worktree add --detach ../cj-release origin/archive/last-release
 git worktree add --detach ../cj-before-rebuild origin/archive/cj-v1
 git worktree add --detach ../cj-discovery origin/archive/discovery
@@ -64,8 +65,17 @@ git worktree add --detach ../cj-discovery origin/archive/discovery
 | [archive/last-release](https://github.com/Doughboyfressh/CJ-Embodied/tree/archive/last-release) | Original main at `f60be23`. Run the earlier CLI, skills and tests with that revision's README. |
 | [archive/cj-v1](https://github.com/Doughboyfressh/CJ-Embodied/tree/archive/cj-v1) | `792b5ab` includes the unfinished work that followed the release. This is a checkpoint, with no promise that every experiment passes. |
 | [archive/discovery](https://github.com/Doughboyfressh/CJ-Embodied/tree/archive/discovery/research/CJ-Discovery) | The original independent discovery experiment, its checker and expected results alongside the matching compiler and evaluator. |
-| [Embodied starting point](https://github.com/Doughboyfressh/CJ-Embodied/tree/1e469c26ef90c9e44ef4a17fbae25f346bfe8c30) | Exact working files of the early embodied rebuild, including five then-pending integration tests. The current main branch implements those requests. |
+| [archive/tabletop](https://github.com/Doughboyfressh/CJ-Embodied/tree/archive/tabletop) | The complete previous embodied runtime, including the 9 × 9 tabletop, legacy import, replay, numerical forecasting, concept art and tests. |
 
-Use the [example import](../examples/legacy.md) to test supported numeric evidence. The new runtime can use its forecast to select a demonstrated movement. [The integration tests](../tests/test_composition.py) check that withdrawing the forecast's inputs, the label or the original movement stops reuse. This demonstration still requires an explicit association between a value and a movement.
+To repeat the previous experiment, run `(cd ../cj-tabletop && ./origin.sh test && ./cj.sh demo)`. For supported numeric profiles, use the [archived import instructions](https://github.com/Doughboyfressh/CJ-Embodied/blob/archive/tabletop/examples/legacy.md) there. Keep original journals. No archived solver runs in the new kernel.
 
-Keep the original journal before any conversion. Each new life has its own file. The active importer reconstructs supported observations and deliberately leaves historical actions, explanations and permissions in the original profile. Archiving all source code preserves the ability to run old experiments. It does not automatically migrate every learned capability into the new runtime.
+### Repository recovery
+
+GitHub imported the CJ Universe release and CJ v1 history. The discovery branch and three subsequent embodied snapshots were reconstructed from the previous repository. These four commits have new commit IDs, with identical Git trees, including file modes. The original commit IDs appear in the recovery messages.
+
+| Previous commit | Recovered snapshot |
+| --- | --- |
+| `ec4e660` | [Discovery](https://github.com/Doughboyfressh/CJ-Embodied/tree/cd47b31caf33ac02194239b315a6ea540976bf7d) |
+| `1e469c2` | [Early tabletop](https://github.com/Doughboyfressh/CJ-Embodied/tree/269ada0ce7c1d1f3f00ae2ac8df27d865ea26367) |
+| `1e4dfee` | [Tabletop integration](https://github.com/Doughboyfressh/CJ-Embodied/tree/8f206d376ae179160a023d646edf3bdb148375f2) |
+| `98a1cd6` | [Previous main](https://github.com/Doughboyfressh/CJ-Embodied/tree/c59aded3bda87ab00697a2e65d40b84085dd11e2) |

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Keep profile paths relative to the caller, even outside the checkout.
+# Keep every journal relative to the caller, including paths with spaces.
 set -eu
-root=$(CDPATH= cd -P "$(dirname -- "$0")" && pwd)
-exec python3 -I "$root/cj/cli.py" "$@"
+project=$(CDPATH= cd -P "$(dirname -- "$0")" && pwd)
+exec python3 -I "$project/cj/cli.py" "$@"

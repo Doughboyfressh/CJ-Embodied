@@ -8,7 +8,7 @@
 
 An experience includes what CJ could sense, what he expected, the action he actually took, what changed and the resources consumed. A learned transformation is an executable relationship supported by some of those experiences. It has a scope and may give no answer. Remembering reconstructs the relationship from active evidence. Reasoning uses it to predict or choose. Discovery proposes a change to the relationship. Evaluation asks how well it survives new evidence.
 
-The long-term hypothesis is that the same process can take an earlier transformation as input, form a better one and eventually improve how CJ discovers transformations. The current learner can select a small subset of supplied inputs and fit finite tables. Its candidate features, scoring and search limits are written by people. Whether broader learning can emerge is an open research question.
+The long-term hypothesis is that the same process can take an earlier transformation as input, form a better one and eventually improve how CJ discovers transformations. The current kernel tests a bounded family of integer expressions for response timing. We supply the inputs, clocks, candidate family and measurement policy. Whether broader learning can emerge is an open research question.
 
 ### Commitments
 
@@ -25,21 +25,25 @@ The [architectural constitution](../README.md#architectural-constitution) define
 | Foundation | Responsibility | Current boundary |
 | --- | --- | --- |
 | [Origin](origin.md) | Express executable computations | Self-hosting compiler with a Python seed and C11 runtime |
-| [Fabric](fabric.md) | Execute and bound computation | Software VM with a reproducible compiler image. Native and guest execution check learned projections. |
-| CJ | Sense, remember, reason, learn and act through one continuous life | Parcel delivery, demonstrated movement words, numerical forecasts and a comparison of two search strategies |
-| Terra | Supply the world and physical consequences | Deterministic tabletop with hidden motor wiring |
+| [Fabric](fabric.md) | Execute and bound computation | Software VM with a reproducible compiler image. Both the learner and Terra run on Fabric and can be checked against native execution. |
+| CJ | Sense, remember, reason, learn and act through one continuous life | Reject inconsistent timing rules, choose a measurement, forecast or abstain, and probe the boundary of a prediction |
+| Terra | Supply the world and physical consequences | One grip or lamp trial at a time with hidden lag and one observed bit |
 
-**Continuum** is CJ’s history, recorded in the [journal](../cj/continuum.py) and reconstructed through [replay](../cj/life.py). **Soma** is his body, currently an arm with limited energy, contact and pressure sensing, sound codes and simplified stereo geometry.
+**Continuum** is CJ’s history, recorded in the [journal](../cj/journal.py) and reconstructed through [replay](../cj/life.py). **Soma** is his body, represented here by a simplified gripper, one sensor reading per trial and an energy budget.
 
-Three names describe capabilities within CJ. **Axiom** concerns what evidence supports a claim. Current checks cover projection execution, agreement and replay. The earlier Origin policy is archived and matching it remains an open task. **Horizon** concerns imagined consequences. Today CJ can preview a step without changing his history. **Genesis** concerns improving how CJ discovers things. Choosing between two supplied search strategies is only a first step.
+Three names describe capabilities within CJ. **Axiom** concerns what evidence supports a claim. Current checks cover rule consistency, execution agreement and replay. The earlier Origin policy is archived and matching it remains an open task. **Horizon** concerns imagined consequences. Today CJ can preview a step without changing his history. **Genesis** concerns improving how CJ discovers things. The search policy in the new kernel is still supplied by the programmer.
 
 **Atlas** is a [proposed instrument in Terra](../README.md#cjs-body-and-world) for exploring sources and reproducible experiments. CJ would use his existing senses and learning process to evaluate what he finds.
+
+## What the first experiment isolates
+
+The [grip and lamp trials](../README.md#what-runs-today) test active measurement and transfer in a deliberately shared representation. The kernel can eliminate the wrong clock when the same interval follows different idle periods. It can challenge a proposed onset with an earlier reading. Both clocks, the two input channels and the integer expression family are supplied. When a different circuit contradicts the learned relationship, the shared model can become inconsistent across the whole life. It cannot yet infer the missing context or separate a local exception from a bad measurement.
 
 ## The next experiment
 
 **Can CJ discover when his senses omit something that matters?** Try two visually identical parcels. Give one a hidden delay between a grip command and a secure hold. Vary the delay, the layout and the motor wiring. The test harness knows the condition. CJ sees only public observations and his own prior commands.
 
-1. Record where apparently identical situations lead to different consequences. Compare against the present controller, which receives only the supplied features.
+1. Record where apparently identical situations lead to different consequences. Compare against the present timing kernel, with its supplied features and clocks.
 2. Let CJ propose a distinction from his history. Time since contact is one possible explanation. Do not pass that explanation to the learner as the answer.
 3. Measure whether he chooses a useful experiment, such as waiting or releasing and trying again. Charge for actions, elapsed time, energy and computation.
 4. Freeze the learned representation before scoring. Test unseen combinations, a case where delay is irrelevant and a second task with delayed consequences. Compare with the same learner deprived of the proposed distinction.

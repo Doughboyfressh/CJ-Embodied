@@ -39,26 +39,51 @@ byte for byte. The last line prints `Hello, Terra!`. This path needs the
 host interpreter and a bootstrapped compiler image. It runs without
 invoking the Python seed or a native C compiler again.
 
-## Check a projection
+## Run Terra and the kernel
 
-The [projection checker](../cj/transform.ori) reads observed keys and
-values, checks for conflicts and answers queries. To try a known key and
-an unseen key, run this from the project root.
+[Terra](../cj/terra.ori) simulates a fresh trial. [CJ’s kernel](../cj/kernel.ori)
+fits possible response times to public observations. From the project root,
+compare Fabric with native execution for two grip trials and a prediction.
 
 ```sh
-python3 - <<'PYTHON' | ./origin.sh run-fabric cj/transform.ori
-import struct
-import sys
-# One table, one integer per key, two observations, two queries.
-words = [1, 1, 2, 2,   3, 12,   4, 16,   4, 5]
-sys.stdout.buffer.write(struct.pack("<10i", *words))
+python3 - <<'PYTHON'
+from subprocess import check_output
+
+def run(name, data):
+    source = f"cj/{name}.ori"
+    guest = check_output(["./origin.sh", "run-fabric", source], input=data)
+    native = check_output(["./origin.sh", "run", source], input=data)
+    assert guest == native
+    return guest
+
+rows = b""
+for tick in (5, 6):
+    public = bytes([2, 3, 0, tick])  # x, y, idle, sample tick
+    reading, energy = run("terra", bytes([0, 1]) + public)  # scene, bias
+    print(tick, reading, energy)
+    rows += public + bytes([reading])
+
+query = bytes([2, 3, 0, 7])
+print(run("kernel", query + rows).decode().strip())
 PYTHON
 ```
 
-The observations pair 3 with 12 and 4 with 16. The guest prints `16` for
-key 4 and `?` for key 5 on separate lines. A second value for the same
-observed key causes the guest to reject the projection. The
-[Python host](../cj/fabric.py) prepares the binary input for this check.
+Terra returns two bytes per trial, the reading and energy spent. The first
+lines are `5 0 7` and `6 1 8`. The grip becomes secure at tick 6. The kernel
+receives only the query and up to 256 observation rows, keeping the scene
+and bias private. Use 1–4 for each of `x` and `y`, 0–4 for idle time and
+1–14 for the sample tick. Query tick 0 asks CJ to choose a tick. Query tick 255 requests a probe.
+If every remaining candidate agrees on a first positive tick from 2 to 14,
+the probe samples one tick earlier. Otherwise it uses the usual selection.
+With contradictory evidence both automatic modes return tick 0 and abstain.
+Only ticks 1 to 14 are valid in prior observations.
+
+The final line is `30 7 1 6 6 30 0 0 0 0`. Its fields are
+`models tick prediction low high positives a b c d`. All 30 surviving
+models predict a positive reading at tick 7. Both onset bounds are 6.
+A prediction of `-1` means abstention. Only a unique model reports its
+coefficients for `a*x + b*y + c - d*idle`. Onset is clamped to 1–15,
+where 15 means beyond the observation window.
 
 ## Image format
 

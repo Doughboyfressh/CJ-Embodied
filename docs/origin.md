@@ -29,10 +29,15 @@ Both forward calls and recursion are legal.
 ## Programs in this repository
 
 Try the [greeting and sensor clock examples](../examples/README.md) to see
-arguments and recursion. The current [projection checker](../cj/transform.ori)
-uses `read()` to consume binary input and `List` to store signed integers.
-[Run it on Fabric](fabric.md#check-a-projection) or check its types from the
-project root with `./origin.sh check cj/transform.ori`.
+arguments and recursion. [Terra](../cj/terra.ori) and [CJ’s kernel](../cj/kernel.ori)
+are separate Origin programs. Both read binary requests with `read()`.
+Check their types from the project root, then [run them on Fabric and
+natively](fabric.md#run-terra-and-the-kernel).
+
+```sh
+./origin.sh check cj/terra.ori
+./origin.sh check cj/kernel.ori
+```
 
 ## Source and tokens
 

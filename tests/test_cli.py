@@ -1,147 +1,65 @@
-"""Black-box tests. Each invocation starts in a fresh process outside the checkout."""
+"""Check the public commands from a directory outside the repository."""
 
 import json
 from pathlib import Path
-import re
 import subprocess
-import tempfile
+from tempfile import TemporaryDirectory
 import unittest
 
 
-ROOT = Path(__file__).resolve().parents[1]
+CLI = Path(__file__).resolve().parents[1] / "cj.sh"
 
 
-class CommandTests(unittest.TestCase):
+class Commands(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.cwd = Path(directory.name)
-        self.journal = self.cwd / "my life.json"
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.path = self.folder / "a life.json"
 
     def command(self, *args, reject=False):
-        proc = subprocess.run([ROOT / "cj.sh", self.journal.name, *args], cwd=self.cwd,
-                              capture_output=True, text=True, timeout=120)
+        process = subprocess.run([CLI, "--life", self.path, *args], cwd=self.folder,
+                                 text=True, capture_output=True, timeout=120)
         if reject:
-            self.assertNotEqual(proc.returncode, 0, args)
-            self.assertNotIn("Traceback", proc.stderr)
-            return
-        self.assertEqual(proc.returncode, 0, (args, proc.stderr))
-        return json.loads(proc.stdout)
+            self.assertNotEqual(process.returncode, 0)
+            self.assertEqual(process.stdout, "")
+            self.assertNotIn("Traceback", process.stderr)
+            return process.stderr
+        self.assertEqual(process.returncode, 0, process.stderr)
+        return json.loads(process.stdout)
 
-    def snapshot(self):
-        stat = self.journal.stat()
-        return stat.st_ino, stat.st_mtime_ns, self.journal.read_bytes()
-
-    def observe(self, *args, reject=False):
-        before = self.snapshot()
-        result = self.command(*args, reject=reject)
-        self.assertEqual(self.snapshot(), before, args)
-        return result
-
-    def commit(self, *args):
+    def test_challenge_a_false_positive_without_overwriting_the_past(self):
+        demo = self.command("demo")
+        self.assertEqual(demo["cold"]["models"], 608)
+        self.assertEqual(demo["lamp"]["decision"], demo["trained"])
+        self.assertIsNone(demo["without_trial_10"]["prediction"])
+        self.assertEqual(demo["replayed"]["revision"], 15)
+        before = self.path.read_bytes()
+        self.command("demo", reject=True)
+        query = ["3", "2", "--idle", "2"]
+        probe = self.command("ask", *query, "--probe")
+        self.assertEqual((probe["tick"], probe["prediction"]), (6, 0))
+        self.assertEqual(self.path.read_bytes(), before)
+        # An instant lamp would agree with a sample at 7, but fails at 6.
+        args = ["trial", "instant", *query, "--probe", "--at", "15", "--op", "challenge"]
         event = self.command(*args)
-        stored = json.loads(self.journal.read_bytes())
-        self.assertEqual(event, stored["events"][-1])
-        self.assertEqual(event["seq"], len(stored["events"]))
-        self.assertEqual(event["hash"], stored["head"])
-        return event
+        self.assertEqual(event["result"]["decision"], probe)
+        self.assertEqual(event["result"]["reading"], 1)
+        self.assertEqual(event, self.command(*args))
+        self.assertEqual(self.command("ask", *query)["models"], 0)
+        self.assertIn("Contradictory", self.command("trial", "lamp", *query, reject=True))
+        self.assertEqual(self.command("why", "15")["event"]["result"], demo["lamp"])
+        self.command("forget", "16")
+        self.assertEqual(self.command("ask", *query)["tick"], 7)
+        self.command("restore", "16")
+        self.assertEqual(self.command("status")["spent"], 118)
 
-    def start(self):
-        return self.commit("init", "--seed", "28", "--wiring", "dcba")
-
-    def test_restart_retry_and_revision_guard(self):
-        birth = self.start()
-        decision = self.observe("ask")
-        self.assertEqual(decision["action"], "a")
-        args = ("step", "--op", "first action", "--at", "1")
-        event = self.commit(*args)
-        self.assertEqual(event["op"], "first action")
-        self.assertEqual(event["prev"], birth["hash"])
-        for key, value in decision.items():
-            self.assertEqual(event["result"][key], value)
-        prediction = self.observe("imagine", "a")
-        self.assertEqual(prediction["evidence"], [2])
-        moved = self.commit("step", "a")["result"]
-        self.assertEqual(moved["predicted"], prediction["predicted"])
-        self.assertEqual(moved["after"]["hy"], moved["before"]["hy"] + 1)
-        self.assertEqual(self.observe(*args), event)
-        self.observe("step", "b", "--op", "first action", reject=True)
-        self.observe("step", "b", "--at", "1", reject=True)
-        self.assertEqual(self.observe("status")["moves"], 2)
-
-    def test_word_reuses_active_movement_across_scenes(self):
-        self.start()
-        demo = self.commit("step", "d")["result"]  # In dcba the fourth port moves west.
-        self.commit("label", "2", "west")
-        scene = self.commit("scene", "--seed", "6")["result"]["senses"]
-        self.commit("forget", "2")
-        self.assertEqual(self.observe("why", "2"), dict(demo, withdrawn=[2]))
-        self.observe("do", "west", reject=True)
-        self.commit("restore", "2")
-        frame = self.commit("do", "west")["result"]
-        self.assertEqual(frame["action"], "d")
-        self.assertEqual(frame["before"], scene)
-        self.assertEqual(frame["after"]["hx"], scene["hx"] - 1)
-        self.assertEqual(frame["evidence"], [2, 3])
-        self.assertEqual(self.observe("why", "2"), dict(demo, withdrawn=[]))
-        self.assertEqual(self.observe("status")["words"], ["west"])
-
-    def test_relative_import_and_forecast_leave_source_intact(self):
-        self.start()
-        source = self.cwd / "old life.json"
-        original = (ROOT / "examples" / "legacy.json").read_bytes()
-        source.write_bytes(original)
-        imported = self.commit("import", source.name)
-        answer = self.observe("predict", "binary")
-        self.assertEqual((answer["input"], answer["value"]), (96, 2))
-        self.assertEqual(answer["evidence"], [imported["seq"]])
-        self.assertIn("binary", self.observe("status")["subjects"])
-        self.observe("import", source.name, reject=True)
-        self.commit("forget", str(imported["seq"]))
-        self.observe("predict", "binary", reject=True)
-        self.commit("restore", str(imported["seq"]))
-        self.assertEqual(self.observe("predict", "binary"), answer)
-        self.assertEqual(source.read_bytes(), original)
-
-    def test_run_and_replay_are_tied_to_the_same_history(self):
-        self.start()
-        summary = self.command("run", "--limit", "48")
-        status = self.observe("status")
-        self.assertEqual(status["senses"]["placed"], 1)
-        self.assertTrue(0 < status["moves"] <= 48)
-        self.assertTrue(summary["placed"])
-        self.assertEqual(summary["moves"], status["moves"])
-        self.assertEqual(summary["revision"], status["revision"])
-        output = self.cwd / "my replay.html"
-        self.assertEqual(self.observe("watch", output.name)["moves"], status["moves"])
-        html = output.read_text(encoding="utf8")
-        data, = re.findall(r'<script type="application/json" id="frames">(.*?)</script>', html, re.S)
-        frames = json.loads(data)
-        self.assertEqual(len(frames), status["moves"])
-        events = json.loads(self.journal.read_bytes())["events"]
-        self.assertEqual(len(events), len(frames) + 1)
-        for frame, event in zip(frames, events[1:]):
-            self.assertEqual(frame["seq"], event["seq"])
-            for key in ("before", "action", "after", "predicted", "reason", "evidence", "plan"):
-                self.assertEqual(frame[key], event["result"][key])
-        self.assertEqual(frames[-1]["after"], status["senses"])
-        output.write_text("keep this")
-        self.observe("watch", output.name, reject=True)
-        self.assertEqual(output.read_text(), "keep this")
-
-    def test_rejections_do_not_create_or_repair_lives(self):
-        self.command("status", reject=True)
-        self.command("init", "--wiring", "aaaa", reject=True)
-        self.assertFalse(self.journal.exists())
-        self.start()
-        for args in (("init",), ("step", "jump"), ("imagine", "jump"), ("label", "1", "west"),
-                     ("predict", "unknown"), ("run", "--limit", "-1"), ("watch", self.journal.name)):
-            with self.subTest(args=args):
-                self.observe(*args, reject=True)
-        self.journal.write_bytes(self.journal.read_bytes()[:-4])
-        for args in (("status",), ("step",), ("watch", "broken.html")):
-            self.observe(*args, reject=True)
-        self.assertFalse((self.cwd / "broken.html").exists())
+    def test_no_journal_on_invalid_input_or_preview(self):
+        self.command("ask", "1", "4")
+        self.command("trial", "grip", "1", "4", "--tick", "4", "--probe", reject=True)
+        self.command("trial", "lamp", "4", "4", "--bias", "6", reject=True)
+        self.command("why", "1", reject=True)
+        self.assertFalse(self.path.exists())
 
 
 if __name__ == "__main__":

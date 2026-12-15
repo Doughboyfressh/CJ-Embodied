@@ -1,0 +1,152 @@
+// CJ's first question: when should I measure a response?
+//
+// A query is four bytes (x, y, idle, tick). A zero query tick asks CJ
+// to choose a measurement. Query tick 255 asks for a falsification
+// probe just before an agreed onset. Five-byte observations follow with
+// the same fields plus one sensed bit. The experiment's identity and
+// private setup never enter this program.
+
+fn valid(data: Text, i: Int) -> Bool {
+    return at(data, i) >= 1 && at(data, i) <= 4 &&
+           at(data, i+1) >= 1 && at(data, i+1) <= 4 &&
+           at(data, i+2) <= 4 && (at(data, i+3) <= 14 ||
+                                  (i == 0 && at(data, i+3) == 255));
+}
+
+// Search bounded integer expressions over two public readings and
+// two clocks. d=1 measures from the start, d=0 from the trigger.
+// A response beyond the observation horizon is indistinguishable
+// from no response. Do not infer permanent failure from a dark sensor.
+fn onset(data: Text, i: Int, a: Int, b: Int, c: Int, d: Int) -> Int {
+    let t: Int = a*at(data,i) + b*at(data,i+1) + c - d*at(data,i+2);
+    if t < 1 { return 1; }
+    if t > 14 { return 15; }
+    return t;
+}
+
+fn consistent(data: Text, a: Int, b: Int, c: Int, d: Int) -> Bool {
+    let i: Int = 4;
+    while i < len(data) {
+        let due: Int = onset(data, i, a, b, c, d);
+        let seen: Bool = at(data,i+4) == 1;
+        if (at(data,i+3) >= due) != seen { return false; }
+        i = i + 5;
+    }
+    return true;
+}
+
+// Each hypothesis has one vote. The histogram keeps the complete
+// distribution of predicted onsets without storing a table per rule.
+fn search(data: Text, votes: List, rule: List) -> Int {
+    let count: Int = 0;
+    let index: Int = 0;
+    while index < 4*4*19*2 {
+        let a: Int = index % 4 - 1;
+        let b: Int = index / 4 % 4 - 1;
+        let c: Int = index / 16 % 19 - 2;
+        let d: Int = index / 304;
+        if consistent(data, a, b, c, d) {
+            let t: Int = onset(data, 0, a, b, c, d);
+            set(votes, t, get(votes,t)+1);
+            count = count + 1;
+            set(rule,0,a);
+            set(rule,1,b);
+            set(rule,2,c);
+            set(rule,3,d);
+        }
+        index = index + 1;
+    }
+    return count;
+}
+
+// Minimize the larger surviving set after either possible reading.
+// If no split exists, measure at the agreed onset or the deadline.
+fn choose(votes: List, count: Int, low: Int, high: Int) -> Int {
+    if low == high {
+        if low > 14 { return 14; }
+        return low;
+    }
+    let yes: Int = 0;
+    let best: Int = 0;
+    let tick: Int = 0;
+    let t: Int = 1;
+    while t <= 14 {
+        yes = yes + get(votes,t);
+        let split: Int = yes;
+        if count-yes < split { split = count-yes; }
+        if split > best {
+            best = split;
+            tick = t;
+        }
+        t = t + 1;
+    }
+    return tick;
+}
+
+fn main() -> Int {
+    let data: Text = read();
+    if len(data) < 4 || len(data) > 1284 || (len(data)-4)%5 != 0 || !valid(data,0) {
+        return fail("Invalid kernel query");
+    }
+    let i: Int = 4;
+    while i < len(data) {
+        if !valid(data,i) || at(data,i+3) == 0 || at(data,i+4) > 1 {
+            return fail("Invalid kernel observation");
+        }
+        i = i + 5;
+    }
+    let votes: List = list();
+    let rule: List = list();
+    i = 0;
+    while i < 16 {
+        push(votes,0);
+        if i < 4 { push(rule,0); }
+        i = i + 1;
+    }
+    let count: Int = search(data,votes,rule);
+    let low: Int = 0;
+    let high: Int = 0;
+    i = 1;
+    while i <= 15 {
+        if get(votes,i) > 0 {
+            if low == 0 { low = i; }
+            high = i;
+        }
+        i = i + 1;
+    }
+    let tick: Int = at(data,3);
+    if tick == 0 || tick == 255 {
+        // A positive result at the predicted onset cannot rule out a
+        // faster process. Challenge the last predicted negative tick.
+        if tick == 255 && low == high && low > 1 && low <= 14 {
+            tick = low - 1;
+        } else {
+            tick = choose(votes,count,low,high);
+        }
+    }
+    let positives: Int = 0;
+    i = 1;
+    while i <= tick {
+        positives = positives + get(votes,i);
+        i = i + 1;
+    }
+    let prediction: Int = -1;
+    if count > 0 {
+        if positives == count { prediction = 1; }
+        if positives == 0 { prediction = 0; }
+    }
+    write(str(count));
+    write(cat(" ",str(tick)));
+    write(cat(" ",str(prediction)));
+    write(cat(" ",str(low)));
+    write(cat(" ",str(high)));
+    write(cat(" ",str(positives)));
+    i = 0;
+    while i < 4 {
+        if count == 1 { write(cat(" ",str(get(rule,i)))); }
+        else { write(" 0"); }
+        i = i+1;
+    }
+    print("");
+    return 0;
+}
