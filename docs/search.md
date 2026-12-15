@@ -182,9 +182,18 @@ rule and the same optimizer. The result is in `strategy.boundary.weights`.
 
 If neither kind of equation fits and identical six-group histories
 give opposite results, CJ can [learn how events act on hidden states](language.md).
-The same planner tests the predicted group. At 28 or more eligible
-solutions, `strategy.language.weights` always gives the final weights.
+The same planner tests the predicted group. From 28 through 35 eligible
+solutions, `strategy.language.weights` gives the final weights.
 The optional paired test changes no evidence or permissions.
+
+From 36 eligible solutions onward, `strategy.constructor.weights`
+gives the final weights. If all three current models lack a fit, CJ can
+[learn a new update for an earlier machine](constructor.md) from eight
+further solutions. Six checks and four validation cases test the update.
+An active update gives each member of the predicted group weight five
+and each remaining candidate weight one. Otherwise CJ keeps
+`strategy.language.weights`. Experiments on the generated machine
+leave the question tree unchanged.
 
 ## Results and limits
 

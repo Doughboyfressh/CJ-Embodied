@@ -193,6 +193,7 @@ After the [nested discovery](recursive.md) example, try these forms.
 | `"How did you represent experience for PROFILE:N?"` | Explain [which solutions share a state](representation.md), how two states combine, the evidence for each result and the effect on the search. |
 | `"How did you change your learning limits for PROFILE:N?"` | Show [why CJ needed more inputs](boundary.md), the lessons justifying each input, an equation and a consistency check. |
 | `"How did you replace the math for PROFILE:N?"` | Explain [the conflicting histories, learned transitions and memory requirement](language.md). Show the proposed paired test when one exists. |
+| `"How did you invent a rule maker for PROFILE:N?"` | Trace [how CJ learned to update a whole map](constructor.md), compare the generated states with the evidence and inspect the proposed test. |
 | `"What would change without PROFILE:M for PROFILE:N?"` | Probe prediction N without report M. |
 
 Named lookups require exactly one match for each reference. Use IDs if
@@ -388,12 +389,11 @@ candidates, which may still tie.
 
 With at least three comparable solutions, `strategy.evaluation` gives
 the winning baseline `policy`, its `weights` in candidate order and
-question totals in `scores`. For the weights used in `strategy.cost`
-look first in `strategy.language`, then `strategy.boundary`, `strategy.representation`,
-`strategy.utility`, `strategy.evolution`,
-`strategy.revision` and `strategy.evaluation` in that order.
-Use the first section present. Each method
-can ignore some or all of the matches in `sources`.
+question totals in `scores`. For the weights used in `strategy.cost`,
+look first in `strategy.constructor`, then in `language`, `boundary`,
+`representation`, `utility`, `evolution`, `revision` and `evaluation`
+under `strategy`. Use `weights` from the first section present.
+Each method can ignore some or all of the matches in `sources`.
 
 - `episodes` lists qualifying `lesson` IDs and one-based `candidate`
   numbers in save order.
@@ -483,7 +483,7 @@ answer. The grouping and lags stay fixed. This read-only explanation
 is absent for known inputs and inactive proposals.
 
 With at least 28 eligible solutions, `strategy.language` records the
-[finite state experiment](language.md) and the final `weights`. The
+[finite state experiment](language.md) and the `weights` after that review. The
 previous two methods must have no fit. The same status codes, phases,
 question counts and retirement rule apply. `state` gives the hidden
 state before a solution and `predicted` the group it predicts. Each
@@ -509,6 +509,29 @@ it generates, even if the search later rejects it.
 | `commute`, `reset` | Whether reversing 01 to 10 preserves every destination, and a shortest event sequence erasing the initial state, if any. |
 | `memory` | Minimum sufficient number of recent candidate identities in `limit`, or null when unbounded. Two `prefixes` reach `starts`. Repeating `loop` and following `suffix` gives opposite `predictions`. The loop is empty for a finite limit. These sequences contain one-based candidate numbers. |
 | `experiment` | Optional test immediately after promotion. Try each of two `choices` separately followed by the same six solutions in `suffix`. The proposed next groups are in `predictions`. Neither branch supplies evidence. |
+
+With at least 36 eligible solutions, `strategy.constructor` records the
+[rule maker review](constructor.md). Its `status`, `retired` and trial
+phases follow the same rules as `language`. Only an active proposal
+changes the inherited `weights`.
+
+| Constructor field | Meaning |
+|---|---|
+| `program` | The earlier machine in `source`, the update `word` and eight `design` rows. Each row gives the preceding `event`, resulting `map`, outcome `lesson`, `actual` group and `ordinary` forecast under continued `HX`. The program is `null` if no update qualifies. |
+| `map`, `predicted`, `members` | Current destination of each source state, the group predicted from the destination of state zero and its one-based candidate numbers. |
+| `trials` | Each `lesson`, `phase`, prior `map`, `predicted`, `actual` and `ordinary` groups, plus question counts in `cost`, `baseline` and `uniform`. |
+
+When an update fits, `strategy.construction` describes the resulting
+machine even if the proposal fails a later check.
+
+| Construction field | Meaning |
+|---|---|
+| `seed`, `maps`, `blocks` | Starting map after 17 events, all reachable maps and the generated state assigned to each map. |
+| `outputs`, `transitions`, `current` | Group and successors for each generated state, and today's zero-based state number. |
+| `probes`, `signatures` | Event sequences that distinguish states and each state's predictions in probe order. The empty sequence gives the immediate prediction. |
+| `design_evidence`, `evidence` | Lower bounds on state count for this encoding, from positions 17–25 and from position 17 through today. Count the mutually distinguishable `positions`, numbered from zero within the review. Each entry `[i, j, n]` in `splits` shows that positions i and j give different groups after the same sequence of n events. |
+| `generations` | Machine `sizes` after successive applications of the same word. The `stop` reason is `repeat`, `depth` or `budget`. A repeat identifies the earlier zero-based generation in `repeat`. |
+| `experiment` | A fresh diagnostic table with `outputs`, `transitions` and `events` set to `[0, 1]`. Starting from the identity, the proposed update predicts 1 after event 0 followed by event 1. |
 
 These are read-time suggestions. A later lesson can influence their
 order even when the target's scope is frozen. It cannot add a new

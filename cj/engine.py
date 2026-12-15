@@ -1256,6 +1256,68 @@ def _fit_language(history: list, n: int, lessons: list) -> Optional[dict]:
     return None
 
 
+def _constructor_path(source: dict, word: str, sequence: list):
+    """Replay each word pointwise, keeping ordinary state replay independent."""
+    edges, outputs = source["transitions"], source["outputs"]
+    image = list(range(len(edges)))
+    ordinary = 0
+    for t, candidate in enumerate(sequence):
+        event = source["events"][candidate - 1]
+        ordinary = edges[ordinary][event]
+        if t < 17:
+            image = [edges[q][event] for q in image]
+            continue
+        # Each H in this step denotes the same incoming map, including
+        # for words that reuse it at different positions.
+        after = []
+        for q in range(len(edges)):
+            for operation in word:
+                q = image[q] if operation == "H" else edges[q][event]
+            after.append(q)
+        image = after
+        yield dict(event=event, map=image, ordinary=outputs[ordinary])
+
+
+def _fit_constructor(history: list, n: int, lessons: list) -> Optional[dict]:
+    """Use the previous design's machine to infer a unique shortest update word."""
+    seed = history[:18]
+    if n != 4 or len(set(seed)) != 4:
+        return None
+    if _fit_representation(seed, n) or _fit_boundary(seed, n, lessons[:18]):
+        return None
+    source = _fit_language(seed, n, lessons[:18])
+    if not source:
+        return None
+
+    # The last design solution supplies a target but its event belongs
+    # to the first held-out prediction. No transition may use that event.
+    observed = history[:-1]
+    targets = [source["classes"][i - 1] for i in history[18:]]
+    baseline = list(_constructor_path(source, "HX", observed))
+    if (len(set(targets)) < 2 or len({r["event"] for r in baseline}) < 2
+            or [r["ordinary"] for r in baseline] == targets):
+        return None
+
+    for length in range(2, 8):
+        winner = None
+        for letters in product("HX", repeat=length):
+            if "H" not in letters or "X" not in letters:
+                continue
+            word = "".join(letters)
+            design = []
+            for i, row in enumerate(_constructor_path(source, word, observed)):
+                if source["outputs"][row["map"][0]] != targets[i]:
+                    break
+                design.append(dict(lesson=lessons[18 + i], actual=targets[i], **row))
+            else:
+                if winner:
+                    return None  # Equal predictions cannot break a tie in syntax.
+                winner = dict(source=source, word=word, design=design)
+        if winner:
+            return winner
+    return None
+
+
 def _representation_status(trials: list, reports: dict) -> tuple:
     def wins(rows):
         total = sum(r["cost"] for r in rows)
@@ -1382,32 +1444,41 @@ class _SearchReview:
 
     def _representation(self, sequence: list, base: dict, reports: dict, claims: list,
                         kind: str) -> dict:
-        predecessor = {"representation": "utility", "boundary": "representation", "language": "boundary"}
-        weights = reports[predecessor[kind]]["weights"]
+        order = ("representation", "boundary", "language", "constructor")
+        earlier = order[:order.index(kind)]
+        weights = reports[earlier[-1] if earlier else "utility"]["weights"]
         n = len(weights)
         prior = reports["evolution"]["trials"]
         first = len(sequence) - len(prior)
         program = None
-        if max(base.values()) > 1:
-            history = sequence[first - 18:first]
+        # A previous fit blocks redesign even if its later evaluation failed.
+        if max(base.values()) > 1 and all(reports[key]["program"] is None for key in earlier):
+            width = 26 if kind == "constructor" else 18
+            window = slice(first - width, first)
+            lessons = [e["lesson"] for e in reports["evaluation"]["episodes"]]
             if kind == "representation":
-                program = _fit_representation(history, n)
-            elif reports["representation"]["program"] is None:
-                lessons = [e["lesson"] for e in reports["evaluation"]["episodes"]]
-                if kind == "boundary":
-                    program = _fit_boundary(history, n, lessons[first - 18:first])
-                elif reports["boundary"]["program"] is None:
-                    program = _fit_language(history, n, lessons[first - 18:first])
+                program = _fit_representation(sequence[window], n)
+            else:
+                fit = {"boundary": _fit_boundary, "language": _fit_language,
+                       "constructor": _fit_constructor}[kind]
+                program = fit(sequence[window], n, lessons[window])
                 if program:
                     self._check_baselines(sequence, first, lessons)
         status, encoded, trials = "none", "-", []
         context = dict(state=None) if kind == "language" else dict(operands=[])
+        if kind == "constructor":
+            context = dict(map=[])
         members = []
         predicted = retired = None
         if program:
-            classes, counts = program["classes"], program["counts"]
+            source = program["source"] if kind == "constructor" else program
+            classes, counts = source["classes"], source["counts"]
             trace = [classes[i - 1] for i in sequence]
-            if kind == "language":
+            if kind == "constructor":
+                events, outputs = source["events"], source["outputs"]
+                replay = _constructor_path(source, program["word"], sequence[first - 26:])
+                forecasts = list(replay)[8:]  # Six checks, four validations, monitors, then today.
+            elif kind == "language":
                 # At each trial the machine has consumed only earlier events.
                 # Keep replaying even a failed program for the retirement audit.
                 events, outputs = program["events"], program["outputs"]
@@ -1419,6 +1490,9 @@ class _SearchReview:
                 lags = program["lags"]
 
             def predict(pos):
+                if kind == "constructor":
+                    row = forecasts[pos - first]
+                    return outputs[row["map"][0]], dict(map=row["map"], ordinary=row["ordinary"])
                 if kind == "language":
                     q = states[pos - first + 18]
                     return outputs[q], dict(state=q)
@@ -1447,12 +1521,18 @@ class _SearchReview:
             status, retired = _representation_status(trials, reports)
             predicted, context = predict(len(sequence))
             context.pop("inferred", None)
+            context.pop("ordinary", None)
             members = [i for i, code in enumerate(classes, 1) if code == predicted]
             if status == "active":
                 weights = plans[predicted]
-            if kind == "language":
+            if kind in ("language", "constructor"):
                 fields = [len(outputs), *classes, *events, *outputs,
-                          *chain(*program["transitions"]), context["state"]]
+                          *chain(*source["transitions"])]
+                if kind == "constructor":
+                    code = int("1" + program["word"].replace("H", "0").replace("X", "1"), 2)
+                    fields.extend([code, *context["map"]])
+                else:
+                    fields.append(context["state"])
             elif kind == "boundary":
                 mask = sum(1 << (lag - 1) for lag in lags)
                 terms = program["terms"]
@@ -1495,6 +1575,10 @@ class _SearchReview:
         # Older witnesses supply the baselines as of each earlier prefix.
         earliest = start
         evolution = None
+        if k >= 36:
+            if len(extra) != 32 or extra[0] != "constructor":
+                raise ValueError("Missing or malformed search constructor")
+            constructor, extra = extra[1:4], extra[4:]
         if k >= 28:
             if len(extra) != 28 or extra[0] != "language":
                 raise ValueError("Missing or malformed search language")
@@ -1572,6 +1656,27 @@ class _SearchReview:
                         if test:
                             algebra["experiment"] = test
                     reports["algebra"] = algebra
+                if k >= 36:
+                    proposal = self._representation(sequence, forced[uniform], reports,
+                                                    constructor, "constructor")
+                    reports["constructor"] = proposal
+                    if proposal["program"]:
+                        from cj.constructor import describe, generations
+                        from cj.constructor_evidence import evidence
+                        from cj.constructor_probe import experiment as probe
+                        program = proposal["program"]
+                        machine = describe(program, proposal["map"], sequence[first - 26:first - 9])
+                        source = program["source"]
+                        observed = sequence[first - 9:]
+                        events = [source["events"][i - 1] for i in observed]
+                        groups = [source["classes"][i - 1] for i in observed]
+                        # The evidence bound is separate from the size of our
+                        # chosen continuation. Never use either to rescore it.
+                        machine["design_evidence"] = evidence(events[:9], groups[:9])
+                        machine["evidence"] = evidence(events, groups)
+                        machine["generations"] = generations(program["word"], machine)
+                        machine["experiment"] = probe(program["word"])
+                        reports["construction"] = machine
                 actual = proposal["weights"]
         return actual, reports
 

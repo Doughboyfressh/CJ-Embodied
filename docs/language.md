@@ -155,6 +155,17 @@ stay available. The same evidence journal governs permission to answer,
 learn and act. Corrections, withdrawals and restarts all reconstruct
 the reasoning from that journal.
 
+## Can CJ change how events update the machine?
+
+At the next scheduled review, starting at 36 eligible solutions, a
+machine that failed its checks can still supply the maps for a
+[new update rule](constructor.md). If the current design has no fit
+under any of the three earlier models, CJ can reuse the previous
+machine and learn how to compose its maps. The new rule faces its own
+ten subsequent trials. Ask `"How did you invent a rule maker for PROFILE:N?"`
+to compare the size of the generated machine with a lower bound from
+the observations under this encoding.
+
 ## Population comparison
 
 The [benchmark](../tools/replay_language.py) compares the new native

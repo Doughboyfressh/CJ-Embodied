@@ -299,6 +299,26 @@ model or exhibits a loop that defeats any fixed length. A proposed
 experiment uses two hypothetical histories and cannot create lessons.
 The profile still stores the original evidence alone.
 
+### Learning how to update a machine
+
+At 36 eligible solutions and every eight thereafter, Axiom can
+[learn a rule for composing maps](constructor.md) if the current
+design rules out both kinds of equations and the finite state model. Axiom
+reconstructs the previous design's machine from 18 solutions. It uses
+eight more to learn a unique shortest sequence of two to seven steps
+using both the incoming map `H` and the event map `X`. The ordinary
+update `HX` must miss at least one group. The rule freezes before
+six checks and four validation trials. Earlier active strategies keep
+priority.
+
+The host verifies the rule and replays the forecasts. It then
+[enumerates reachable maps](../cj/constructor.py) and merges maps
+that agree on every future prediction. A separate [evidence
+check](../cj/constructor_evidence.py) bounds how many states the
+observations require under this event encoding. Further generations
+and a [proposed test on a fresh table](../cj/constructor_probe.py)
+stay outside the planner and the journal.
+
 ### Revising a decision
 
 A new observation can force a longer program or a different search

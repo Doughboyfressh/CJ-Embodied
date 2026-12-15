@@ -65,6 +65,14 @@ python3 tests/language_limits.py
 python3 tests/language_trials.py
 python3 tests/language_memory.py
 python3 tests/profile_language.py
+python3 tests/constructor_wire.py
+python3 tests/constructor_limits.py
+python3 tests/constructor_trials.py
+python3 tests/constructor_evidence.py
+python3 tests/constructor_build.py
+python3 tests/constructor_probe.py
+python3 tests/constructor_control.py
+python3 tests/profile_constructor.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

@@ -14,7 +14,7 @@ from cj import engine, store
 
 
 QUESTION = "Will the cube float?"
-MODEL_INTENTS = ("representation", "boundary", "language")
+MODEL_INTENTS = ("representation", "boundary", "language", "constructor")
 REVIEW_INTENTS = ("evaluation", "revision", "evolution", "utility", *MODEL_INTENTS)
 SEARCH_INTENTS = ("search", *REVIEW_INTENTS)
 HELP = """Start with ./cj.sh PATH init. Give each later change a unique --op KEY.
@@ -39,6 +39,7 @@ Read a profile
   ask "How did you represent experience for PROFILE:N?" --reply
   ask "How did you change your learning limits for PROFILE:N?" --reply
   ask "How did you replace the math for PROFILE:N?" --reply
+  ask "How did you invent a rule maker for PROFILE:N?" --reply
   ask "What would change without PROFILE:M for PROFILE:N?" --reply
   ask "Why did you predict 2401 for z of 3?" --reply
   ask "What would change without scale of 1 for z of 3?" --reply
@@ -109,6 +110,7 @@ def parse(argv):
         representation = re.fullmatch(r"How did you represent experience for (\S+)\?", text)
         boundary = re.fullmatch(r"How did you change your learning limits for (\S+)\?", text)
         language = re.fullmatch(r"How did you replace the math for (\S+)\?", text)
+        constructor = re.fullmatch(r"How did you invent a rule maker for (\S+)\?", text)
         without = re.fullmatch(r"What would change without (\S+) for (\S+)\?", text)
         named_why = re.fullmatch(r"Why did you predict (-?[0-9]+) for ([a-z]{1,8}) of ([0-9]+)\?", text)
         named_without = re.fullmatch(r"What would change without ([a-z]{1,8}) of ([0-9]+) "
@@ -144,6 +146,9 @@ def parse(argv):
         elif language:
             req.intent = "language"
             req.args = [language[1]]
+        elif constructor:
+            req.intent = "constructor"
+            req.args = [constructor[1]]
         elif without:
             req.intent = "without"
             req.action = "probe"
@@ -842,6 +847,8 @@ def representation_note(strategy, view, *, detailed=False):
             return "No two-input representation qualified. " + boundary_note(strategy, view, detailed=detailed)
         if strategy.get("language", {}).get("program"):
             return language_note(strategy, view, detailed=detailed)
+        if strategy.get("constructor", {}).get("program"):
+            return constructor_note(strategy, view, detailed=detailed)
         weights = ", ".join(map(str, report["weights"]))
         return ("No representation qualified. CJ needs a search with more than one question, "
                 "examples of every alternative and a rule that fits the evidence. A wider rule also needs "
@@ -891,6 +898,8 @@ def boundary_note(strategy, view, *, detailed=False):
                     + representation_note(strategy, view, detailed=detailed))
         if strategy.get("language", {}).get("program"):
             return language_note(strategy, view, detailed=detailed)
+        if strategy.get("constructor", {}).get("program"):
+            return constructor_note(strategy, view, detailed=detailed)
         weights = ", ".join(map(str, report["weights"]))
         return ("No wider rule qualified. CJ requires evidence that two inputs are insufficient, "
                 "a unique rule and a way to check its predictions across different inputs. "
@@ -1007,6 +1016,8 @@ def language_note(strategy, view, *, detailed=False):
             if strategy[key]["program"]:
                 return ("An earlier rule fit the design cases. CJ cannot use later checks to choose "
                         "a replacement. " + explain(strategy, view, detailed=detailed))
+        if strategy.get("constructor", {}).get("program"):
+            return constructor_note(strategy, view, detailed=detailed)
         weights = ", ".join(map(str, report["weights"]))
         return ("No state machine qualified. CJ needs four alternatives, a search requiring more than "
                 "one question, conflicting outcomes after the same six groups and a unique smallest "
@@ -1058,16 +1069,117 @@ def language_note(strategy, view, *, detailed=False):
     return state_proposal(lines, prediction, report, view, detailed, outcome="group")
 
 
+def construction_note(machine, word, source_size):
+    """Show how a generated machine can distinguish otherwise identical forecasts."""
+    current = machine["current"]
+    outputs = machine["outputs"]
+    text = (f'Starting from map {machine["seed"]}, {word} generates {len(machine["maps"])} reachable maps. '
+            f'They reduce to {len(outputs)} distinct states, compared with {source_size} in the source '
+            f'machine. The current map belongs to generated state {current}.')
+    # Use a probe that makes the value of keeping these states separate visible.
+    signatures = machine["signatures"]
+    for i, probe in sorted(enumerate(machine["probes"]), key=lambda pair: len(pair[1])):
+        for other, output in enumerate(outputs):
+            if output == outputs[current] and signatures[current][i] != signatures[other][i]:
+                return (text + f" Generated states {current} and {other} both predict group {output} now. "
+                        f"After the event sequence {probe}, they would predict groups "
+                        f"{signatures[current][i]} and {signatures[other][i]} respectively.")
+    return text
+
+
+def constructor_note(strategy, view, *, detailed=False):
+    report = strategy.get("constructor")
+    if report is None:
+        intro = "Learning a rule maker requires at least 36 eligible lessons."
+        if "evaluation" in strategy:
+            intro += f' This search has {len(strategy["evaluation"]["episodes"])}.'
+        return intro
+    program = report["program"]
+    if program is None:
+        for key, explain in (("representation", representation_note), ("boundary", boundary_note),
+                             ("language", language_note)):
+            if strategy[key]["program"]:
+                return ("An earlier method fit the current design cases. CJ cannot use the later checks "
+                        "to choose another method. " + explain(strategy, view, detailed=detailed))
+        weights = ", ".join(map(str, report["weights"]))
+        return ("No rule maker qualified. CJ needs four alternatives, a source machine from 18 lessons "
+                "and eight more cases with at least one error under the ordinary update. CJ needs both "
+                "events, both groups and exactly one shortest update that fits. "
+                f"Current weights in alternative order are {weights}.")
+
+    word, source, design = program["word"], program["source"], program["design"]
+    lines = [f'The learned rule maker is {report["status"]}. Its update is {word}.',
+             "H maps each starting state to its destination so far. X maps each state through the "
+             "latest event. Read the update left to right, using the same H each time it occurs. "
+             "The resulting map becomes H for the next event."]
+    if detailed:
+        a, b = source["conflict"]
+        lines.append(f'Lessons {view.events[a - 1]["id"]} and {view.events[b - 1]["id"]} had the same six '
+                     'preceding groups but different outcomes. From 18 lessons CJ recovered a '
+                     f'{len(source["outputs"])}-state machine. In alternative order its groups are '
+                     f'{source["classes"]} and its events are {source["events"]}.')
+        lines.append(f'The source states predict groups {source["outputs"]} in order. '
+                     f'Event 0 sends them to {[row[0] for row in source["transitions"]]} and '
+                     f'event 1 to {[row[1] for row in source["transitions"]]}.')
+        errors = [row for row in design if row["ordinary"] != row["actual"]]
+        miss = errors[0]
+        ref = view.events[miss["lesson"] - 1]["id"]
+        lines.append(f'CJ began with the ordinary update HX for 17 events. Continuing HX missed '
+                     f'{len(errors)} of the next eight groups. On lesson {ref}, HX predicted group '
+                     f'{miss["ordinary"]}. With {word}, the preceding event {miss["event"]} gave '
+                     f'map {miss["map"]}, correctly predicting group {miss["actual"]}.')
+        lines.append(f'Among updates of length two through seven using both H and X, {word} was the '
+                     'unique shortest fit to all eight cases. CJ froze it before testing it on later lessons.')
+        held = report["trials"][:10]
+        correct = sum(row["ordinary"] == row["actual"] for row in held)
+        lines.append(f"Continuing HX would have predicted {correct} of the ten later groups correctly.")
+        machine = strategy["construction"]
+        lines.append(construction_note(machine, word, len(source["outputs"])))
+        positions = machine["evidence"]["positions"]
+        offset = len(strategy["evaluation"]["episodes"]) - len(report["trials"]) - 26
+        episodes = strategy["evaluation"]["episodes"]
+        refs = [view.events[episodes[offset + t]["lesson"] - 1]["id"] for t in positions]
+        lines.append(f'For this event encoding, the design data alone require at least '
+                     f'{len(machine["design_evidence"]["positions"])} states. The observations '
+                     f'through today require at least {len(positions)}. Each pair among lessons '
+                     f'{joined(refs)} gives different groups immediately or after identical events.')
+        generations = machine["generations"]
+        sizes = ", ".join(str(size) for size in generations["sizes"])
+        if generations["stop"] == "repeat":
+            stop = f'The final machine repeats generation {generations["repeat"] + 1} exactly.'
+        elif generations["stop"] == "budget":
+            stop = "Building the next machine exceeded the map budget."
+        else:
+            stop = "The exploration reached its generation limit."
+        lines.append(f'Applying {word} again to the machine it produces gives successive sizes '
+                     f'{sizes}, including the first machine. {stop} '
+                     "These further generations are mathematical experiments only.")
+        size = len(machine["experiment"]["outputs"])
+        lines.append(f'CJ designed a {size}-state test. Start from the identity on that table and '
+                     f'give events 0 then 1. Only {word} among fixed updates using both H and X '
+                     'predicts 1 at the end. This test has no recorded answer.')
+        latest = strategy["evaluation"]["episodes"][-1]
+        event = source["events"][latest["candidate"] - 1]
+        updates = {"H": report["trials"][-1]["map"], "X": [row[event] for row in source["transitions"]]}
+        path = [0]
+        for symbol in word:
+            path.append(updates[symbol][path[-1]])
+        lines.append(f'Lesson {view.events[latest["lesson"] - 1]["id"]} supplied event {event}. '
+                     f'Using H = {updates["H"]} and X = {updates["X"]}, {word} visits '
+                     f'source states {joined(list(map(str, path)))} in order.')
+    prediction = f'The current map {report["map"]} sends source state 0 to state {report["map"][0]} and'
+    return state_proposal(lines, prediction, report, view, detailed, outcome="group")
+
+
 def state_proposal(lines, prediction, report, view, detailed, *, outcome="state"):
     """All learned state models share the same checks and deployment policy."""
     status = report["status"]
-    classes = report["program"]["classes"]
     weights = ", ".join(map(str, report["weights"]))
     current = f"Current weights in alternative order are {weights}."
     members = joined(list(map(str, report["members"])))
     kind = "alternative" if len(report["members"]) == 1 else "alternatives"
     lines.append(f'{prediction} predicts {outcome} {report["predicted"]}. '
-                 f'The proposal gives weight {len(classes) + 1} to '
+                 f'The proposal gives weight {len(report["weights"]) + 1} to '
                  f'{kind} {members} and 1 to all others.')
     if detailed:
         lines.append(f"In each replay, the proposal must predict every {outcome} correctly and use fewer "
@@ -1146,7 +1258,8 @@ def search_note(strategy, view=None, *, intent="search"):
             kind = ("rule", "test", "combination of tests")[len(operators[i - 1]["tests"])]
             matches.append(f"Alternative {i} uses the same {kind} as {joined(names)}.")
     notes = []
-    model_notes = {"representation": representation_note, "boundary": boundary_note, "language": language_note}
+    model_notes = {"representation": representation_note, "boundary": boundary_note,
+                   "language": language_note, "constructor": constructor_note}
     if intent in model_notes:
         notes.append(model_notes[intent](strategy, view, detailed=True))
     elif intent == "evolution" and "evolution" in strategy:
@@ -1332,10 +1445,15 @@ def read_view(action, view, intent=None):
                     limit = review["extrapolation"]
                     review["extrapolation"] = dict(limit, lessons=[
                         events[n - 1]["id"] for n in limit["lessons"]])
-            elif section == "language" and review["program"]:
+            elif section in ("language", "constructor") and review["program"]:
                 program = review["program"]
-                review["program"] = dict(program, conflict=[
-                    events[n - 1]["id"] for n in program["conflict"]])
+                source = program["source"] if section == "constructor" else program
+                machine = dict(source, conflict=[events[n - 1]["id"] for n in source["conflict"]])
+                if section == "constructor":
+                    design = [dict(row, lesson=events[row["lesson"] - 1]["id"]) for row in program["design"]]
+                    review["program"] = dict(program, source=machine, design=design)
+                else:
+                    review["program"] = machine
             result["strategy"][section] = review
     if action in ("explain", "ask"):
         result.update(explain(events, event, audit["changes"]))

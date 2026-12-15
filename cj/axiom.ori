@@ -3144,8 +3144,131 @@ fn fitRepresentation(episodes: List, first: Int, n: Int) -> List {
     return fitLanguage(history, n);
 }
 
+// A rule can take transformations themselves as its operands. H is
+// the effect of the entire expression so far, X the latest event.
+// The high 1 bit marks the start of the word. Each following bit
+// applies H (0) or X (1). Read the old H throughout the same update.
+fn runWord(source: List, word: Int, event: Int, history: List, scratch: List) -> Int {
+    let m: Int = get(source, 1);
+    let first: Int = 1;
+    while first * 2 <= word { first = first * 2; }
+    let i: Int = 0;
+    while i < m {
+        let state: Int = i;
+        let bit: Int = first / 2;
+        while bit > 0 {
+            if word / bit % 2 == 0 {
+                state = get(history, state);
+            } else {
+                state = get(source, 10 + m + 2 * state + event);
+            }
+            bit = bit / 2;
+        }
+        set(scratch, i, state);
+        i = i + 1;
+    }
+    i = 0;
+    while i < m { set(history, i, get(scratch, i)); i = i + 1; }
+    return get(history, 0);
+}
+
+// Recover the effect of the seventeen witnessed transitions of the
+// source. The event of the eighteenth solution is the first new input.
+fn seedWord(episodes: List, first: Int, source: List, scratch: List) -> List {
+    let seed: List = list();
+    while size(seed) < get(source, 1) {
+        push(seed, size(seed));
+        push(scratch, 0);
+    }
+    let t: Int = first - 26;
+    while t < first - 9 {
+        let event: Int = get(source, 6 + get(episodes, 2 * t + 1));
+        runWord(source, 5, event, seed, scratch);
+        t = t + 1;
+    }
+    return seed;
+}
+
+fn wordMatches(source: List, word: Int, seed: List, events: List, outputs: List,
+               history: List, scratch: List) -> Bool {
+    let i: Int = 0;
+    while i < size(seed) { set(history, i, get(seed, i)); i = i + 1; }
+    i = 0;
+    while i < 8 {
+        let state: Int = runWord(source, word, get(events, i), history, scratch);
+        if get(source, 10 + state) != get(outputs, i) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Reuse only the previous design, never its later scores. If two
+// shortest instructions agree here but might differ on another
+// algebra, we have not identified a transferable instruction.
+fn fitConstructor(episodes: List, first: Int) -> List {
+    let none: List = list();
+    let source: List = fitRepresentation(episodes, first - 8, 4);
+    if size(source) == 0 || get(source, 0) != -1 { return none; }
+    let events: List = list();
+    let outputs: List = list();
+    let x: Int = 0;
+    let y: Int = 0;
+    let t: Int = first - 8;
+    while t < first {
+        x = x + push(events, get(source, 6 + get(episodes, 2 * t - 1)));
+        y = y + push(outputs, get(source, 2 + get(episodes, 2 * t + 1)));
+        t = t + 1;
+    }
+    if x == 0 || x == 8 || y == 0 || y == 8 { return none; }
+    let scratch: List = list();
+    let seed: List = seedWord(episodes, first, source, scratch);
+    let history: List = list();
+    while size(history) < size(seed) { push(history, 0); }
+    // Ordinary composition HX = binary 101. Require a real failure.
+    if wordMatches(source, 5, seed, events, outputs, history, scratch) { return none; }
+    let start: Int = 4;
+    while start <= 128 {
+        let best: Int = 0;
+        // Skip the two constant words (all H and all X).
+        let word: Int = start + 1;
+        while word < 2 * start - 1 {
+            if wordMatches(source, word, seed, events, outputs, history, scratch) {
+                if best != 0 { return none; }
+                best = word;
+            }
+            word = word + 1;
+        }
+        if best != 0 {
+            set(source, 0, -2);
+            set(source, size(source) - 1, best);
+            return source;
+        }
+        start = start * 2;
+    }
+    return none;
+}
+
+// A generated expression can grow exponentially. Its effect always
+// fits in m entries. Retain the current complete map in the audit.
+fn constructorPath(episodes: List, model: List, first: Int) -> List {
+    let scratch: List = list();
+    let history: List = seedWord(episodes, first, model, scratch);
+    let word: Int = get(model, size(model) - 1);
+    let states: List = list();
+    let t: Int = first - 9;
+    while t < size(episodes) / 2 {
+        let event: Int = get(model, 6 + get(episodes, 2 * t + 1));
+        let state: Int = runWord(model, word, event, history, scratch);
+        t = t + 1;
+        if t >= first { push(states, state); }
+    }
+    let i: Int = 0;
+    while i < size(history) { push(model, get(history, i)); i = i + 1; }
+    return states;
+}
+
 fn classStart(model: List) -> Int {
-    if get(model, 0) == -1 { return 2; }
+    if get(model, 0) < 0 { return 2; }
     if get(model, 0) == 0 { return 5; }
     return 3;
 }
@@ -3177,7 +3300,11 @@ fn judgeRepresentation(bank: List, graph: List, episodes: List, model: List,
     if get(model, 0) == -1 {
         states = languagePath(episodes, model, first);
     } else {
-        set(model, size(model) - 1, nextState(episodes, model, n, k));
+        if get(model, 0) == -2 {
+            states = constructorPath(episodes, model, first);
+        } else {
+            set(model, size(model) - 1, nextState(episodes, model, n, k));
+        }
     }
     let cache: List = list();
     let paths: List = list();
@@ -3354,6 +3481,18 @@ fn writeReview(bank: List, base: List, review: List, weights: List, revision: Li
     writeNumbers(review, 1, 5);
     writeTrials(bank, size(base), review, start, size(review), 5);
     if size(evolution) > 0 {
+        if get(revision, 6) >= 26 {
+            if size(model) > 0 && get(model, 0) == -2 {
+                writeModel(":constructor:", model, 1, verdict, deployed);
+                // Preserve all earlier recommendations as they stood
+                // before considering the rule maker.
+                model = list();
+                verdict = 0;
+                deployed = prior;
+            } else {
+                writeModel(":constructor:", list(), 0, 0, deployed);
+            }
+        }
         if size(model) > 0 && get(model, 0) == -1 {
             writeModel(":language:", model, 1, verdict, deployed);
             writeModel(":boundary:", list(), 0, 0, prior);
@@ -3451,6 +3590,9 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
                 }
             }
             model = fitRepresentation(episodes, first, n);
+            if size(model) == 0 && first >= 26 && n == 4 {
+                model = fitConstructor(episodes, first);
+            }
             if size(model) > 0 {
                 verdict = judgeRepresentation(bank, graph, episodes, model, losses, first, n);
                 if verdict == 4 && (status == 4 || get(evolution, 1) == 4 || get(revision, 0) == 4) {
@@ -3463,6 +3605,10 @@ fn searchTrial(log: List, result: List, stage: Int, end: Int) -> Bool {
     if verdict == 4 {
         let predicted: Int = get(model, size(model) - 1);
         if get(model, 0) == -1 { predicted = get(model, 10 + predicted); }
+        if get(model, 0) == -2 {
+            let state: Int = get(model, size(model) - get(model, 1));
+            predicted = get(model, 10 + state);
+        }
         weights = stateWeights(model, n, predicted);
     }
     let cost: Int = solveSearch(bank, graph, weights, memo, mask);
