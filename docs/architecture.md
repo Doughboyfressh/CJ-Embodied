@@ -355,6 +355,22 @@ synthesized sequences or cross-subject hypotheses become receipts.
 Corrections and withdrawals change the next reconstruction. They
 leave the original authority checks in place.
 
+The [role search](../cj/relation.py) uses the same active evidence
+and retained source grammars. A [projection](../cj/correspondence.py)
+can permute roles or combine roles with identical translated outputs.
+The host compares proposed relationships in observation order and
+may [split a variable](../cj/relation_repair.py) at a contradiction.
+The live reader reconstructs the history with all evaluation checks
+enabled. This prevents a comparison run with checks disabled from
+being presented as a verified study.
+
+Axiom's `--align` mode checks the selected projections from the original
+grammars. Its `--contrast` mode expands a supplied sequence of parent
+roles through a competing rule. Both executions must agree with the
+host. Only earlier recorded symbols can influence a scored output.
+Generated parents are allowed when proposing future experiments.
+[Paired tests](relations.md) show why the distinction matters.
+
 ### Revising a decision
 
 A new observation can force a longer program or a different search

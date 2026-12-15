@@ -5722,6 +5722,149 @@ fn rewriteCheck(input: Text) -> Int {
     return print("");
 }
 
+// Check that mapping a source expansion gives the same word for every
+// representative of a target role. The caller supplies no projected rules.
+fn alignCheck(input: Text) -> Int {
+    // All fields are single digits. The largest frame contains two sizes,
+    // five role images and five words with six symbols plus their lengths.
+    if len(input) < 4 || len(input) > 84 || len(input) % 2 != 0 {
+        return fail("Invalid alignment input.");
+    }
+    let data: List = list();
+    let pos: Int = 0;
+    while pos < len(input) {
+        if at(input, pos + 1) != 10 { return fail("Invalid alignment field."); }
+        push(data, natural(slice(input, pos, pos + 1), 1));
+        pos = pos + 2;
+    }
+    let k: Int = get(data, 0);
+    let m: Int = get(data, 1);
+    if k < 2 || k > 5 || m < 2 || m > k || size(data) < 2 + k {
+        return fail("Invalid alignment dimensions.");
+    }
+    if get(data, 2) != 0 { return fail("Alignment must preserve the seed."); }
+
+    // The first word for each target becomes its representative. Project
+    // the words in place, leaving the preceding role map intact.
+    let first: List = list();
+    while size(first) < m { push(first, -1); }
+    pos = 2 + k;
+    let source: Int = 0;
+    while source < k {
+        let target: Int = get(data, 2 + source);
+        if target >= m || pos >= size(data) { return fail("Invalid alignment role."); }
+        let length: Int = get(data, pos);
+        if length < 1 || length > 6 || pos + length >= size(data) {
+            return fail("Invalid source rule length.");
+        }
+        if source == 0 && (length < 2 || get(data, pos + 1) != 0) {
+            return fail("Invalid initial source rule.");
+        }
+        let prior: Int = get(first, target);
+        if prior < 0 {
+            set(first, target, pos);
+        } else {
+            if get(data, prior) != length { return fail("Conflicting mapped lengths."); }
+        }
+        let j: Int = 1;
+        while j <= length {
+            let symbol: Int = get(data, pos + j);
+            if symbol >= k { return fail("Invalid source symbol."); }
+            let image: Int = get(data, 2 + symbol);
+            if prior >= 0 && get(data, prior + j) != image {
+                return fail("Conflicting mapped symbols.");
+            }
+            set(data, pos + j, image);
+            j = j + 1;
+        }
+        pos = pos + length + 1;
+        source = source + 1;
+    }
+    if pos != size(data) { return fail("Extra alignment fields."); }
+
+    // Preserve the target numbering, including permutations that change
+    // first-appearance order. Every target needs a source representative.
+    let projected: List = list();
+    let role: Int = 0;
+    while role < m {
+        pos = get(first, role);
+        if pos < 0 { return fail("Missing target role."); }
+        let stop: Int = pos + 1 + get(data, pos);
+        while pos < stop {
+            push(projected, get(data, pos));
+            pos = pos + 1;
+        }
+        role = role + 1;
+    }
+    writeNumbers(projected, 0, size(projected));
+    return print("");
+}
+
+// Evaluate a fixed grammar on the supplied roles, including any proposed
+// continuation. Its own outputs never replace the inputs to later rules.
+fn contrastCheck(input: Text) -> Int {
+    // At most 305 fields. Only the first can contain more than one digit.
+    if len(input) > 612 { return fail("Oversized contrast input."); }
+    let data: List = list();
+    let digits: Int = 3;
+    let pos: Int = 0;
+    while pos < len(input) {
+        let stop: Int = pos;
+        while stop < len(input) && at(input, stop) != 10 { stop = stop + 1; }
+        if stop == len(input) { return fail("Incomplete contrast input."); }
+        push(data, natural(slice(input, pos, stop), digits));
+        digits = 1;
+        pos = stop + 1;
+    }
+    if size(data) < 2 { return fail("Missing contrast input."); }
+    let n: Int = get(data, 0);
+    let k: Int = get(data, 1);
+    if n < 1 || n > 268 || k < 2 || k > 5 || size(data) < 2 + n {
+        return fail("Invalid contrast dimensions.");
+    }
+    if get(data, 2) != 0 { return fail("Expected contrast seed zero."); }
+    pos = 2;
+    while pos < 2 + n {
+        if get(data, pos) >= k { return fail("Invalid contrast role."); }
+        pos = pos + 1;
+    }
+
+    // Validate every rule, including rows outside the requested prefix.
+    let rules: List = list();
+    while size(rules) < k {
+        if pos >= size(data) { return fail("Missing contrast rule."); }
+        let length: Int = get(data, pos);
+        let stop: Int = pos + 1 + length;
+        if length < 1 || length > 6 || stop > size(data) {
+            return fail("Invalid contrast rule length.");
+        }
+        if size(rules) == 0 && (length < 2 || get(data, pos + 1) != 0) {
+            return fail("Invalid initial contrast rule.");
+        }
+        push(rules, pos);
+        pos = pos + 1;
+        while pos < stop {
+            if get(data, pos) >= k { return fail("Invalid contrast symbol."); }
+            pos = pos + 1;
+        }
+    }
+    if pos != size(data) { return fail("Extra contrast fields."); }
+
+    let result: List = list();
+    let i: Int = 0;
+    while i < n && size(result) < n {
+        let start: Int = get(rules, get(data, 2 + i));
+        let j: Int = 1;
+        while j <= get(data, start) && size(result) < n {
+            push(result, get(data, start + j));
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    writeNumbers(result, 0, size(result));
+    return print("");
+}
+
 fn examine(input: Text) -> Int {
     let data: List = list();
     let pos: Int = 0;
@@ -5890,6 +6033,8 @@ fn heldOut(rows: List) -> Int {
 }
 
 fn main() -> Int {
+    if argc() == 1 && arg(0) == "--contrast" { return contrastCheck(read()); }
+    if argc() == 1 && arg(0) == "--align" { return alignCheck(read()); }
     if argc() == 1 && arg(0) == "--rewrite" { return rewriteCheck(read()); }
     if argc() == 1 && arg(0) == "--examine" { return examine(read()); }
     let budget: Int = 2;

@@ -88,6 +88,12 @@ python3 tests/rewrite_origin.py
 python3 tests/transfer.py
 python3 tests/profile_rewrite.py
 python3 tests/profile_transfer.py
+python3 tests/correspondence.py
+python3 tests/align_origin.py
+python3 tests/contrast_origin.py
+python3 tests/relation_repair.py
+python3 tests/relation.py
+python3 tests/profile_relation.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

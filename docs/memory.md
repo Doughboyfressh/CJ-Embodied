@@ -223,6 +223,7 @@ cannot supply values.
 | `replacement` | At or after 48 measurements, identical twelve-value histories with different next values trigger a [recursive rewrite study](transfer.md). The `collision` pair names the two output positions. The proposed `grammar` needs twelve further checks. |
 | `sources` | Other subjects in this same revision with at least 60 consecutive values. When the target has at least 16 values and two such peers exist, each peer's active final measurements are shown with their own IDs. A conflict disqualifies that peer. |
 | `transfer` | A [shared pattern](transfer.md#what-transfers-between-subjects) can be tested even when the target is too short for a regular study. Only the status `supported` permits a provisional forecast. |
+| `relation` | An optional [comparison of role mappings](relations.md) reuses those source reports. A proposal can be tested even when first-appearance transfer found no compatible pair. |
 
 In `transfer.sources`, each report lists the role labels, chosen
 grammar, other equally short explanations still consistent with
@@ -241,6 +242,21 @@ can instead name a coordinate separating the rival grammars.
 `remaining` counts proposals still fitting the contiguous history.
 `viable` also accounts for measurements across a gap. A `challenge`
 identifies the first contrary observation for a selected rule.
+
+In `relation`, the two lists in `maps` translate each source's roles
+into the target numbering. Each `merges` entry shows roles with the
+same translated expansion. `interpretations` counts equal-cost
+derivations of the selected target grammar. `revisions` records failed
+leaders. Each entry in `edits` identifies a contradicted position and
+the earlier evidence for leaving other positions unchanged.
+
+A `pending` proposal needs six fresh checks after selection. An
+`untested` revision passed six checks but still lacks a distinguishing
+measurement. `contrasts` compares earlier rules on common inputs.
+`interventions` undoes one change at a time, and `split_checks` records
+the measurements that test these individual changes. `experiment`
+can suggest a specific measurement. Only `supported` results vote.
+If supported procedures disagree, the reply withholds the forecast.
 
 When a single-name question asks for that first missing input and the
 regular catalog has no answer, `ask`, `recall` and `explain` can consult

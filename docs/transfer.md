@@ -21,6 +21,10 @@ A study at input 60 forecasts 901. A single incompatible measurement
 can leave the original contradiction intact while defeating every
 proposed replacement.
 
+The results below describe the first-appearance procedure. The same
+journal now also supports an [independent search for correspondences](relations.md)
+that can question the assumed role order and repair a failed link.
+
 ## What transfers between subjects?
 
 The question is whether **relationships between parts of a rule**

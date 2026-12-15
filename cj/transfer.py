@@ -329,6 +329,11 @@ def review(observations, sources, *, native=False):
             _verify(series, observed, candidate, native)
             candidate.pop("path")
         result["transfer"] = report
+        from . import relation
+
+        aligned = relation.review(observations, sources, report, native=native)
+        if aligned["status"] != "no_fit":
+            result["relation"] = aligned
     return result
 
 
@@ -336,7 +341,8 @@ def explain(subject, study, original):
     """Keep disagreement visible without presenting either rival as the answer."""
     local = study.get("replacement")
     cross = study.get("transfer")
-    if not local and (not cross or cross["status"] in ("no_fit", "no_pair")):
+    aligned = study.get("relation")
+    if not local and not aligned and (not cross or cross["status"] in ("no_fit", "no_pair")):
         if cross and study["report"]["status"] == "insufficient":
             return "No shared rewrite pattern qualified for this subject. " + original
         return original
@@ -353,7 +359,7 @@ def explain(subject, study, original):
             lines.append("A recursive rewrite rule passed twelve further measurements.")
         else:
             lines.append("CJ cannot establish a reliable replacement yet.")
-    if cross:
+    if cross and (not aligned or cross["status"] not in ("no_fit", "no_pair")):
         if cross["status"] == "supported":
             a, b = cross["pair"]
             lines.append(f"CJ learned a shared rewrite pattern from {a} and {b}, "
@@ -379,7 +385,18 @@ def explain(subject, study, original):
             lines.append(f'The transferred rule failed at input {cross["challenge"]["input"]}.')
         else:
             lines.append("No shared rewrite pattern qualified for this subject.")
-    votes = {r["forecast"] for r in (study["report"], local, cross) if r and r["status"] == "supported"}
+    if aligned:
+        from . import relation
+
+        if (aligned["grammar"] != cross["grammar"] or aligned.get("edits")
+                or aligned.get("reordered") or aligned["grammar"] is None
+                or aligned["status"] != cross["status"]):
+            lines.append(relation.describe(aligned))
+        experiment = aligned.get("experiment") or aligned.get("probe")
+        if experiment:
+            next_input = experiment["input"]
+    votes = {r["forecast"] for r in (study["report"], local, cross, aligned)
+             if r and r["status"] == "supported"}
     if len(votes) > 1:
         lines.append("The surviving rules disagree. CJ withholds a forecast.")
     elif votes:
