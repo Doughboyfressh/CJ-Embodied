@@ -1,0 +1,26 @@
+1. Can a newly remembered skill challenge a saved plan?
+   Released engine at revision 5 still permits the 114 plan.
+   Released engine at revision 13 still permits the 114 plan.
+   Pilot
+   direct 114
+   b then a first 28 final 84
+   a then b first 21 final 84
+   test output at 0 rivals 2 and 0
+2. Which measurements can distinguish the surviving procedures?
+   Pilot
+   b then a first 28 final 84
+   a then b first 21 final 84
+   shared inputs 250
+   test first step at 1
+   b then a first 4 final 12
+   a then b first 3 final 12
+   Withdrawal, duplicate lessons, stale handles and relearning passed.
+3. Can the order be recovered when the evidence separates it?
+   At input 2
+   direct 17
+   direct 19
+   ka then lu first 5 final 25
+   After observing 25, at held-out input 3
+   ka then lu first 7 final 49
+   one candidate in search
+PASS. Both targets agreed, all ordinary replay receipts stayed unchanged.

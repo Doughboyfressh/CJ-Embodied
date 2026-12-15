@@ -1,0 +1,113 @@
+// Read-only experiment. Enumerate ordered pairs of the journal's
+// current, distinct, single-stage numeric lessons. No write operation.
+fn trialMatch(rows: List, log: List, cube: Int, z: Int, a: Int, b: Int) -> Bool {
+    let n: Int = 1;
+    let seen: Bool = false;
+    while n <= logSize(log) {
+        if active(log, n) && outerOf(log, n) == z {
+            let r: List = decide(rows, log, cube, a, b, inputOf(log, n));
+            if !permitted(r, true) || get(r, 1) != detail(log, n) { return false; }
+            seen = true;
+        }
+        n = n + 1;
+    }
+    return seen;
+}
+
+fn collect(rows: List, log: List, cube: Int, z: Int) -> List {
+    let choices: List = list();
+    let id: Int = 1;
+    while id <= logSize(log) {
+        let name: Int = outerOf(log, id);
+        if event(log, id) == 11 && innerOf(log, id) == 0 && name != z && name != 0 {
+            if usable(rows, log, cube, detail(log, id), true) {
+                let j: Int = 0;
+                while j < size(choices) && get(choices, j) != name { j = j + 1; }
+                if j == size(choices) { push(choices, name); }
+            }
+        }
+        id = id + 1;
+    }
+    if size(choices) > 2 { fail("Pilot search budget exceeded."); }
+    let pairs: List = list();
+    let i: Int = 0;
+    while i < size(choices) {
+        let a: Int = get(choices, i);
+        let j: Int = 0;
+        while j < size(choices) {
+            let b: Int = get(choices, j);
+            if a != b && trialMatch(rows, log, cube, z, a, b) {
+                push(pairs, a);
+                push(pairs, b);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return pairs;
+}
+
+fn inspectAt(rows: List, log: List, cube: Int, direct: List, pairs: List, x: Int, display: Bool) -> List {
+    let values: List = list();
+    let i: Int = 2;
+    while i < size(direct) {
+        let value: Int = evaluate(get(direct, i), get(direct, i + 1), x);
+        push(values, value);
+        if display { print(cat("direct ", str(value))); }
+        i = i + 2;
+    }
+    i = 0;
+    while i < size(pairs) {
+        let a: Int = get(pairs, i);
+        let b: Int = get(pairs, i + 1);
+        let result: List = decide(rows, log, cube, a, b, x);
+        if !permitted(result, true) { return list(); }
+        push(values, get(result, 1));
+        if display {
+            write(cat(nameText(b), " then "));
+            write(cat(nameText(a), " first "));
+            write(str(get(result, 10)));
+            print(cat(" final ", str(get(result, 1))));
+        }
+        i = i + 2;
+    }
+    return values;
+}
+
+fn investigate(rows: List, log: List, cube: Int, z: Int, x: Int) -> Int {
+    let direct: List = modelAt(rows, log, z, logSize(log), 0);
+    let pairs: List = collect(rows, log, cube, z);
+    let goal: List = inspectAt(rows, log, cube, direct, pairs, x, true);
+    if size(goal) == 0 { return print("unresolved"); }
+    if size(goal) == 1 { return print("one candidate in search"); }
+    let p: Int = 0;
+    let overlap: Int = 0;
+    let trace: Int = -1;
+    while p <= 999 {
+        let v: List = inspectAt(rows, log, cube, direct, pairs, p, false);
+        if size(v) > 1 {
+            overlap = overlap + 1;
+            let j: Int = 1;
+            while j < size(v) {
+                if get(v, j) != get(v, 0) && get(v, j) >= 0 && get(v, j) <= 9999 && get(v, 0) >= 0 && get(v, 0) <= 9999 {
+                    write(cat("test output at ", str(p)));
+                    write(cat(" rivals ", str(get(v, 0))));
+                    return print(cat(" and ", str(get(v, j))));
+                }
+                j = j + 1;
+            }
+            if trace < 0 && size(pairs) >= 4 && size(direct) == 2 {
+                let a: List = decide(rows, log, cube, get(pairs, 1), 0, p);
+                let b: List = decide(rows, log, cube, get(pairs, 3), 0, p);
+                if get(a, 1) != get(b, 1) { trace = p; }
+            }
+        }
+        p = p + 1;
+    }
+    print(cat("shared inputs ", str(overlap)));
+    if trace >= 0 {
+        print(cat("test first step at ", str(trace)));
+        inspectAt(rows, log, cube, direct, pairs, trace, true);
+    }
+    return 0;
+}
