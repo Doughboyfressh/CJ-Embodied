@@ -5580,6 +5580,148 @@ fn studyJudge(series: List, order: List, future: List) -> Int {
     return 0;
 }
 
+// The previous twelve role indices are a base-k integer, at most 5^12-1.
+// Fixed width makes equality exact even when a context begins with zeros.
+fn rewriteCollision(measured: List, k: Int) -> List {
+    let modulus: Int = 1;
+    let i: Int = 0;
+    while i < 12 {
+        modulus = modulus * k;
+        i = i + 1;
+    }
+    let pair: List = list();
+    let contexts: List = list();
+    let code: Int = 0;
+    let u: Int = 0;
+    while u < size(measured) {
+        let t: Int = 12;
+        while t < u {
+            if get(contexts, t) == code && get(measured, t) != get(measured, u) {
+                push(pair, t);
+                push(pair, u);
+                return pair;
+            }
+            t = t + 1;
+        }
+        push(contexts, code);
+        code = (code * k + get(measured, u)) % modulus;
+        u = u + 1;
+    }
+    push(pair, -1);
+    push(pair, -1);
+    return pair;
+}
+
+// The first expansion shares its leading zero with the seed. Its tail
+// and every later expansion are nonempty, so the queue cannot run dry.
+fn rewriteExpand(data: List, rules: List, length: Int) -> List {
+    let word: List = list();
+    push(word, 0);
+    let i: Int = 0;
+    while size(word) < length {
+        let start: Int = get(rules, get(word, i));
+        let stop: Int = start + 1 + get(data, start);
+        let j: Int = start + 1;
+        if i == 0 { j = j + 1; }
+        while j < stop && size(word) < length {
+            push(word, get(data, j));
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return word;
+}
+
+// Check a proposed substitution against measurements and sparse later
+// evidence. The proposal supplies no symbol mapping, forecasts or score.
+fn rewriteCheck(input: Text) -> Int {
+    let data: List = list();
+    let pos: Int = 0;
+    while pos < len(input) {
+        let stop: Int = pos;
+        while stop < len(input) && stop - pos <= 5 && at(input, stop) != 10 {
+            stop = stop + 1;
+        }
+        if stop == len(input) || stop - pos > 5 || size(data) >= 305 {
+            return fail("Invalid rewrite input.");
+        }
+        push(data, natural(slice(input, pos, stop), 5));
+        pos = stop + 1;
+    }
+    if size(data) < 2 { return fail("Missing rewrite input."); }
+    let n: Int = get(data, 0);
+    let k: Int = get(data, 1);
+    let future: Int = size(data) - 12;
+    if n < 1 || n > 256 || k < 2 || k > 5 || future < 2 + n {
+        return fail("Invalid rewrite dimensions.");
+    }
+    let labels: List = list();
+    let measured: List = list();
+    pos = 2;
+    while pos < 2 + n {
+        let x: Int = get(data, pos);
+        if x > 9999 { return fail("Invalid rewrite measurement."); }
+        let role: Int = 0;
+        while role < size(labels) && get(labels, role) != x { role = role + 1; }
+        if role == size(labels) { push(labels, x); }
+        if role >= k { return fail("Too many rewrite symbols."); }
+        push(measured, role);
+        pos = pos + 1;
+    }
+    if size(labels) != k { return fail("Missing rewrite symbol."); }
+
+    let rules: List = list();
+    while size(rules) < k {
+        if pos >= future { return fail("Missing rewrite rule."); }
+        let length: Int = get(data, pos);
+        let stop: Int = pos + 1 + length;
+        if length < 1 || length > 6 || stop > future {
+            return fail("Invalid rewrite length.");
+        }
+        if size(rules) == 0 && (length < 2 || get(data, pos + 1) != 0) {
+            return fail("Invalid initial rewrite.");
+        }
+        push(rules, pos);
+        pos = pos + 1;
+        while pos < stop {
+            if get(data, pos) >= k { return fail("Invalid rewrite role."); }
+            pos = pos + 1;
+        }
+    }
+    if pos != future || get(data, future) != 0 { return fail("Expected a rewrite gap."); }
+    while pos < size(data) {
+        if get(data, pos) > 10000 { return fail("Invalid future measurement."); }
+        pos = pos + 1;
+    }
+
+    let word: List = rewriteExpand(data, rules, n + 12);
+    let seen: Int = 0;
+    let miss: Int = -1;
+    let i: Int = 0;
+    while i < size(word) {
+        let role: Int = get(word, i);
+        let value: Int = get(labels, role);
+        let actual: Int = -1;
+        if i < n {
+            if role > seen { return fail("Noncanonical rewrite role."); }
+            if role == seen { seen = seen + 1; }
+            actual = get(data, 2 + i);
+        } else {
+            actual = get(data, future + i - n) - 1;
+        }
+        if miss < 0 && actual >= 0 && value != actual { miss = i; }
+        set(word, i, value);
+        i = i + 1;
+    }
+    if seen != k { return fail("Unused rewrite role."); }
+    let pair: List = rewriteCollision(measured, k);
+    writeNumbers(word, 0, size(word));
+    write(cat("|", str(miss)));
+    write("|");
+    writeNumbers(pair, 0, 2);
+    return print("");
+}
+
 fn examine(input: Text) -> Int {
     let data: List = list();
     let pos: Int = 0;
@@ -5748,6 +5890,7 @@ fn heldOut(rows: List) -> Int {
 }
 
 fn main() -> Int {
+    if argc() == 1 && arg(0) == "--rewrite" { return rewriteCheck(read()); }
     if argc() == 1 && arg(0) == "--examine" { return examine(read()); }
     let budget: Int = 2;
     if argc() > 0 {

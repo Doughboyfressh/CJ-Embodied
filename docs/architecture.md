@@ -337,6 +337,24 @@ forecasts, status, next forecast and first contradiction across a gap.
 The search, ranking criterion and experiment selection run on the host.
 No inferred table, suggestion or forecast becomes a journal event.
 
+### Replacing a representation
+
+The same study can [detect a pair of incompatible outcomes](transfer.md)
+and reconstruct a recursive substitution. A single verified profile
+replay supplies final measurements from the target and eligible peers.
+The [search](../cj/rewrite.py) solves for the words assigned to symbols.
+The [transfer procedure](../cj/transfer.py) compares the surviving
+grammars and binds shared variables from the target's own measurements.
+It keeps the measurements used to settle an ambiguity separate from
+the six that must subsequently test a transferred rule.
+
+Origin expands selected rules from the measurements and role indices,
+checks the first contradiction and finds the earliest ambiguous
+twelve-value history. Both runtimes must match the host. None of the
+synthesized sequences or cross-subject hypotheses become receipts.
+Corrections and withdrawals change the next reconstruction. They
+leave the original authority checks in place.
+
 ### Revising a decision
 
 A new observation can force a longer program or a different search

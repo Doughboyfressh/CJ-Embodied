@@ -1502,19 +1502,27 @@ def execute(req):
 
     evidence = view.details if req.action == "study" else view.consultation
     if evidence:
-        from cj import study
+        from cj import study, transfer
         observations = evidence["observations"]
         analysis = study.review(observations, native=req.native)
         subject = evidence["subject"]
-        result["study"] = dict(subject=subject, report=analysis,
-                               observations=[[view.events[i - 1]["id"], x, y]
-                                             for i, x, y in observations])
+
+        def references(rows):
+            return [[view.events[i - 1]["id"], x, y] for i, x, y in rows]
+
+        sources = evidence.get("sources", {})
+        record = dict(subject=subject, report=analysis, observations=references(observations))
+        record.update(transfer.review(observations, sources, native=req.native))
+        if "transfer" in record:
+            record["sources"] = {name: references(rows) for name, rows in sources.items()}
+        result["study"] = record
+        note = transfer.explain(subject, record, study.explain(subject, analysis))
         if req.action == "study":
-            result["reply"] = study.explain(subject, analysis)
+            result["reply"] = note
         elif req.action == "ask" and req.intent not in SEARCH_INTENTS:
             if view.state["verdict"] == "conflict" and req.intent is None:
                 result["reply"] = f'The current catalog cannot resolve {subject}({view.state["input"]}).'
-            result["reply"] += " " + study.explain(subject, analysis)
+            result["reply"] += " " + note
     return result
 
 

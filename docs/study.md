@@ -59,6 +59,12 @@ those gaps. [Tests across restarts](../tests/profile_study.py) also
 check corrections, duplicates, traces from the same subject, unrelated
 subjects and changes to recorded proofs.
 
+If two identical twelve-value histories lead to different outcomes,
+the same command also checks a [different representation](transfer.md).
+With two eligible source subjects, a transfer study can start with as
+few as sixteen target observations. The following sections describe
+the original recent-history search under `study.report`.
+
 ## Six parts of one experiment
 
 | Part | What CJ learns or does | How to inspect it |

@@ -210,12 +210,37 @@ withholds an answer, the field is JSON `null` and `reply` explains why. For
 
 ### Reading a sequence study
 
-`study NAME` uses only active final measurements of that subject.
 `study.observations` lists the profile-qualified ID, input and value
-of every report, including independent duplicates. The sequence starts
-at zero, stops at the first missing coordinate and needs at least 48
-consecutive values. Conflicting observations block the study. Traces,
-generated continuations, predictions and lessons cannot supply values.
+of every active final measurement of the named subject, including
+independent duplicates. The sequence starts at zero and stops at
+the first missing coordinate. Conflicting observations block that
+subject. Traces, generated continuations, predictions and lessons
+cannot supply values.
+
+| Field under `study` | Evidence and meaning |
+|---|---|
+| `report` | The [recent-history model](study.md) needs at least 48 consecutive values. |
+| `replacement` | At or after 48 measurements, identical twelve-value histories with different next values trigger a [recursive rewrite study](transfer.md). The `collision` pair names the two output positions. The proposed `grammar` needs twelve further checks. |
+| `sources` | Other subjects in this same revision with at least 60 consecutive values. When the target has at least 16 values and two such peers exist, each peer's active final measurements are shown with their own IDs. A conflict disqualifies that peer. |
+| `transfer` | A [shared pattern](transfer.md#what-transfers-between-subjects) can be tested even when the target is too short for a regular study. Only the status `supported` permits a provisional forecast. |
+
+In `transfer.sources`, each report lists the role labels, chosen
+grammar, other equally short explanations still consistent with
+the evidence and validation results. `pair` and `versions` identify
+the sources of a proposed transfer. Version zero is the initial
+choice. Other versions index `alternatives` starting at one.
+In `template.words`, negative integers refer to variables in order
+starting with −1. `bindings` shows their target values. `end` is the
+first index reserved for validation. `baseline` measures a target-only
+comparison and has no vote on the forecast.
+
+`links` describes alternatives made by changing a repeated variable
+in just one place. An optional `probe` suggests where a future
+observation would distinguish one. For unresolved ties, `experiment`
+can instead name a coordinate separating the rival grammars.
+`remaining` counts proposals still fitting the contiguous history.
+`viable` also accounts for measurements across a gap. A `challenge`
+identifies the first contrary observation for a selected rule.
 
 When a single-name question asks for that first missing input and the
 regular catalog has no answer, `ask`, `recall` and `explain` can consult

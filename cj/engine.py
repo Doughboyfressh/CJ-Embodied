@@ -2457,12 +2457,31 @@ def _measurements(subject: str, history: _History) -> list:
     return [[ref, history.inputs[ref], history.reported[ref]] for ref in ids]
 
 
+def _sequence_evidence(subject: str, observations: list, history: _History) -> dict:
+    """Attach other measured sequences from the same verified journal revision."""
+    evidence = dict(subject=subject, observations=observations)
+    if not set(range(16)).issubset(x for _, x, _ in observations):
+        return evidence
+
+    # Count distinct inputs to establish coverage only. Keep all final
+    # reports, including disagreements, for the sequence review itself.
+    coverage = {}
+    for ref, name in history.active.items():
+        if name not in (subject, "cube") and ref not in history.traces:
+            coverage.setdefault(name, set()).add(history.inputs[ref])
+    required = set(range(60))
+    names = sorted(name for name, inputs in coverage.items() if required <= inputs)
+    if len(names) >= 2:
+        evidence["sources"] = {name: _measurements(name, history) for name in names}
+    return evidence
+
+
 def _study(line: str, subject: str, history: _History) -> dict:
     observations = _measurements(subject, history)
     encoded = "/".join(f"{ref},{x},{y}" for ref, x, y in observations)
     if line != f"study|{subject}|{encoded}":
         raise ValueError("Study observations disagree with the journal")
-    return dict(subject=subject, observations=observations)
+    return _sequence_evidence(subject, observations, history)
 
 
 def run(commands: list[str], native: bool = False, preview: Optional[int] = None,
@@ -2569,10 +2588,12 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
         subject = target.get("subject", "")
         advice = {}
         if (subject and "/" not in subject and not target["answer"]
-                and 48 <= target["input"] <= len(commands)):
+                and 16 <= target["input"] <= len(commands)):
             observations = _measurements(subject, history)
             inputs = {x for _, x, _ in observations}
             if target["input"] not in inputs and all(t in inputs for t in range(target["input"])):
-                advice = dict(subject=subject, observations=observations)
+                evidence = _sequence_evidence(subject, observations, history)
+                if target["input"] >= 48 or "sources" in evidence:
+                    advice = evidence
         proofs.append(advice)
     return proofs

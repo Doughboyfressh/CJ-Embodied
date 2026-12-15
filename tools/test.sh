@@ -82,6 +82,12 @@ python3 tests/study_probe.py
 python3 tests/study_wire.py
 python3 tests/study_origin.py
 python3 tests/profile_study.py
+python3 tests/rewrite.py
+python3 tests/rewrite_wire.py
+python3 tests/rewrite_origin.py
+python3 tests/transfer.py
+python3 tests/profile_rewrite.py
+python3 tests/profile_transfer.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do
