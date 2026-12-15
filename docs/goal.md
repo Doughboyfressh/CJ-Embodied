@@ -20,17 +20,20 @@ The long-term hypothesis is that the same process can take an earlier transforma
 
 ## What each part contributes
 
-| Name | Responsibility | Current boundary |
+The [architectural constitution](../README.md#architectural-constitution) defines four foundations. The prototype implements a limited version of each.
+
+| Foundation | Responsibility | Current boundary |
 | --- | --- | --- |
-| CJ | Reason, remember, discover and act through one history | Bounded delivery, demonstrated movement words, numerical forecasts and a comparison of two search strategies |
 | [Origin](origin.md) | Express executable computations | Self-hosting compiler with a Python seed and C11 runtime |
 | [Fabric](fabric.md) | Execute and bound computation | Software VM with a reproducible compiler image. Native and guest execution check learned projections. |
-| Continuum | Preserve experience and reconstruct decisions | [Journal](../cj/continuum.py) and [semantic replay](../cj/life.py) |
-| Axiom | Check what the evidence supports | The old Origin policy is archived. Current checks cover projection execution, agreements and replay. Policy parity remains open. |
-| Soma | Supply sensor readings, effort and motor limits | Arm, contact, pressure, energy, sound codes and simplified stereo geometry |
+| CJ | Sense, remember, reason, learn and act through one continuous life | Parcel delivery, demonstrated movement words, numerical forecasts and a comparison of two search strategies |
 | Terra | Supply the world and physical consequences | Deterministic tabletop with hidden motor wiring |
-| Horizon | Explore imagined consequences without changing lived history | A read-only preview of a next step. Rich experimental worlds are a goal. |
-| Genesis | Improve the process of discovery under independent evaluation | A research goal. Choosing a cheaper supplied lookup strategy is a limited precursor. |
+
+**Continuum** is CJ’s history, recorded in the [journal](../cj/continuum.py) and reconstructed through [replay](../cj/life.py). **Soma** is his body, currently an arm with limited energy, contact and pressure sensing, sound codes and simplified stereo geometry.
+
+Three names describe capabilities within CJ. **Axiom** concerns what evidence supports a claim. Current checks cover projection execution, agreement and replay. The earlier Origin policy is archived and matching it remains an open task. **Horizon** concerns imagined consequences. Today CJ can preview a step without changing his history. **Genesis** concerns improving how CJ discovers things. Choosing between two supplied search strategies is only a first step.
+
+**Atlas** is a [proposed instrument in Terra](../README.md#cjs-body-and-world) for exploring sources and reproducible experiments. CJ would use his existing senses and learning process to evaluate what he finds.
 
 ## The next experiment
 

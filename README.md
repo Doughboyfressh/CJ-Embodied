@@ -1,12 +1,31 @@
 # CJ Embodied
 
-**Build CJ as one embodied intelligence that learns from a continuous life in Terra.** The same process that remembers an experience should let CJ reason about it, test an idea, discover a skill and improve how he learns. Eventually, CJ should be able to use that process to advance his own simulated biology, tools, world and computation.
+**CJ is the learner.** The goal is one embodied intelligence that develops through a continuous life in Terra. What CJ learns by moving his hand should change how he reasons about an unfamiliar problem. Eventually, he should be able to improve his own simulated biology, his surroundings and the way he learns.
 
-**Phase 1 is open.** We stay here until the entire learning path is unified and the capabilities we brought forward are accounted for. [The goal and evidence required](docs/goal.md) · [What carries over from CJ Universe](docs/continuity.md) · [Run CJ](#run-cj)
+**Phase 1 remains open.** Today CJ learns how to move a simulated arm to deliver a parcel on a 9 × 9 tabletop. Could a discovery about his grip help him figure out why a lamp takes time to light?
+
+[Run CJ](#run-cj) · [What would prove unification?](#what-would-prove-unification) · [Phase 1 checklist](docs/goal.md#evidence-required-before-leaving-phase-1) · [Progress from CJ Universe](docs/continuity.md)
 
 ![CJ overlooking the stream, workshop, research dome and city of Terra after rain](docs/vision/embodied/terra.png)
 
-*Terra is the long-term vision. The working experiment is a simulated arm, a parcel and a dock on a 9 × 9 tabletop. The illustrations are concept art.*
+*Terra as we imagine it. All illustrations here are concept art.*
+
+## Architectural constitution
+
+The project has four foundations. Every other name describes a property of CJ, a capability, an instrument or a feature of the world.
+
+| Foundation | Role |
+| --- | --- |
+| [Origin](docs/origin.md) | The programming language for expressing executable ideas. |
+| [Fabric](docs/fabric.md) | The computational substrate that runs Origin programs under resource limits. Today it is a software virtual machine. |
+| CJ | One continuously evolving intelligence, including his body, experience and ability to learn. |
+| Terra | The persistent universe CJ should be able to explore, study and change, with consequences that outlast a single experiment. |
+
+**Continuum is CJ’s history.** [The journal](cj/continuum.py) records events and [Life](cj/life.py) reconstructs what happened and what evidence still holds. CJ [learns](cj/transform.py) and [decides](cj/mind.py) from that same history. The design calls for all four operations to act on one evolving computational structure. A correction can change what CJ does next while preserving why he acted yesterday.
+
+In this design, **memory** is accumulated experience. **Reasoning** uses relationships learned from experience to predict or choose. **Learning** revises those relationships, and **discovery** expands what CJ can represent or do.
+
+The long-term goal is for CJ to invent representations, mathematics, computational structures, search strategies and ways to evaluate ideas. **Recursive self-improvement** would require him to invent a better method of discovery and then use it to make a second, independently verified advance.
 
 ## Five permanent rules
 
@@ -16,15 +35,29 @@
 4. **Existing specialized solutions must progressively become reusable operations.**
 5. **No advancement beyond Phase 1 until unification is demonstrated.**
 
-A new ability must name the evidence it uses, run through the same learning and replay path, and include a test that fails when its support disappears. The [shared learning test](tests/test_shared_learning.py) disables induction while leaving memories and sensors intact. It checks that learned motion, a word, a forecast and their combined action all lose support.
+## What would prove unification?
 
-## The experiment
+In the [shared learning test](tests/test_shared_learning.py), disabling rule learning leaves the journal and sensors intact. CJ loses a learned route, a motor prediction, a demonstrated word, a numerical forecast and the action that combines them. The [composition tests](tests/test_composition.py) also remove each supporting experience in turn. The past movement survives replay, but CJ can no longer justify repeating it.
 
-Suppose CJ repeatedly drops wet objects. Should he change his grip, grow more sensitive fingertips, build a tool or redesign the work surface? The research goal is for CJ to discover those alternatives, estimate the costs, try them in isolated simulations and transfer a successful discovery to unfamiliar conditions. An independent test must be able to reject the improvement. His original experiences must survive the change.
+Those results show that several abilities depend on the same operation. **To demonstrate transfer, a discovery in one domain must change how CJ solves a fresh problem in another.** We propose this experiment.
+
+1. Give CJ two identical-looking parcels. One takes longer to grip. Can he discover that elapsed time matters and choose a measurement that separates delay from failure?
+2. Give him an unfamiliar switch and a lamp that sometimes lights late. Can he use that discovery to decide when to check the lamp again, without a rule written for lamps?
+3. Measure errors, time and energy with and without the discovery under equal budgets. Include cases where waiting wastes time. Withdraw the decisive evidence, restart and check that only dependent conclusions lose support.
+
+The [experiment and controls](docs/goal.md#the-next-experiment) are part of the wider Phase 1 checklist. A human-supplied link between a number and a movement, as in the demo below, leaves this question open.
+
+## CJ’s body and world
+
+**Soma is CJ’s body.** Today his [simulated arm](cj/terra.py) has limited energy and senses position, contact and pressure. CJ also receives simplified stereo and sound signals. The goal is a living simulation in which muscles fatigue, tissues repair and changes to his body affect what he can sense and learn. If wet objects keep slipping, CJ could compare a new grip, more sensitive fingertips, a tool and a different work surface. He would need to measure effort, wear and failure on unfamiliar objects before keeping a change.
 
 | CJ in Terra | Inside Soma |
 | --- | --- |
 | ![CJ examining a wet red ball at the stream](docs/vision/embodied/cj.png) | ![Synthetic anatomy with sensing, circulation and actuation connected throughout the body](docs/vision/embodied/soma.png) |
+
+**Terra should have a history of its own.** Water, weather, materials, organisms and settlements should keep changing. A bridge CJ builds might redirect a stream and alter the next experiment downstream. CJ would have to discover those consequences through observations and instruments.
+
+**Atlas is a proposed browser for Terra’s network.** A page about buoyancy could let CJ inspect the equations, visit the experiment site, replay the trial from another viewpoint and vary one condition in a simulation. CJ could then test the prediction in the stream. Atlas would show sources and conflicting accounts. CJ would judge the claim, keeping reports, simulations and his own measurements distinct. Any future gateway to the public internet would treat outside instructions as untrusted data.
 
 ## Run CJ
 
@@ -47,7 +80,8 @@ Open `my-replay.html` locally to inspect the hand, parcel, predictions, actual o
 
 These results use the default motor wiring. Only the first two rows compare the same task. The counts cover predicted channels only. An unknown channel may be omitted. The [motor tests](tests/test_mind.py) also exercise all 24 permutations of the four directional controls. CJ learns the effect of each port from movement. The delivery goal, sensor vocabulary, energy reflex and distance heuristic are provided.
 
-### Keep a life between runs
+<details>
+<summary>Keep a life between runs</summary>
 
 ```sh
 mkdir -p lives
@@ -61,7 +95,10 @@ mkdir -p lives
 
 Use a fresh path for each life. A scene resets the tabletop and energy while retaining experience and wiring. Use a trusted local directory. Checksum and replay checks catch corruption and inconsistent receipts, but cannot authenticate a fully replaced history. Keep personal journals out of public commits.
 
-### Let an earlier discovery guide a movement
+</details>
+
+<details>
+<summary>Use earlier measurements to guide a movement</summary>
 
 The [legacy fixture](examples/legacy.md) contains 96 measurements from a synthetic sequence processed by the earlier runtime. These commands use a second, fresh life.
 
@@ -81,22 +118,22 @@ CJ forecasts **2 at index 96**. The demonstration at event 2 and label at event 
 
 Try `./cj.sh lives/transfer.json forget 4`. A new `follow binary` now fails. The original movement remains in history. Restore the evidence with `./cj.sh lives/transfer.json restore 4`. [Five integration tests](tests/test_composition.py) cover retraction, reassignment, replay and tampering.
 
+</details>
+
 ## How the prototype works
 
-1. [Terra and Soma](cj/terra.py) expose observations. The controller sees public sensor values and motor names. The simulator retains the hidden wiring.
-2. [Continuum](cj/continuum.py) orders events. [Life](cj/life.py) reconstructs the world, active evidence and decisions from that history. Replays recompute earlier decisions before accepting them.
-3. [The learner](cj/transform.py) searches for a small set of input columns that explains observed outcomes. Equally cheap explanations can veto a prediction. Held-out observations can reject a frozen rule.
-4. [CJ](cj/mind.py) uses this operation for motor effects, inverse movement, demonstrated words and numerical forecasts. He can compare two supplied search methods by their lookup costs and replan after each step.
-5. [Origin](docs/origin.md) executes the proposed [projection](cj/transform.ori) both natively and on [Fabric](docs/fabric.md). [The verifier](cj/fabric.py) checks agreement before publishing a learned result. Agreement checks execution, not the truth of a hypothesis.
+CJ sees public sensor values and motor names. The simulator keeps the wiring hidden. From active observations CJ fits separate tables for motor effects, inverse movement, demonstrated words and numerical forecasts. Each fit uses the same operation to select up to three supplied integer inputs. If equally good rules disagree or one lacks a matching observation, CJ withholds the prediction.
 
-Python currently coordinates learning, simulation and persistence. Origin's compiler is self-hosted. Fabric is a software virtual machine. The cabinet below imagines how CJ might inspect it inside Terra.
+People still design the inputs, search limits and scoring. CJ can compare two supplied ways of finding a movement by counting lookups. Inventing a better search method remains an open problem.
+
+Python coordinates learning, simulation and persistence. Origin’s self-hosted compiler builds the [table lookup](cj/transform.ori) for native execution and Fabric. [Comparing the results](cj/fabric.py) checks that both runtimes agree. The underlying idea still needs testing against new observations.
 
 ![A concept for inspecting the Fabric virtual machine in Terra](docs/vision/embodied/fabric.png)
 
-## Preserve what CJ already learned
+## What carries over from CJ Universe
 
 This repository continues [CJ Universe](https://github.com/Doughboyfressh/CJ-Universe). Its original history, older experiments and eight original [illustrations](docs/vision) remain available. The [last release](https://github.com/Doughboyfressh/CJ-Embodied/tree/archive/last-release), [pre-rebuild work](https://github.com/Doughboyfressh/CJ-Embodied/tree/archive/cj-v1) and [early discovery experiment](https://github.com/Doughboyfressh/CJ-Embodied/tree/archive/discovery/research/CJ-Discovery) are preserved separately.
 
-The new runtime can re-learn from supported active numeric observations. Earlier decision policies, special-purpose solvers and permissions stay in the archived versions. [The continuity checklist](docs/continuity.md) tracks what still needs to work here. General language, open-ended mathematical invention, autonomous biological redesign and recursive self-improvement remain research objectives.
+**Migration is partial.** CJ can [import](cj/experience.py) active numeric `teach` observations from supported journals after corrections and withdrawals. He learns from those measurements again. Keep the originals for past decisions, explanations and permissions. Earlier specialized solvers remain in the archives.
 
-**Next Phase 1 test** — Can CJ discover a missing variable from conflicting experiences, choose a measurement that separates rival explanations and reuse that discovery in an unfamiliar task? [Success criteria and controls](docs/goal.md#the-next-experiment)
+[Eight groups of earlier capabilities](docs/continuity.md#open-parity-checks) still need equivalent or stronger demonstrations through CJ’s shared learning process. These include nested procedures, hidden state, strategy revision and the discovery of hidden coordinates. Each claim needs independent tests, including what happens when supporting evidence disappears.
