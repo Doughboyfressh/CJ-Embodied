@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-VM = Path(__file__).resolve().parents[1] / "build/fabric"
+VM = Path(__file__).resolve().parents[2] / "build/fabric"
 INT, BOOL, TEXT, LIST = 1, 2, 3, 4
 (STOP, CONST, FALSE, TRUE, STRING, LOAD, STORE, DROP, CALL, HOST, RET, NEG, NOT,
  ADD, SUB, MUL, DIV, MOD, EQ, NE, LT, LE, GT, GE, IF, ELSE, END, LOOP, TEST,

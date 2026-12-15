@@ -13,7 +13,7 @@ written in C11.
 compiler, the learner with Soma and Continuum, and Terra. The build
 compiles the three images with Origin running on Fabric, compares them to
 native compiler output and verifies them again inside the new executable.
-Only a successful build enters the [cache](../cj/runtime.py).
+Only a successful build enters the [cache](../cj/host/runtime.py).
 
 ```sh
 cj="$(./cj.sh build)"
@@ -63,8 +63,8 @@ invoking the Python seed or a native C compiler again.
 
 ## Run Terra and the kernel
 
-[CJ’s kernel](../cj/kernel.ori) chooses a sample tick, computes gripper
-drive and checks the energy budget. [Terra](../cj/terra.ori) receives
+[CJ’s kernel](../cj/kernel) chooses a sample tick, computes gripper
+drive and checks the energy budget. [Terra](../cj/terra/world.ori) receives
 `scene bias x y tick drive` and returns one signal byte. Scene (0–4)
 and bias (0–5) stay private to Terra. Soma supplies the drive (0–13).
 

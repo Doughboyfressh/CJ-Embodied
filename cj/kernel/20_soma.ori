@@ -1,0 +1,28 @@
+// Soma charges for the trigger, elapsed time and one sensor sample.
+// The gripper travels one unit per tick. It must close the gap before
+// it can push against the load. Terra decides how the load responds.
+fn effort(idle: Int, tick: Int) -> Int {
+    return idle + tick + 2;
+}
+
+fn soma(gap: Int, idle: Int, tick: Int, remaining: Int) -> Int {
+    // Only a committed step requests the two motor bytes. A preview
+    // reports the same plan even when acting would be impossible.
+    let act: Bool = argc() == 1 && arg(0) == "act";
+    if tick == 0 {
+        if act { return fail("Contradictory evidence. No automatic action."); }
+        return print("0 0 0");
+    }
+    let drive: Int = 0;
+    if tick > gap { drive = tick - gap; }
+    let cost: Int = effort(idle, tick);
+    write(str(drive));
+    write(cat(" ", str(cost)));
+    if cost > remaining {
+        if act { return fail("Not enough energy for this trial"); }
+        return print(" 0");
+    }
+    print(" 1");
+    if act { write(cat(chr(tick),chr(drive))); }
+    return 0;
+}

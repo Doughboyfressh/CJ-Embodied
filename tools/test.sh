@@ -5,10 +5,10 @@ work=$(mktemp -d build/test.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
-python3 tests/suite.py
-python3 tests/fabric_images.py
-python3 tests/fabric_compiler.py
-python3 tests/arithmetic.py
+python3 tests/toolchain/suite.py
+python3 tests/toolchain/fabric_images.py
+python3 tests/toolchain/fabric_compiler.py
+python3 tests/toolchain/arithmetic.py
 for src in examples/*.ori; do
     # Also compare independently translated seed examples against the fixtures.
     python3 cj/origin/bootstrap/seed.py <"$src" >"$work/seed.c"

@@ -8,10 +8,11 @@ import sys
 from tempfile import TemporaryDirectory
 
 if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from cj.life import SCENES, Session, trial
-from cj.runtime import invoke, machine
+from cj.host.life import SCENES, Session, trial
+from cj.host.runtime import invoke, machine
+from cj.host.sources import read_source
 
 
 def _grip_copy(state):
@@ -106,7 +107,7 @@ def execute(args):
         return invoke([machine(), "verify"])
     if args.command == "run":
         source, *words = args.program
-        data = Path(source).read_bytes()
+        data = read_source(Path(source))
         # Origin permits any normal exit status from 0 to 255. Preserve
         # that status and binary stdout. The executable buffers traps.
         try:

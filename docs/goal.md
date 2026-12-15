@@ -26,12 +26,12 @@ The [architectural constitution](../README.md#architectural-constitution) puts t
 | --- | --- | --- |
 | [Origin](origin.md) | Express and compile computations | A self-hosted compiler running inside Fabric can regenerate the three embedded bytecode images. |
 | [Fabric](fabric.md) | Verify and execute programs | Each trial gets a common instruction budget. Each stage has a private input stream and fresh guest memory. |
-| [Learning kernel](../cj/kernel.ori) | Sense, remember, reason, learn and act through one continuous life | Reconstruct Soma and Continuum, test timing rules, plan within budget, drive the gripper and learn from the result. |
-| [Terra](../cj/terra.ori) | Simulate physical consequences | The action encounters hidden load conditions or lamp dynamics after the learner commits to a plan. |
+| [Learning kernel](../cj/kernel) | Sense, remember, reason, learn and act through one continuous life | Reconstruct Soma and Continuum, test timing rules, plan within budget, drive the gripper and learn from the result. |
+| [Terra](../cj/terra/world.ori) | Simulate physical consequences | The action encounters hidden load conditions or lamp dynamics after the learner commits to a plan. |
 
 **Soma** and **Continuum** are parts of CJ. The same Origin program reconstructs the energy he has spent and the readings he can still rely on. When he withdraws a reading, it can change the timing and travel of his next grip. When energy is low, he can choose an earlier measurement that still distinguishes competing rules. Terra receives the resulting action. It cannot select CJ’s memories or set his remaining energy.
 
-The host keeps the [journal](../cj/journal.py) and [replays](../cj/life.py) decisions and consequences for verification. Only public events reach the learning kernel. His present body has one gripper, one binary observation per trial and a finite energy reserve. Each trial resets the external apparatus. Persistent objects, fatigue and biological adaptation remain future work.
+The host keeps the [journal](../cj/host/journal.py) and [replays](../cj/host/life.py) decisions and consequences for verification. Only public events reach the learning kernel. His present body has one gripper, one binary observation per trial and a finite energy reserve. Each trial resets the external apparatus. Persistent objects, fatigue and biological adaptation remain future work.
 
 Three names describe capabilities within CJ. **Axiom** concerns what evidence supports a claim. Current checks cover rule consistency, execution agreement and replay. The earlier Origin policy is archived and matching it remains an open task. **Horizon** concerns imagined consequences. Today CJ can preview a step without changing his history. **Genesis** concerns improving how CJ discovers things. The search policy in the new kernel is still supplied by the programmer.
 
@@ -73,4 +73,4 @@ CJ’s body could develop richer perception, muscles, fatigue, thermal regulatio
 
 CJ might eventually propose concepts, mathematical languages, scientific experiments and changes to Origin or Fabric. Sandbox such proposals, account for physical computing limits and compare against the last working system. Preserve the original world and the distinction between lived experience and alternative worlds. No claim of open-ended self-improvement or superintelligence follows from today's tests.
 
-[Original visual studies](vision) · [Updated visual studies](vision/embodied) · [Current demonstration](../README.md#run-cj)
+[Concept art](vision) · [Early studies](vision/early) · [Current studies](vision/embodied) · [Current demonstration](../README.md#run-cj)

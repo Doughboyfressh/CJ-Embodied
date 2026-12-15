@@ -29,8 +29,8 @@ Both forward calls and recursion are legal.
 ## Programs in this repository
 
 Try the [greeting and sensor clock examples](../examples/README.md) to see
-arguments and recursion. [CJ’s kernel](../cj/kernel.ori) runs Soma, Continuum
-and the learner. [Terra](../cj/terra.ori) computes the world’s response.
+arguments and recursion. [CJ’s kernel](../cj/kernel) runs Soma, Continuum
+and the learner. [Terra](../cj/terra/world.ori) computes the world’s response.
 They run as separate images in [one CJ executable](../cj/machine.c), each
 reading its own binary request with `read()`. The [compiler](../cj/origin/compiler)
 runs there too. `./cj.sh verify` uses that compiler to reproduce all three
@@ -42,9 +42,15 @@ Check their types from the project root, then [run them on Fabric and
 natively](fabric.md#run-terra-and-the-kernel).
 
 ```sh
-./origin.sh check cj/terra.ori
-./origin.sh check cj/kernel.ori
+./origin.sh check cj/terra/world.ori
+./origin.sh check cj/kernel
 ```
+
+The [kernel folder](../cj/kernel) contains four source files. The driver
+and CJ use the [same assembly order](../cj/host/sources.py) and compile
+them into one Origin program. Run the checks on the whole directory.
+The former paths `cj/kernel.ori` and `cj/terra.ori` still work as driver
+arguments.
 
 ## Source and tokens
 

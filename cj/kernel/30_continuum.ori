@@ -1,0 +1,85 @@
+// Trial numbers are positions in the complete history, including edits.
+// 1 = available, -1 = withdrawn, 0 = correction or the reserved index 0.
+fn references(flags: List, wanted: Int) -> Int {
+    let seq: Int = 1;
+    let first: Bool = true;
+    while seq < size(flags) {
+        if get(flags, seq) == wanted {
+            if !first { write(" "); }
+            write(str(seq));
+            first = false;
+        }
+        seq = seq + 1;
+    }
+    return print("");
+}
+
+// Replay in order. A correction changes support, never the energy spent
+// taking the original measurement. No balances or flags arrive from outside.
+fn continuum(data: Text, flags: List) -> Int {
+    let capacity: Int = 512;
+    let spent: Int = 0;
+    let trials: Int = 0;
+    let cost: Int = 0;
+    let value: Int = 0;
+    let i: Int = 4;
+    push(flags, 0);
+    while i < len(data) {
+        let tag: Int = at(data, i);
+        if tag == 0 || tag == 255 {
+            // Forget/restore, then the earlier event number in little endian.
+            let ref: Int = at(data,i+1) + 256*at(data,i+2) +
+                           65536*at(data,i+3) + 16777216*at(data,i+4);
+            if ref >= size(flags) || get(flags,ref) == 0 {
+                return fail("Continuum: expected a prior trial");
+            }
+            if tag == 0 {
+                if get(flags,ref) != 1 { return fail("Continuum: already withdrawn"); }
+                set(flags,ref,-1);
+                value = 0;
+            } else {
+                if get(flags,ref) != -1 { return fail("Continuum: already active"); }
+                set(flags,ref,1);
+                value = 1;
+            }
+            cost = 0;
+            push(flags,0);
+        } else {
+            if !valid(data,i) || at(data,i+3) == 0 || at(data,i+4) > 1 {
+                return fail("Invalid kernel observation");
+            }
+            cost = effort(at(data,i+2), at(data,i+3));
+            spent = spent + cost;
+            if spent > capacity { return fail("Soma: energy exhausted"); }
+            trials = trials + 1;
+            value = at(data,i+4);
+            push(flags,1);
+        }
+        i = i + 5;
+    }
+    // Summary followed by the last event's cost and reading or edit result.
+    write(str(size(flags)-1));
+    write(cat(" ",str(trials)));
+    write(cat(" ",str(spent)));
+    write(cat(" ",str(capacity-spent)));
+    write(cat(" ",str(cost)));
+    print(cat(" ",str(value)));
+    references(flags,-1);
+    references(flags,1);
+    return capacity-spent;
+}
+
+// Only active trials constrain the search. At least three units are
+// spent per trial, so the compact search input has at most 170 rows.
+fn evidence(data: Text, flags: List) -> Text {
+    let samples: Text = slice(data,0,4);
+    let seq: Int = 1;
+    while seq < size(flags) {
+        if get(flags,seq) == 1 {
+            let i: Int = 4 + 5*(seq-1);
+            samples = cat(samples, slice(data,i,i+5));
+        }
+        seq = seq + 1;
+    }
+    return samples;
+}

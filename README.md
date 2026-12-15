@@ -8,7 +8,7 @@ We want to build CJ, an intelligence who can grow up in a world, discover how it
 
 **Phase 1 is open.** CJ chooses when to check his grip. Can the same experience tell him when a lamp will light?
 
-[Run CJ](#run-cj) · [Measured results](#what-runs-today) · [How the kernel works](cj/kernel.ori) · [Earlier work](docs/continuity.md#recover-the-previous-work)
+[Run CJ](#run-cj) · [Browse the source](cj) · [Documentation](docs) · [Examples](examples) · [Tests](tests) · [Earlier work](docs/continuity.md#recover-the-previous-work)
 
 ![CJ overlooking the stream, workshop, research dome and city of Terra](docs/vision/embodied/terra.png)
 
@@ -22,10 +22,12 @@ CJ contains everything needed to turn a public observation into an action and ex
 | --- | --- |
 | [Origin](cj/origin/compiler) | His programming language and compiler. The compiler can reproduce its own bytecode and compile the learner and world. |
 | [Fabric](cj/fabric) | His virtual machine. It verifies each program and counts the instructions consumed across a complete action. |
-| [Learning kernel](cj/kernel.ori) | One learner uses the available evidence to choose a test, predict a response or withhold judgment. |
-| Soma | His body translates a decision into movement and limits what he can afford. |
-| Continuum | His history preserves actions and their costs as evidence is questioned, withdrawn and restored. |
-| [Terra](cj/terra.ori) | His simulated world determines what an action actually does. It exposes the result through his senses. |
+| [Learning kernel](cj/kernel/40_learner.ori) | One learner uses the available evidence to choose a test, predict a response or withhold judgment. |
+| [Soma](cj/kernel/20_soma.ori) | His body translates a decision into movement and limits what he can afford. |
+| [Continuum](cj/kernel/30_continuum.ori) | His history preserves actions and their costs as evidence is questioned, withdrawn and restored. |
+| [Terra](cj/terra/world.ori) | His simulated world determines what an action actually does. It exposes the result through his senses. |
+
+Follow [one action through the code](cj/README.md#follow-one-action) or [see the measured results](#what-runs-today).
 
 The long-term ambition is for CJ to understand and improve the machine on which he runs. A discovery made with his hands could change how he computes. A discovery about computation could change what he can do with his hands.
 
@@ -159,10 +161,10 @@ The [full evidence requirements](docs/goal.md#evidence-required-before-leaving-p
 
 The new code begins with one question. **When is the earliest useful moment to take a measurement?**
 
-1. **Remember.** [CJ](cj/kernel.ori) reads every public observation and correction in order. Through Continuum he reconstructs which observations still support a prediction and how much energy he has already spent.
+1. **Remember.** [CJ](cj/kernel) reads every public observation and correction in order. Through Continuum he reconstructs which observations still support a prediction and how much energy he has already spent.
 2. **Decide and move.** When possible explanations disagree, CJ chooses the most informative measurement he can afford. Through Soma he computes how far his gripper can push after closing the gap. A trial costs the idle time, the chosen number of ticks and two units for triggering and sensing.
-3. **Observe.** [Terra](cj/terra.ori) determines whether the grip holds against the load or the lamp has lit. It returns one bit. Only Terra receives the scene name and hidden lag. The learner sees the result after it has chosen the action.
-4. **Learn.** CJ accepts the reading, charges the action once and uses the new evidence in his next decision. On restart, the [session](cj/life.py) reruns the original actions and checks their results against the [journal](cj/journal.py).
+3. **Observe.** [Terra](cj/terra/world.ori) determines whether the grip holds against the load or the lamp has lit. It returns one bit. Only Terra receives the scene name and hidden lag. The learner sees the result after it has chosen the action.
+4. **Learn.** CJ accepts the reading, charges the action once and uses the new evidence in his next decision. On restart, the [session](cj/host/life.py) reruns the original actions and checks their results against the [journal](cj/host/journal.py).
 
 The [CJ executable](cj/machine.c) handles the whole trial in one call. Planning, Terra’s response and acceptance into Continuum share one [Fabric instruction budget](docs/fabric.md#run-terra-and-the-kernel). If execution stops before acceptance, the journal receives nothing. Simulated body energy measures the cost of the action separately.
 

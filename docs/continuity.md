@@ -4,10 +4,14 @@ The [archived README][archive] records the last version of CJ before the embodie
 
 ## What carries forward
 
-- [CJ](../cj/machine.c) contains [Origin](../cj/origin/compiler), [Fabric](../cj/fabric), [the learner with Soma and Continuum](../cj/kernel.ori) and [Terra](../cj/terra.ori). Each trial uses one invocation with distinct inputs for the learner and world. The same executable includes independent native translations for comparison.
-- The [journal](../cj/journal.py) stores trials and changes to evidence. On restart the [session](../cj/life.py) asks CJ to reproduce each result before accepting the next event. [Storage tests](../tests/test_journal.py) and [life tests](../tests/test_life.py) cover recovery, retries, conflicts, withdrawal and replay.
+- [CJ](../cj/machine.c) contains [Origin](../cj/origin/compiler), [Fabric](../cj/fabric), [the learner with Soma and Continuum](../cj/kernel) and [Terra](../cj/terra/world.ori). Each trial uses one invocation with distinct inputs for the learner and world. The same executable includes independent native translations for comparison.
+- The [journal](../cj/host/journal.py) stores trials and changes to evidence. On restart the [session](../cj/host/life.py) asks CJ to reproduce each result before accepting the next event. [Storage tests](../tests/test_journal.py) and [life tests](../tests/test_life.py) cover recovery, retries, conflicts, withdrawal and replay.
 - The [timing comparison](../tests/transfer.py) tests a rule from one physical process on another with aligned public inputs. It also measures incorrect transfer. The [results](../README.md#what-the-comparison-showed) leave general transfer and autonomous representation discovery open.
 - The previous tabletop task, motor wiring, demonstrated words, synthetic sequences and legacy importer are preserved together on `archive/tabletop`. Their behavior still needs independent demonstrations through the new kernel. Keep tabletop journals on the matching archive branch.
+
+## Source layout
+
+The [source guide](../cj) follows a trial from the host to the learner, body, world and journal. [Soma](../cj/kernel/20_soma.ori) and [Continuum](../cj/kernel/30_continuum.ori) share one [kernel](../cj/kernel). Reassembling the files reproduced the complete kernel source from `a3dab4e` byte for byte. The rebuilt executable also matched on the same host. [Source tests](../tests/test_sources.py) compare both compilation paths and check earlier imports.
 
 ## Checks for the integrated executable
 

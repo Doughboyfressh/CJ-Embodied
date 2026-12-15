@@ -23,6 +23,7 @@ Origin 0.1
   ./origin.sh exec-fabric IMAGE [ARG...]  Run an existing FAB1 image on Fabric
   ./origin.sh test                        Rebuild and run the tests
 
+Use cj/kernel as FILE to compile all parts of the learning kernel.
 Tools build automatically on first use or after source changes.
 Set CC to one C11 compiler executable. Use FABRIC_FUEL to limit guest steps
 and FABRIC_STATS=1 to report counts. Example: ./origin.sh run-fabric examples/hello.ori
@@ -71,12 +72,28 @@ esac
 
 source_file=$2
 shift 2
-[ -f "$source_file" ] && [ -r "$source_file" ] || die "cannot read $source_file"
+# Keep the earlier single-file command lines working after the source move.
+kernel_dir=
+if [ "$command" != exec-fabric ]; then
+    if [ ! -e "$source_file" ] && [ "$(dirname -- "$source_file")" -ef "$root/cj" ]; then
+        case ${source_file##*/} in
+            kernel.ori) source_file="$root/cj/kernel" ;;
+            terra.ori) source_file="$root/cj/terra/world.ori" ;;
+        esac
+    fi
+    if [ "$source_file" -ef "$root/cj/kernel" ]; then kernel_dir=$source_file; fi
+fi
+[ -n "$kernel_dir" ] || { [ -f "$source_file" ] && [ -r "$source_file" ]; } || die "cannot read $source_file"
 workspace=${TMPDIR:-/tmp}
 if [ "$command" = compile ]; then
     [ -n "$1" ] || die "missing output filename"
     case "$1" in /*) output=$1 ;; *) output=$PWD/$1 ;; esac
     [ ! "$source_file" -ef "$output" ] || die "input and output are the same file"
+    if [ -n "$kernel_dir" ]; then
+        for part in "$kernel_dir"/*.ori; do
+            [ ! "$part" -ef "$output" ] || die "cannot overwrite a kernel source"
+        done
+    fi
     [ ! -e "$output" ] || [ -f "$output" ] || die "invalid output file: $output"
     # Build beside the destination so a successful rename publishes the whole file.
     workspace=${output%/*}
@@ -94,7 +111,7 @@ case "$command" in
     *) compiler_ready || bootstrap >/dev/null ;;
 esac
 
-if [ "$command" = check ]; then
+if [ "$command" = check ] && [ -z "$kernel_dir" ]; then
     exec "$compiler" < "$source_file" >/dev/null
 fi
 
@@ -105,7 +122,12 @@ trap 'rm -rf -- "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
+if [ -n "$kernel_dir" ]; then
+    source_file="$tmp/kernel.ori"
+    python3 -I "$root/cj/host/sources.py" "$kernel_dir" > "$source_file"
+fi
 case "$command" in
+    check) "$compiler" < "$source_file" >/dev/null; exit 0 ;;
     emit-fabric|run-fabric)
         "$compiler" --fabric < "$source_file" > "$tmp/program.fab"
         if [ "$command" = emit-fabric ]; then

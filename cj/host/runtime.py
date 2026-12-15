@@ -8,7 +8,9 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-_ROOT = Path(__file__).resolve().parents[1]
+from .sources import kernel_source
+
+_ROOT = Path(__file__).resolve().parents[2]
 _SOURCE = _ROOT / "cj"
 _CACHE = _ROOT / "build" / "cj"
 _TIMEOUT = 15
@@ -119,8 +121,11 @@ def machine():
     with (_CACHE / "compile.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         tools, cc = _toolchain()
-        sources = {file: (_SOURCE / file).read_bytes()
-                   for file in ("machine.c", "kernel.ori", "terra.ori")}
+        sources = {
+            "machine.c": (_SOURCE / "machine.c").read_bytes(),
+            "kernel.ori": kernel_source(_SOURCE / "kernel"),
+            "terra.ori": (_SOURCE / "terra" / "world.ori").read_bytes(),
+        }
         key = hashlib.sha256(Path(__file__).read_bytes())
         for data in sources.values():
             key.update(hashlib.sha256(data).digest())

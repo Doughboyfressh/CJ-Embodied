@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-BUILD = Path(__file__).resolve().parents[1] / "build"
+BUILD = Path(__file__).resolve().parents[2] / "build"
 NATIVE = [BUILD / "originc", "--fabric"]
 GUEST = [BUILD / "fabric", BUILD / "originc.fab", "--fabric"]
 SIMPLE = b"fn main() -> Int { return 0; }"

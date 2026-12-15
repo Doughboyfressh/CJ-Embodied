@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 MIN, MAX = -(2**63), 2**63 - 1
 SMALL = range(-12, 13)
 VALUES = [*SMALL, MIN, MIN + 1, -(2**53 + 1), 2**53 + 1, MAX - 1, MAX]

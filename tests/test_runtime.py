@@ -12,6 +12,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from cj import runtime
+from cj.host.sources import KERNEL_FILES
 
 
 class RuntimeTests(unittest.TestCase):
@@ -26,11 +27,20 @@ class RuntimeTests(unittest.TestCase):
         cls.addClassCleanup(paths.stop)
 
     def setUp(self):
-        for name in ("kernel.ori", "terra.ori", "machine.c"):
-            (self.source / name).write_bytes((self.original / name).read_bytes())
+        kernel = ["kernel/" + part for part in KERNEL_FILES]
+        for name in (*kernel, "terra/world.ori", "machine.c"):
+            dest = self.source / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes((self.original / name).read_bytes())
 
     def write(self, name, body):
-        path = self.source / (name + ".ori")
+        if name == "kernel":
+            # Replace the entire test kernel with a tiny standalone guest.
+            for part in (self.source / "kernel").glob("*.ori"):
+                part.write_bytes(b"")
+            path = self.source / "kernel/40_learner.ori"
+        else:
+            path = self.source / "terra/world.ori"
         path.write_text("fn main() -> Int { " + body + " return 0; }")
         return path
 

@@ -1,0 +1,12 @@
+// CJ's body (Soma), lived history (Continuum) and timing learner.
+// The header is x, y, idle, tick. Tick 0 chooses a measurement, 255
+// requests a probe. Four zero bytes ask only to reconstruct the life.
+// Each subsequent five-byte event is a public observation or correction.
+// Private world settings and proposed answers never enter this program.
+
+fn valid(data: Text, i: Int) -> Bool {
+    return at(data, i) >= 1 && at(data, i) <= 4 &&
+           at(data, i+1) >= 1 && at(data, i+1) <= 4 &&
+           at(data, i+2) <= 4 && (at(data, i+3) <= 14 ||
+                                  (i == 0 && at(data, i+3) == 255));
+}
