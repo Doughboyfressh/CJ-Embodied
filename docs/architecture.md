@@ -262,6 +262,26 @@ question tree for each predicted state. [The wire tests](../tests/representation
 include a fitted alternative that would do better on validation. Rejecting
 that substitution keeps the validation data out of the design step.
 
+### Changing the number of inputs
+
+When no two-input operation qualifies at fit time, [Axiom can infer a
+larger set of inputs](boundary.md). It projects each grouping onto the
+last six solutions. Two histories with opposite results rule out every
+set of inputs on which they agree. Only minimum separating sets for
+that grouping reach the polynomial learner.
+
+Origin combines equations over the two-element field, tracking the
+source rows of each equation. Dependencies between distinct rows supply
+checks on the results. The host independently reduces columns, enumerates
+the minimal checks and verifies the witnesses and search costs. The
+[tests](../tests/boundary_trials.py) also try every coefficient assignment
+and check which answers remain forced when an entire input is hidden.
+
+Both kinds of representation use the same comparison windows, optimizer
+and retirement path. No rule gets to try a larger model after seeing the
+answers in the comparison windows. A later scheduled review may shrink
+the rule as well as expand it. The journal format stays unchanged.
+
 ### Revising a decision
 
 A new observation can force a longer program or a different search

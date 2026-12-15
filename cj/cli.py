@@ -14,7 +14,7 @@ from cj import engine, store
 
 
 QUESTION = "Will the cube float?"
-REVIEW_INTENTS = ("evaluation", "revision", "evolution", "utility", "representation")
+REVIEW_INTENTS = ("evaluation", "revision", "evolution", "utility", "representation", "boundary")
 SEARCH_INTENTS = ("search", *REVIEW_INTENTS)
 HELP = """Start with ./cj.sh PATH init. Give each later change a unique --op KEY.
 
@@ -36,6 +36,7 @@ Read a profile
   ask "How did you improve the search for PROFILE:N?" --reply
   ask "How did you invent the search for PROFILE:N?" --reply
   ask "How did you represent experience for PROFILE:N?" --reply
+  ask "How did you change your learning limits for PROFILE:N?" --reply
   ask "What would change without PROFILE:M for PROFILE:N?" --reply
   ask "Why did you predict 2401 for z of 3?" --reply
   ask "What would change without scale of 1 for z of 3?" --reply
@@ -104,6 +105,7 @@ def parse(argv):
         search = re.fullmatch(r"How would you search for (\S+)\?", text)
         review = re.fullmatch(r"How did you (evaluate|revise|improve|invent) the search for (\S+)\?", text)
         representation = re.fullmatch(r"How did you represent experience for (\S+)\?", text)
+        boundary = re.fullmatch(r"How did you change your learning limits for (\S+)\?", text)
         without = re.fullmatch(r"What would change without (\S+) for (\S+)\?", text)
         named_why = re.fullmatch(r"Why did you predict (-?[0-9]+) for ([a-z]{1,8}) of ([0-9]+)\?", text)
         named_without = re.fullmatch(r"What would change without ([a-z]{1,8}) of ([0-9]+) "
@@ -133,6 +135,9 @@ def parse(argv):
         elif representation:
             req.intent = "representation"
             req.args = [representation[1]]
+        elif boundary:
+            req.intent = "boundary"
+            req.args = [boundary[1]]
         elif without:
             req.intent = "without"
             req.action = "probe"
@@ -736,7 +741,7 @@ def utility_note(strategy, view, *, detailed=False):
     program = report["program"]
     status = report["status"]
     weights = ", ".join(map(str, report["weights"]))
-    replaced = strategy.get("representation", {}).get("status") == "active"
+    replaced = any(strategy.get(key, {}).get("status") == "active" for key in ("representation", "boundary"))
     current = (f"Before grouping alternatives, the planner proposed weights of {weights}."
                if replaced else f"Current weights in alternative order are {weights}.")
     if program is None:
@@ -825,13 +830,15 @@ def representation_note(strategy, view, *, detailed=False):
             intro += f' This search has {len(strategy["evaluation"]["episodes"])}.'
         return intro
 
-    weights = ", ".join(map(str, report["weights"]))
-    current = f"Current weights in alternative order are {weights}."
     program = report["program"]
     if program is None:
+        if strategy.get("boundary", {}).get("program"):
+            return "No two-input representation qualified. " + boundary_note(strategy, view, detailed=detailed)
+        weights = ", ".join(map(str, report["weights"]))
         return ("No representation qualified. CJ needs a search with more than one question, "
-                "examples of every alternative and a consistent way to combine two earlier states. "
-                + current)
+                "examples of every alternative and a rule that fits the evidence. A wider rule also needs "
+                "an independent check across distinct inputs. "
+                f"Current weights in alternative order are {weights}.")
 
     status = report["status"]
     classes = program["classes"]
@@ -857,10 +864,84 @@ def representation_note(strategy, view, *, detailed=False):
             lesson = episodes[-lag]["lesson"]
             lines.append(f'At lag {lag}, lesson {view.events[lesson - 1]["id"]} supplies {role} {state}.')
     source = "inferred" if program["counts"][left][right] == 0 else "observed"
+    prediction = f"At lags {a} and {b}, the {source} entry ({left}, {right})"
+    return state_proposal(lines, prediction, report, view, detailed)
+
+
+def boundary_note(strategy, view, *, detailed=False):
+    report = strategy.get("boundary")
+    if report is None:
+        intro = "Testing whether to widen the rule requires at least 28 eligible lessons."
+        if "evaluation" in strategy:
+            intro += f' This search has {len(strategy["evaluation"]["episodes"])}.'
+        return intro
+    program = report["program"]
+    if program is None:
+        if strategy["representation"]["program"]:
+            return ("The two-input representation already fits the design cases. "
+                    "CJ keeps the two-input limit for this review. "
+                    + representation_note(strategy, view, detailed=detailed))
+        weights = ", ".join(map(str, report["weights"]))
+        return ("No wider rule qualified. CJ requires evidence that two inputs are insufficient, "
+                "a unique rule and a way to check its predictions across different inputs. "
+                f"Current weights in alternative order are {weights}.")
+
+    lags = program["lags"]
+    letters = "ABCDEF"[:len(lags)]
+
+    # The first lag occupies the least significant bit in every mask.
+    def term(mask):
+        return "*".join(name for i, name in enumerate(letters) if mask & (1 << i)) or "1"
+
+    formula = " XOR ".join(map(term, program["terms"]))
+    lines = [f'The wider rule is {report["status"]}. In alternative order, the states are {program["classes"]}.',
+             f'For this grouping, the 12 training cases require at least {len(lags)} inputs from the last '
+             f'six eligible lessons. CJ chose lags {joined(list(map(str, lags)))}.',
+             f"Next state = {formula}. The letters give the states at those lags in order."]
+    if detailed:
+        product = " A product is 1 when every factor is 1." if program["degree"] > 1 else ""
+        lines.append(f'This polynomial has degree {program["degree"]}.{product} '
+                     "XOR gives 1 when an odd number of terms are 1. A lag counts eligible lessons back.")
+        episodes = strategy["evaluation"]["episodes"]
+        for letter, lag, bit, pair in zip(letters, lags, report["operands"], program["witnesses"]):
+            lesson = episodes[-lag]["lesson"]
+            first, second = (view.events[n - 1]["id"] for n in pair)
+            lines.append(f'- {letter}={bit} from lesson {view.events[lesson - 1]["id"]}. '
+                         f"Without lag {lag}, lessons {first} and {second} have identical remaining "
+                         "inputs but different next states.")
+        distinct = sum(count > 0 for count in program["counts"])
+        lines.append(f'Self-checks recover {program["recoverable"]} of {distinct} distinct contexts. '
+                     "CJ removes all copies of one input at a time and checks whether the others "
+                     "determine its output. The groups, lags and degree stay fixed.")
+        example = joined([format(x, f"0{len(lags)}b")[::-1] for x in program["checks"][0]])
+        lines.append(f"For example, the outputs for {letters} inputs {example} must XOR to 0. "
+                     "If one output is missing, it equals the XOR of the others.")
+        if "extrapolation" in report:
+            limit = report["extrapolation"]
+            refs = joined([view.events[n - 1]["id"] for n in limit["lessons"]])
+            rival = " XOR ".join(map(term, limit["terms"]))
+            lines.append(f'This input is new. Keeping the same groups and lags, every rule up to degree '
+                         f'{limit["degree"] - 1} that fits the observed cases gives the same answer here. '
+                         f'It equals the XOR of the output states from lessons {refs}.')
+            lines.append(f'At degree {limit["degree"]}, the rule {rival} agrees on every observed case '
+                         f'and predicts {1 - report["predicted"]} here. This alternative only explains '
+                         'the limit of the prediction. It cannot change the search.')
+    context = sum(bit << i for i, bit in enumerate(report["operands"]))
+    source = "observed" if program["counts"][context] else "inferred"
+    prediction = f'The {source} context {letters}={"".join(map(str, report["operands"]))}'
+    return state_proposal(lines, prediction, report, view, detailed)
+
+
+def state_proposal(lines, prediction, report, view, detailed):
+    """Both learned state models share the same checks and deployment policy."""
+    status = report["status"]
+    classes = report["program"]["classes"]
+    weights = ", ".join(map(str, report["weights"]))
+    current = f"Current weights in alternative order are {weights}."
     members = joined(list(map(str, report["members"])))
     kind = "alternative" if len(report["members"]) == 1 else "alternatives"
-    lines.append(f'At lags {a} and {b}, the {source} entry ({left}, {right}) predicts state '
-                 f'{report["predicted"]}. The proposal gives weight {len(classes) + 1} to '
+    lines.append(f'{prediction} predicts state {report["predicted"]}. '
+                 f'The proposal gives weight {len(classes) + 1} to '
                  f'{kind} {members} and 1 to all others.')
     if detailed:
         lines.append("In each replay, the proposal must predict every state correctly and use fewer "
@@ -939,7 +1020,9 @@ def search_note(strategy, view=None, *, intent="search"):
             kind = ("rule", "test", "combination of tests")[len(operators[i - 1]["tests"])]
             matches.append(f"Alternative {i} uses the same {kind} as {joined(names)}.")
     notes = []
-    if intent == "representation":
+    if intent == "boundary":
+        notes.append(boundary_note(strategy, view, detailed=True))
+    elif intent == "representation":
         notes.append(representation_note(strategy, view, detailed=True))
     elif intent == "evolution" and "evolution" in strategy:
         notes.append(evolution_note(strategy, view, standalone=True))
@@ -950,10 +1033,12 @@ def search_note(strategy, view=None, *, intent="search"):
             notes.append(revision_note(strategy, view))
         if "evolution" in strategy or intent == "evolution":
             notes.append(evolution_note(strategy, view))
-    if intent != "representation" and ("utility" in strategy or intent == "utility"):
+    if intent not in ("representation", "boundary") and ("utility" in strategy or intent == "utility"):
         notes.append(utility_note(strategy, view, detailed=intent == "utility"))
         if strategy.get("representation", {}).get("program"):
             notes.append(representation_note(strategy, view))
+        elif strategy.get("boundary", {}).get("program"):
+            notes.append(boundary_note(strategy, view))
     if intent == "search":
         lines.extend(notes)
     else:
@@ -1114,6 +1199,14 @@ def read_view(action, view, intent=None):
                 review[key] = [dict(row, lesson=events[row["lesson"] - 1]["id"]) for row in review[key]]
             if review.get("retired") is not None:
                 review["retired"] = events[review["retired"] - 1]["id"]
+            if section == "boundary" and review["program"]:
+                program = review["program"]
+                review["program"] = dict(program, witnesses=[
+                    [events[n - 1]["id"] for n in pair] for pair in program["witnesses"]])
+                if "extrapolation" in review:
+                    limit = review["extrapolation"]
+                    review["extrapolation"] = dict(limit, lessons=[
+                        events[n - 1]["id"] for n in limit["lessons"]])
             result["strategy"][section] = review
     if action in ("explain", "ask"):
         result.update(explain(events, event, audit["changes"]))

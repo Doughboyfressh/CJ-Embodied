@@ -1002,6 +1002,175 @@ def _fit_representation(history: list, n: int) -> Optional[dict]:
     return program
 
 
+def _add_feature(basis: dict, column: int, coefficients: int) -> int:
+    """Insert a column, retaining the terms that generate it. Return its new pivot or zero."""
+    for pivot, (prior, code) in basis.items():
+        if column & pivot:
+            column ^= prior
+            coefficients ^= code
+    if not column:
+        return 0
+    bit = column & -column
+    for pivot, (prior, code) in basis.items():
+        if prior & bit:
+            basis[pivot] = prior ^ column, code ^ coefficients
+    basis[bit] = column, coefficients
+    return bit
+
+
+def _fit_polynomial(points: dict, terms: list) -> Optional[tuple]:
+    """Reduce monomial columns on distinct contexts, keeping their coefficient masks."""
+    basis = {}
+    for i, term in enumerate(terms):
+        column = sum(1 << j for j, x in enumerate(points) if x & term == term)
+        if not _add_feature(basis, column, 1 << i):
+            return None  # More than one possible coefficient vector.
+
+    residual = sum(y << j for j, y in enumerate(points.values()))
+    solution = 0
+    for pivot, (column, code) in basis.items():
+        if residual & pivot:
+            residual ^= column
+            solution ^= code
+    if residual:
+        return None
+
+    # Each nonpivot output must equal the parity of its contributing
+    # pivot outputs. These independent relations span all parity checks.
+    relations = []
+    for i in range(len(points)):
+        bit = 1 << i
+        if bit not in basis:
+            relations.append(bit | sum(p for p, (col, _) in basis.items() if col & bit))
+    return [term for i, term in enumerate(terms) if solution & (1 << i)], relations
+
+
+def _extrapolation(program: dict, trace: list, lessons: list, start: int) -> Optional[dict]:
+    """After deployment, find the first degree where the current forecast can flip.
+
+    Hold the grouping, delays and observed inputs fixed. Add today's context
+    last. Until its row is a pivot, its output is the XOR of earlier pivot
+    outputs. When it becomes a pivot, the new column is zero everywhere
+    except today. Adding it to the learned equation gives a concrete rival.
+    """
+    lags = program["lags"]
+
+    def context(t):
+        return sum(trace[t - lag] << i for i, lag in enumerate(lags))
+
+    evidence = {}
+    for t in range(start, len(trace)):
+        evidence.setdefault(context(t), lessons[t])
+    target = context(len(trace))
+    if target in evidence:
+        return None
+    points = [*evidence, target]
+    last = 1 << len(evidence)
+    basis, proof = {}, []
+    terms = range(1 << len(lags))
+    for degree in range(len(lags) + 1):
+        for term in terms:
+            if bin(term).count("1") != degree:
+                continue
+            column = sum(1 << i for i, x in enumerate(points) if x & term == term)
+            if _add_feature(basis, column, 1 << term) == last:
+                delta = {t for t in terms if basis[last][1] & (1 << t)}
+                rival = sorted(delta.symmetric_difference(program["terms"]))
+                return dict(lessons=proof, degree=degree, terms=rival)
+        proof = [lesson for i, lesson in enumerate(evidence.values())
+                 if 1 << i in basis and basis[1 << i][0] & last]
+    raise ValueError("Distinct contexts must separate under the full polynomial basis")
+
+
+def _boundary_checks(points: dict, relations: list) -> list:
+    """Enumerate just the inclusion-minimal dependencies of the winning fit."""
+    span = [0]
+    for relation in relations:
+        span += [mask ^ relation for mask in span]
+    checks = []
+    for mask in span[1:]:
+        if not any(other != mask and mask & other == other for other in span[1:]):
+            checks.append(sorted(x for i, x in enumerate(points) if mask & (1 << i)))
+    return sorted(checks)
+
+
+def _separating_lags(trace: list) -> list:
+    """Select the smallest separating subsets before testing coverage or fit."""
+    past = [sum(trace[t - lag] << (lag - 1) for lag in range(1, 7))
+            for t in range(6, 18)]
+    conflicts = {past[i] ^ past[j] for i, j in combinations(range(12), 2)
+                 if trace[i + 6] != trace[j + 6]}
+    if 0 in conflicts:
+        return []
+    for arity in range(1, 7):
+        choices = []
+        for lags in combinations(range(1, 7), arity):
+            mask = sum(1 << (lag - 1) for lag in lags)
+            # Every opposite-outcome pair must differ at some chosen lag.
+            if all(diff & mask for diff in conflicts):
+                if arity <= 2:
+                    return []  # This code needs no additional inputs.
+                choices.append((mask, lags))
+        if choices:
+            return choices
+    return []
+
+
+def _fit_boundary(history: list, n: int, lessons: list) -> Optional[dict]:
+    """Find the least memory needed to separate contradictory fit outcomes."""
+    if len(set(history)) != n:
+        return None
+    best = winner = None
+    for tail in product(range(2), repeat=n - 1):
+        classes = (0, *tail)
+        trace = [classes[i - 1] for i in history]
+        outputs = trace[6:]
+        if min(outputs.count(0), outputs.count(1)) < 2:
+            continue
+        for mask, lags in _separating_lags(trace):
+            arity = len(lags)
+            if best and arity > best[0]:
+                break
+            if len(set(history[6 - lags[-1]:])) != n:
+                continue
+            contexts = [sum(trace[t - lag] << i for i, lag in enumerate(lags))
+                        for t in range(6, 18)]
+            points = dict(zip(contexts, outputs))
+            # A cubic on three inputs consumes all eight possible
+            # contexts. On four or more it requires over twelve rows.
+            for degree in (1, 2):
+                terms = [x for x in range(1 << arity) if bin(x).count("1") <= degree]
+                if len(terms) >= len(points):
+                    break
+                fit = _fit_polynomial(points, terms)
+                if fit is None:
+                    continue
+                active, relations = fit
+                # Removing all witnesses for one context preserves rank
+                # exactly when that row belongs to a dependency.
+                recoverable = sum(any(r & (1 << i) for r in relations)
+                                  for i in range(len(points)))
+                rank = arity, degree, -recoverable, -len(points), mask, classes
+                if recoverable and (best is None or rank < best):
+                    best = rank
+                    winner = classes, lags, degree, active, contexts, points, relations, recoverable
+                break
+
+    if winner is None:
+        return None
+    classes, lags, degree, terms, contexts, points, relations, recoverable = winner
+    # Each chosen lag must be necessary. Dropping it leaves at least
+    # one pair of contradictory outcomes with indistinguishable inputs.
+    witnesses = [next([lessons[6 + i], lessons[6 + j]]
+                      for i, j in combinations(range(12), 2)
+                      if contexts[i] ^ contexts[j] == 1 << bit
+                      and points[contexts[i]] != points[contexts[j]])
+                 for bit in range(len(lags))]
+    return dict(classes=list(classes), lags=list(lags), degree=degree, terms=terms,
+                counts=[contexts.count(x) for x in range(1 << len(lags))],
+                recoverable=recoverable, witnesses=witnesses, checks=_boundary_checks(points, relations))
+
+
 def _representation_status(trials: list, reports: dict) -> tuple:
     def wins(rows):
         total = sum(r["cost"] for r in rows)
@@ -1015,7 +1184,7 @@ def _representation_status(trials: list, reports: dict) -> tuple:
     for row in trials[10:]:
         if row["predicted"] != row["actual"] or row["cost"] > min(row["baseline"], row["uniform"]):
             return "retired", row["lesson"]
-    if any(reports[key]["status"] == "active" for key in ("revision", "evolution", "utility")):
+    if any(report.get("status") == "active" for report in reports.values()):
         return "superseded", None
     return "active", None
 
@@ -1113,49 +1282,91 @@ class _SearchReview:
             singles[pos] = {lag: options[0, lag] for lag in _SINGLE_LAGS}
         return _check_evolution(episodes, singles, revision, fields[1:5])
 
-    def _representation(self, sequence: list, base: dict, reports: dict, claims: list) -> dict:
-        weights = reports["utility"]["weights"]
+    def _check_baselines(self, sequence: list, first: int, lessons: list) -> None:
+        # The rolling policy depends on all eight trials preceding
+        # each comparison. Verify each distinct weighted
+        # optimum against the path choices already recorded by _paths.
+        checked = set()
+        for pos in range(first - 8, len(sequence)):
+            priors, _ = self._priors(sequence[:pos], lessons[pos])
+            for weights in priors:
+                key = tuple(weights)
+                if key not in checked:
+                    self._check_plan(weights)
+                    checked.add(key)
+
+    def _representation(self, sequence: list, base: dict, reports: dict, claims: list,
+                        *, boundary: bool = False) -> dict:
+        weights = reports["representation" if boundary else "utility"]["weights"]
         n = len(weights)
         prior = reports["evolution"]["trials"]
         first = len(sequence) - len(prior)
         program = None
         if max(base.values()) > 1:
-            program = _fit_representation(sequence[first - 18:first], n)
+            history = sequence[first - 18:first]
+            if not boundary:
+                program = _fit_representation(history, n)
+            elif reports["representation"]["program"] is None:
+                lessons = [e["lesson"] for e in reports["evaluation"]["episodes"]]
+                program = _fit_boundary(history, n, lessons[first - 18:first])
+                if program:
+                    self._check_baselines(sequence, first, lessons)
         status, encoded, trials = "none", "-", []
         operands, members = [], []
         predicted = retired = None
         if program:
-            classes, table, counts = program["classes"], program["table"], program["counts"]
-            a, b = program["lags"]
+            classes, lags, counts = program["classes"], program["lags"], program["counts"]
             trace = [classes[i - 1] for i in sequence]
+
+            def predict(pos):
+                inputs = [trace[pos - lag] for lag in lags]
+                if boundary:
+                    x = sum(bit << i for i, bit in enumerate(inputs))
+                    result = sum(x & term == term for term in program["terms"]) % 2
+                    return inputs, result, counts[x] == 0
+                left, right = inputs
+                return inputs, program["table"][left][right], counts[left][right] == 0
+
             # A predicted class changes weights throughout the tree. Verify
             # each distinct plan once and reuse its depths on every trial.
             plans, depths = {}, {}
-            for state in range(len(table)):
+            for state in range(max(classes) + 1):
                 plans[state] = [n + 1 if code == state else 1 for code in classes]
                 root, forced = self._check_plan(plans[state])
                 depths[state] = forced[root]
             for pos, old in enumerate(prior, first):
-                left, right = trace[pos - a], trace[pos - b]
-                state = table[left][right]
+                inputs, state, inferred = predict(pos)
                 target = sequence[pos]
                 phase = "check" if old["phase"] == "fit" else old["phase"]
-                trials.append(dict(lesson=old["lesson"], phase=phase, operands=[left, right],
+                trials.append(dict(lesson=old["lesson"], phase=phase, operands=inputs,
                                    predicted=state, actual=trace[pos], cost=depths[state][target],
                                    baseline=old["baseline"], uniform=base[target],
-                                   inferred=counts[left][right] == 0))
+                                   inferred=inferred))
             status, retired = _representation_status(trials, reports)
-            operands = [trace[-a], trace[-b]]
-            predicted = table[operands[0]][operands[1]]
+            operands, predicted, _ = predict(len(sequence))
             members = [i for i, code in enumerate(classes, 1) if code == predicted]
             if status == "active":
                 weights = plans[predicted]
-            fields = [len(table), a, b, *classes, *chain(*table), *chain(*counts), predicted]
+            if boundary:
+                mask = sum(1 << (lag - 1) for lag in lags)
+                terms = program["terms"]
+                fields = [mask, program["degree"], program["recoverable"], sum(c > 0 for c in counts),
+                          *classes, len(terms), *terms, predicted]
+            else:
+                table = program["table"]
+                fields = [len(table), *lags, *classes, *chain(*table), *chain(*counts), predicted]
             encoded = ",".join(map(str, fields))
         if claims != [str(_PROPOSAL_STATES.index(status)), ",".join(map(str, weights)), encoded]:
-            raise ValueError("Inconsistent search representation")
-        return dict(status=status, weights=weights, program=program, operands=operands,
-                    predicted=predicted, members=members, trials=trials, retired=retired)
+            raise ValueError("Inconsistent search boundary" if boundary else "Inconsistent search representation")
+        report = dict(status=status, weights=weights, program=program, operands=operands,
+                      predicted=predicted, members=members, trials=trials, retired=retired)
+        if boundary and status == "active":
+            # Only explain a verified decision. Never feed later observations
+            # or the rival back into selection, scoring or the question tree.
+            limit = _extrapolation(program, trace, lessons, first - 12)
+            if limit:
+                report["extrapolation"] = limit
+        return report
 
     def read(self, fields: list) -> tuple:
         matches = Counter(chain.from_iterable(self.sources))
@@ -1179,7 +1390,10 @@ class _SearchReview:
         earliest = start
         evolution = None
         if k >= 28:
-            if len(extra) != 20 or extra[0] != "representation":
+            if len(extra) != 24 or extra[0] != "boundary":
+                raise ValueError("Missing or malformed search boundary")
+            boundary, extra = extra[1:4], extra[4:]
+            if extra[0] != "representation":
                 raise ValueError("Missing or malformed search representation")
             representation, extra = extra[1:4], extra[4:]
             if extra[0] != "utility" or extra[4] != "evolve":
@@ -1235,7 +1449,9 @@ class _SearchReview:
                     self._check_plan(actual)
                 reports["representation"] = self._representation(
                     sequence, forced[uniform], reports, representation)
-                actual = reports["representation"]["weights"]
+                reports["boundary"] = self._representation(
+                    sequence, forced[uniform], reports, boundary, boundary=True)
+                actual = reports["boundary"]["weights"]
         return actual, reports
 
 

@@ -191,6 +191,7 @@ After the [nested discovery](recursive.md) example, try these forms.
 | `"How did you improve the search for PROFILE:N?"` | Show [how CJ trained the strategy](evolution.md), each generation’s scores and whether one result accounts for the gain. |
 | `"How did you invent the search for PROFILE:N?"` | Explain the [estimated saving from a different first question](utility.md), the equation and the evidence for each term. |
 | `"How did you represent experience for PROFILE:N?"` | Explain [which solutions share a state](representation.md), how two states combine, the evidence for each result and the effect on the search. |
+| `"How did you change your learning limits for PROFILE:N?"` | Show [why CJ needed more inputs](boundary.md), the lessons justifying each input, an equation and a consistency check. |
 | `"What would change without PROFILE:M for PROFILE:N?"` | Probe prediction N without report M. |
 
 Named lookups require exactly one match for each reference. Use IDs if
@@ -387,7 +388,8 @@ candidates, which may still tie.
 With at least three comparable solutions, `strategy.evaluation` gives
 the winning baseline `policy`, its `weights` in candidate order and
 question totals in `scores`. For the weights used in `strategy.cost`
-look first in `strategy.representation`, then `strategy.utility`, `strategy.evolution`,
+look first in `strategy.boundary`, then `strategy.representation`,
+`strategy.utility`, `strategy.evolution`,
 `strategy.revision` and `strategy.evaluation` in that order.
 Use the first section present. Each method
 can ignore some or all of the matches in `sources`.
@@ -446,9 +448,38 @@ comparison. A search requiring only one question skips the fit.
 | `status` | `none` when no grouping qualifies, `outscored` on a failed first check, `rejected` on failed validation, `retired` after a subsequent failure, `superseded` when an earlier active program takes priority or `active` when deployed. |
 | `program` | `classes` assigns each candidate a state numbered from zero. The two `lags` select a row and column in `table`. The corresponding entry in `counts` is the number of fit examples. Zero indicates a deduction. The program is `null` when no fit qualifies. |
 | `operands`, `predicted`, `members` | The two states used today, the proposed next state and the one-based candidate numbers that belong to it. Without a program the lists are empty and the prediction is `null`. |
-| `weights` | Actual search weights in candidate order. Only an active representation replaces the previous recommendation. |
+| `weights` | Weights after the two-input fit. Only an active representation replaces the previous recommendation. |
 | `trials` | The `lesson`, its `phase` (check, validation or monitor), `operands`, `predicted` and `actual` states, whether the entry was `inferred`, the proposal's `cost` and the `baseline` and `uniform` question counts. |
 | `retired` | First monitoring lesson with the wrong state or a higher cost than either control, otherwise `null`. |
+
+With the same 28 eligible solutions, `strategy.boundary` reports
+[the search for a wider rule](boundary.md). CJ tries it only if the
+two-input learner found no program. It uses the same status codes,
+trial fields and retirement rule. Its `weights` are the final weights,
+even when it makes no proposal. In that case `program` is `null`.
+
+| Program field | Meaning |
+|---|---|
+| `classes`, `lags` | A binary state for each candidate and the selected earlier positions in increasing order, with one denoting the last eligible solution. |
+| `witnesses` | One pair of lesson IDs per lag. Each pair has different results but the same remaining inputs if that lag is removed. |
+| `degree`, `terms` | Maximum product size and a list of products to combine by XOR. Bit zero selects the first lag, bit one the second, and so on. Zero denotes the constant one. |
+| `counts` | Occurrences of each input combination in fitting, indexed with the first lag in the low bit. A zero marks a combination absent during fitting. |
+| `checks` | Each list gives a minimal set of distinct input indices whose output bits must XOR to zero. The sets can overlap. |
+| `recoverable` | Number of distinct indices covered by at least one check. Hiding every copy of any such input still leaves its output determined for this grouping, lag set and degree. |
+
+The `operands` in the current proposal and in each trial follow the
+same order as `lags`. A trial is `inferred` if those operands had
+zero fit count. In all cases `challenge.input` identifies the actual
+next question.
+
+When an active wider rule encounters an input absent throughout fitting
+and all subsequent trials, `strategy.boundary.extrapolation` explains
+[how far its prediction follows from those examples](boundary.md#what-assumption-forces-a-new-prediction).
+The `lessons` give output states whose XOR forces this answer through
+all degrees below `degree`. The alternative `terms` describe an equation
+of that degree agreeing on the observed inputs and reversing the new
+answer. The grouping and lags stay fixed. This read-only explanation
+is absent for known inputs and inactive proposals.
 
 These are read-time suggestions. A later lesson can influence their
 order even when the target's scope is frozen. It cannot add a new

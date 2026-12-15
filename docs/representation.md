@@ -255,6 +255,14 @@ python3 tests/profile_representation.py
 python3 tools/replay_representation.py
 ```
 
+## What happens when no table fits
+
+When the fit fails, a [wider search](boundary.md) can infer how many
+earlier states a rule needs. It shares the same planner and evidence.
+The comparison above isolates the two-input method. The replay program
+checks any wider intervention separately and keeps its effect out of
+the earlier scores.
+
 ## What the result means
 
 CJ can invent a finite binary operation for the current search and

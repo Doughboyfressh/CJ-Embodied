@@ -9,7 +9,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from replay_utility import ROOT, STATES, audit, follow
+from replay_utility import ROOT, STATES, audit, check_grouped_tree, follow
 from representation_trials import CUTS, RULES, forecast, lineage, oracle, paths, prepare, utility
 from utility_trials import DEPTHS
 
@@ -83,7 +83,11 @@ def measure(case):
     selected = DEPTHS[root] if override else list(map(len, after))
     nodes = [node.split(",") for node in prefix.split(":")[10].split("/")]
     depths = [sum(len(node) > 1 and bool(int(node[0]) & (1 << i)) for node in nodes) for i in range(4)]
-    if depths != selected or int(prefix.split(":")[1]) != root:
+    if ":boundary:4:" in prefix:
+        # Score the two-input planner in isolation. Verify the current
+        # deployment separately when it uses a wider rule.
+        check_grouped_tree(prefix, past, examples, evo, prior or override)
+    elif depths != selected or int(prefix.split(":")[1]) != root:
         raise ValueError(f"Unexpected tree for {family} {seed}")
     i = RULES.index(key)
     counts = Counter(histories=1, fitted=int(bool(program)), exact_fit=int(recovered),

@@ -79,7 +79,13 @@ def check_grouped_tree(header, past, examples, evo, earlier):
     from representation_trials import oracle
 
     report = oracle(past, examples, RULES, evo["trials"], evo["weights"], earlier)
-    weights = list(map(int, header.split(":representation:4:")[1].split(":")[0].split(",")))
+    marker = ":representation:4:"
+    if ":boundary:4:" in header:
+        from boundary_trials import oracle as wider
+        marker = ":boundary:4:"
+        report = wider(past, examples, evo["trials"], report["weights"], earlier,
+                       blocked=report["program"] is not None)
+    weights = list(map(int, header.split(marker)[1].split(":")[0].split(",")))
     tree = [list(map(int, node.split(","))) for node in header.split(":")[10].split("/")]
     routes = [[x[1] for x in tree if len(x) > 1 and x[0] & (1 << j)] for j in range(4)]
     if (report["status"] != "active" or weights != report["weights"]
@@ -101,7 +107,7 @@ def compare(case):
     code, weights, law, _ = section.split(":", 3)
     active = ref["status"] == "active"
     root = ref["input"] if active else control[0][0]
-    grouped = ":representation:4:" in header
+    grouped = ":representation:4:" in header or ":boundary:4:" in header
     if grouped:
         check_grouped_tree(header, past, examples, evo, superseded or active)
     if (learn or (not grouped and int(header.split(":")[1]) != root) or STATES[int(code)] != ref["status"]

@@ -53,7 +53,7 @@ def check_native(program, log, report, past, revision):
     # This benchmark isolates the lag planner. A later evaluator can
     # intervene at the root, so check its emitted tree separately and
     # score the earlier recommendation using the independent enumeration.
-    if ":representation:4:" in header:
+    if ":representation:4:" in header or ":boundary:4:" in header:
         from replay_utility import check_grouped_tree
         earlier = ("active" in (report["status"], revision["status"]) or ":utility:4:" in header)
         check_grouped_tree(header, past, prepare(past)[3], report, earlier)

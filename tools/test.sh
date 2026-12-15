@@ -56,6 +56,10 @@ python3 tests/representation_wire.py
 python3 tests/representation_limits.py
 python3 tests/representation_trials.py
 python3 tests/profile_representation.py
+python3 tests/boundary_wire.py
+python3 tests/boundary_limits.py
+python3 tests/boundary_trials.py
+python3 tests/profile_boundary.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

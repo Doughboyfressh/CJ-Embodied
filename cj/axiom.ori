@@ -2648,6 +2648,292 @@ fn fitCode(history: List, code: List, pos: Int, states: Int, m: Int, seq: List,
     return 0;
 }
 
+// A fixed pair of delays can hide the very distinction needed to
+// explain a mistake. For each binary vocabulary mark every set of
+// delays on which two opposite outcomes look identical. Their subsets
+// fail for the same reason. The smallest unmarked sets tell us how
+// many arguments this vocabulary actually needs.
+fn minimumInputs(past: List, outputs: List, blocked: List, bits: List) -> Int {
+    let i: Int = 0;
+    while i < 64 { set(blocked, i, 0); i = i + 1; }
+    i = 0;
+    while i < 12 {
+        let j: Int = 0;
+        while j < i {
+            if get(outputs, i) != get(outputs, j) {
+                let a: Int = get(past, i);
+                let b: Int = get(past, j);
+                if a == b { return 0; }
+                let same: Int = 63 - (a + b - 2 * shared(a, b));
+                set(blocked, same, 1);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    let width: Int = 6;
+    let mask: Int = 63;
+    while mask > 0 {
+        if get(blocked, mask) == 1 {
+            let bit: Int = 1;
+            while bit <= mask {
+                if mask / bit % 2 == 1 { set(blocked, mask - bit, 1); }
+                bit = bit * 2;
+            }
+        } else {
+            if get(bits, mask) < width { width = get(bits, mask); }
+        }
+        mask = mask - 1;
+    }
+    return width;
+}
+
+// Keep only the selected positions. The nearest chosen lesson becomes
+// the low bit in a context, and has the same bit in a product term.
+fn projectHistory(mask: Int, history: Int) -> Int {
+    let result: Int = 0;
+    let bit: Int = 1;
+    while mask > 0 {
+        if mask % 2 == 1 {
+            result = result + bit * (history % 2);
+            bit = bit * 2;
+        }
+        mask = mask / 2;
+        history = history / 2;
+    }
+    return result;
+}
+
+// Add packed GF(2) rows four columns at a time.
+fn addParity(a: Int, b: Int, digits: List) -> Int {
+    let value: Int = 0;
+    let factor: Int = 1;
+    while a > 0 && b > 0 {
+        value = value + get(digits, 16 * (a % 16) + b % 16) * factor;
+        a = a / 16;
+        b = b / 16;
+        factor = factor * 16;
+    }
+    return value + (a + b) * factor;
+}
+
+// One equation per DISTINCT context. Low 11 bits are product features,
+// bit 11 is the observed result, higher bits track the rows combined.
+// Fewer columns than contexts leave room to test the equation itself.
+// Every dependency with a nonzero result disproves this feature space.
+// A zero result makes each participating row predictable from the rest.
+fn solvePolynomial(cells: List, products: List, digits: List) -> List {
+    let basis: List = list();
+    let covered: List = list();
+    let result: List = list();
+    let columns: Int = size(products);
+    while size(basis) < columns { push(basis, 0); }
+    while size(covered) < 12 { push(covered, 0); }
+    let tag: Int = 4096;
+    let recoverable: Int = 0;
+    let x: Int = 0;
+    while x < size(cells) {
+        if get(cells, x) >= 0 {
+            let row: Int = tag + 2048 * get(cells, x);
+            tag = tag * 2;
+            let bit: Int = 1;
+            let i: Int = 0;
+            while i < columns {
+                let term: Int = get(products, i);
+                if shared(term, x) == term { row = row + bit; }
+                bit = bit * 2;
+                i = i + 1;
+            }
+            i = 0;
+            bit = 1;
+            while i < columns && row > 0 {
+                if row / bit % 2 == 1 {
+                    if get(basis, i) == 0 {
+                        set(basis, i, row);
+                        row = 0;
+                    } else {
+                        row = addParity(row, get(basis, i), digits);
+                    }
+                }
+                bit = bit * 2;
+                i = i + 1;
+            }
+            if row / 2048 % 2 == 1 { return result; }
+            let check: Int = row / 4096;
+            i = 0;
+            while check > 0 {
+                if check % 2 == 1 && get(covered, i) == 0 {
+                    set(covered, i, 1);
+                    recoverable = recoverable + 1;
+                }
+                i = i + 1;
+                check = check / 2;
+            }
+        }
+        x = x + 1;
+    }
+    // A free coefficient would make some predictions arbitrary.
+    let coef: List = list();
+    while size(coef) < columns { push(coef, 0); }
+    let k: Int = columns;
+    while k > 0 {
+        k = k - 1;
+        let pivot: Int = get(basis, k);
+        if pivot == 0 { return result; }
+        let value: Int = pivot / 2048 % 2;
+        let remaining: Int = pivot / powerOfTwo(k + 1);
+        let j: Int = k + 1;
+        while j < columns {
+            if remaining % 2 == 1 && get(coef, j) == 1 { value = 1 - value; }
+            remaining = remaining / 2;
+            j = j + 1;
+        }
+        set(coef, k, value);
+    }
+    if recoverable == 0 { return result; }
+    push(result, recoverable);
+    while k < columns {
+        if get(coef, k) == 1 { push(result, get(products, k)); }
+        k = k + 1;
+    }
+    return result;
+}
+
+// Prefer fewer inputs, lower degree, more independently reconstructible
+// contexts and then more evidence. Visit codes in lexicographic order.
+fn preferBoundary(best: List, bits: List, mask: Int, degree: Int,
+                  recovered: Int, distinct: Int) -> Bool {
+    if size(best) == 0 { return true; }
+    let other: Int = get(best, 1);
+    if get(bits, mask) != get(bits, other) { return get(bits, mask) < get(bits, other); }
+    if degree != get(best, 2) { return degree < get(best, 2); }
+    if recovered != get(best, 3) { return recovered > get(best, 3); }
+    if distinct != get(best, 4) { return distinct > get(best, 4); }
+    return mask < other;
+}
+
+fn growPolynomial(code: List, past: List, outputs: List, mask: Int,
+                  bits: List, digits: List, best: List) -> List {
+    let cells: List = list();
+    let width: Int = get(bits, mask);
+    let span: Int = powerOfTwo(width);
+    while size(cells) < span { push(cells, -1); }
+    let distinct: Int = 0;
+    let i: Int = 0;
+    while i < 12 {
+        let x: Int = projectHistory(mask, get(past, i));
+        if get(cells, x) < 0 { distinct = distinct + 1; }
+        set(cells, x, get(outputs, i));
+        i = i + 1;
+    }
+    let degree: Int = 1;
+    while degree <= width {
+        let products: List = list();
+        i = 0;
+        while i < span {
+            if get(bits, i) <= degree { push(products, i); }
+            if size(products) >= distinct { return best; }
+            i = i + 1;
+        }
+        let law: List = solvePolynomial(cells, products, digits);
+        if size(law) > 0 {
+            if !preferBoundary(best, bits, mask, degree, get(law, 0), distinct) { return best; }
+            let model: List = list();
+            // Zero marks a polynomial. Slots 1 and 2 store lag mask and
+            // degree, followed by recoverable and distinct context counts.
+            push(model, 0);
+            push(model, mask);
+            push(model, degree);
+            push(model, get(law, 0));
+            push(model, distinct);
+            i = 0;
+            while i < size(code) { push(model, get(code, i)); i = i + 1; }
+            push(model, size(law) - 1);
+            i = 1;
+            while i < size(law) { push(model, get(law, i)); i = i + 1; }
+            push(model, 0);
+            return model;
+        }
+        degree = degree + 1;
+    }
+    return best;
+}
+
+fn fitBoundary(history: List, code: List, minLag: Int) -> List {
+    let best: List = list();
+    let bits: List = list();
+    let digits: List = list();
+    let blocked: List = list();
+    push(bits, 0);
+    while size(bits) < 64 { push(bits, get(bits, size(bits) / 2) + size(bits) % 2); }
+    while size(digits) < 256 {
+        let a: Int = size(digits) / 16;
+        let b: Int = size(digits) % 16;
+        push(digits, a + b - 2 * shared(a, b));
+    }
+    while size(blocked) < 64 { push(blocked, 0); }
+    let past: List = list();
+    let outputs: List = list();
+    while size(past) < 12 { push(past, 0); push(outputs, 0); }
+    let limit: Int = powerOfTwo(size(code) - 1);
+    let firstMask: Int = powerOfTwo(minLag - 1);
+    let group: Int = 1;
+    while group < limit {
+        let i: Int = 0;
+        let bit: Int = limit;
+        while i < size(code) {
+            set(code, i, group / bit % 2);
+            bit = bit / 2;
+            i = i + 1;
+        }
+        let ones: Int = 0;
+        let window: Int = 0;
+        i = 0;
+        while i < 18 {
+            let state: Int = get(code, get(history, i));
+            if i >= 6 {
+                set(past, i - 6, window);
+                set(outputs, i - 6, state);
+                ones = ones + state;
+            }
+            window = 2 * (window % 32) + state;
+            i = i + 1;
+        }
+        if ones >= 2 && ones <= 10 {
+            let width: Int = minimumInputs(past, outputs, blocked, bits);
+            if width > 2 && (size(best) == 0 || width <= get(bits, get(best, 1))) {
+                let mask: Int = firstMask;
+                while mask < 64 {
+                    if get(bits, mask) == width && get(blocked, mask) == 0 {
+                        best = growPolynomial(code, past, outputs, mask, bits, digits, best);
+                    }
+                    mask = mask + 1;
+                }
+            }
+        }
+        group = group + 1;
+    }
+    return best;
+}
+
+fn polynomialState(episodes: List, model: List, n: Int, t: Int) -> Int {
+    let window: Int = 0;
+    let i: Int = t - 6;
+    while i < t {
+        window = 2 * window + get(model, 5 + get(episodes, 2 * i + 1));
+        i = i + 1;
+    }
+    let x: Int = projectHistory(get(model, 1), window);
+    let value: Int = 0;
+    i = 6 + n;
+    while i < size(model) - 1 {
+        let term: Int = get(model, i);
+        if shared(term, x) == term { value = 1 - value; }
+        i = i + 1;
+    }
+    return value;
+}
+
 fn fitRepresentation(episodes: List, first: Int, n: Int) -> List {
     let square: List = list();
     let full: List = list();
@@ -2682,10 +2968,17 @@ fn fitRepresentation(episodes: List, first: Int, n: Int) -> List {
         if size(square) > 0 { return square; }
         m = m + 1;
     }
-    return full;
+    if size(full) > 0 { return full; }
+    return fitBoundary(history, code, minLag);
+}
+
+fn classStart(model: List) -> Int {
+    if get(model, 0) == 0 { return 5; }
+    return 3;
 }
 
 fn nextState(episodes: List, model: List, n: Int, t: Int) -> Int {
+    if get(model, 0) == 0 { return polynomialState(episodes, model, n, t); }
     let x: Int = get(episodes, 2 * (t - get(model, 1)) + 1);
     let y: Int = get(episodes, 2 * (t - get(model, 2)) + 1);
     let cell: Int = get(model, 0) * get(model, 3 + x) + get(model, 3 + y);
@@ -2696,7 +2989,7 @@ fn stateWeights(model: List, n: Int, predicted: Int) -> List {
     let weights: List = list();
     while size(weights) < n {
         let weight: Int = 1;
-        if get(model, 3 + size(weights)) == predicted { weight = n + 1; }
+        if get(model, classStart(model) + size(weights)) == predicted { weight = n + 1; }
         push(weights, weight);
     }
     return weights;
@@ -2717,7 +3010,7 @@ fn judgeRepresentation(bank: List, graph: List, episodes: List, model: List,
         let predicted: Int = nextState(episodes, model, n, t);
         let weights: List = stateWeights(model, n, predicted);
         let cost: Int = recordPath(bank, graph, weights, cache, episodes, t, paths);
-        let missed: Bool = predicted != get(model, 3 + get(episodes, 2 * t + 1));
+        let missed: Bool = predicted != get(model, classStart(model) + get(episodes, 2 * t + 1));
         base = base + get(losses, 6 * t + 5) - cost;
         uniform = uniform + get(losses, 6 * t) - cost;
         if t >= first + 10 {
@@ -2737,12 +3030,12 @@ fn judgeRepresentation(bank: List, graph: List, episodes: List, model: List,
     return 4;
 }
 
-fn writeRepresentation(model: List, status: Int, weights: List) -> Int {
-    write(cat(":representation:", str(status)));
+fn writeModel(name: Text, model: List, start: Int, status: Int, weights: List) -> Int {
+    write(cat(name, str(status)));
     write(":");
     writeNumbers(weights, 0, size(weights));
     write(":");
-    if size(model) == 0 { write("-"); } else { writeNumbers(model, 0, size(model)); }
+    if size(model) == 0 { write("-"); } else { writeNumbers(model, start, size(model)); }
     return 0;
 }
 
@@ -2878,7 +3171,13 @@ fn writeReview(bank: List, base: List, review: List, weights: List, revision: Li
     writeNumbers(review, 1, 5);
     writeTrials(bank, size(base), review, start, size(review), 5);
     if size(evolution) > 0 {
-        writeRepresentation(model, verdict, deployed);
+        if size(model) > 0 && get(model, 0) == 0 {
+            writeModel(":boundary:", model, 1, verdict, deployed);
+            writeModel(":representation:", list(), 0, 0, prior);
+        } else {
+            writeModel(":boundary:", list(), 0, 0, deployed);
+            writeModel(":representation:", model, 0, verdict, deployed);
+        }
         writeUtility(bank, law, status, prior);
         write(cat(":evolve:", str(get(evolution, 0))));
         write(cat(":", str(get(evolution, 1))));
