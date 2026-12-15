@@ -80,6 +80,21 @@ def _native() -> Path:
     return target
 
 
+def _both(args: list[str], payload: bytes, native: bool) -> bytes:
+    """Run the same Origin source on both targets and compare their full response."""
+    def evaluate(use_native):
+        program = [_native()] if use_native else [_DRIVER, "run-fabric", _SOURCE]
+        return _execute([*program, *args], payload)
+
+    try:
+        output = evaluate(native)
+        if output != evaluate(not native):
+            raise ValueError("Fabric and native Origin disagree on this request")
+        return output
+    except OSError as exc:
+        raise ValueError(f"Cannot run Origin: {exc}") from exc
+
+
 def _number(token: str, limit: int, minimum: int = 0) -> int:
     if not re.fullmatch(r"0|-?[1-9][0-9]{0,6}", token) or not minimum <= int(token) <= limit:
         raise ValueError("Invalid proof number")
@@ -1761,7 +1776,7 @@ class _History:
         if report:
             self.active[number] = name
             if name != "cube":
-                self.reported[number] = int(words[-1])
+                self.reported[number] = _number(words[-1], 9999)
                 self.inputs[number] = int(target.partition(" ")[2])
                 if op == "trace" or (op == "correct" and int(words[0]) in self.traces):
                     if name in self.bindings and self.bindings[name][2]:
@@ -2432,9 +2447,28 @@ def _probe(line: str, revision: int, proofs: list[dict], omitted: int, history: 
     return without
 
 
+def _measurements(subject: str, history: _History) -> list:
+    """Recover active final observations from the independently checked journal."""
+    # Corrections inherit their input and role. Traces describe intermediate
+    # results, even if a final observation also exists at the same input.
+    ids = [ref for ref, owner in history.active.items()
+           if owner == subject and ref not in history.traces]
+    ids.sort(key=lambda ref: (history.inputs[ref], ref))
+    return [[ref, history.inputs[ref], history.reported[ref]] for ref in ids]
+
+
+def _study(line: str, subject: str, history: _History) -> dict:
+    observations = _measurements(subject, history)
+    encoded = "/".join(f"{ref},{x},{y}" for ref, x, y in observations)
+    if line != f"study|{subject}|{encoded}":
+        raise ValueError("Study observations disagree with the journal")
+    return dict(subject=subject, observations=observations)
+
+
 def run(commands: list[str], native: bool = False, preview: Optional[int] = None,
         view: Optional[int] = None, query: Optional[str] = None, audit: bool = False,
-        probe: Optional[tuple[int, int]] = None) -> list[dict]:
+        probe: Optional[tuple[int, int]] = None, study: Optional[str] = None,
+        consult: bool = False) -> list[dict]:
     """Return the initial and event proofs, then any current proof and read details."""
     # Check framing here. Origin validates each command and authorizes uses.
     if not isinstance(commands, list) or len(commands) > 256:
@@ -2445,10 +2479,16 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
     payload = "".join(command + "\n" for command in commands).encode("ascii")
     args = ["--engine"]
     request = query
-    if sum(x is not None for x in (view, preview, query, probe)) > 1:
-        raise ValueError("Choose only one query, view, preview or probe")
+    if sum(x is not None for x in (view, preview, query, probe, study)) > 1:
+        raise ValueError("Choose only one query, view, preview, probe or study")
+    if type(consult) is not bool or (consult and not (query or (view and audit))):
+        raise ValueError("Only questions and audited reviews can consult sequence measurements")
     if type(audit) is not bool or (audit and not view):
         raise ValueError("Expected an audit flag for a prediction view")
+    if study is not None:
+        if not isinstance(study, str) or len(subjects(study)) != 1:
+            raise ValueError("Expected a single numeric subject for study")
+        args.extend(["--study", study])
     if query is not None:
         if not isinstance(query, str):
             raise ValueError("Invalid query")
@@ -2476,25 +2516,14 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
         request = f"@{preview}"
         args.extend(["--preview", str(preview), "--current"])
 
-    try:
-        # The two targets execute the same Origin source. Compare the complete
-        # response, including every earlier proof and the optional read view.
-        def evaluate(use_native):
-            program = [_native()] if use_native else [_DRIVER, "run-fabric", _SOURCE]
-            return _execute([*program, *args], payload)
-
-        output = evaluate(native)
-        if output != evaluate(not native):
-            raise ValueError("Fabric and native Origin disagree on this request")
-    except OSError as exc:
-        raise ValueError(f"Cannot run Origin: {exc}") from exc
+    output = _both(args, payload, native)
     detail = preview is not None or view is not None or probe is not None
-    count = len(commands) + 1 + (query is not None) + 2 * detail + audit
+    count = len(commands) + 1 + (query is not None) + 2 * detail + audit + (study is not None)
     if not output.endswith(b"\n") or output.count(b"\n") != count:
         raise ValueError("Missing or extra proof records")
     lines = output[:-1].decode("ascii").split("\n")
     audit_row = lines.pop() if audit else None
-    trailer = lines.pop() if detail else None
+    trailer = lines.pop() if detail or study is not None else None
     proofs = [_proof(line, min(index, len(commands))) for index, line in enumerate(lines)]
     history = _check_targets(commands, proofs, request)
     ref = probe[0] if probe else view
@@ -2525,10 +2554,25 @@ def run(commands: list[str], native: bool = False, preview: Optional[int] = None
         proofs.append(details)
     if probe is not None:
         proofs.append(_probe(trailer, len(commands), proofs, probe[1], history))
+    if study is not None:
+        proofs.append(_study(trailer, study, history))
     if preview is not None:
         _check_use("preview", commands[preview - 1], proofs[preview], proofs[-1])
         projected = _proof(trailer, len(commands) + 1)
         if projected != dict(proofs[-1], ticks=proofs[-1]["ticks"] + 1):
             raise ValueError("Inconsistent action preview")
         proofs.append(projected)
+    if consult:
+        # The verified proof and the advice share exactly the same evidence
+        # revision. Keep advisory data out of receipts and authorization.
+        target = proofs[len(commands) + 1]
+        subject = target.get("subject", "")
+        advice = {}
+        if (subject and "/" not in subject and not target["answer"]
+                and 48 <= target["input"] <= len(commands)):
+            observations = _measurements(subject, history)
+            inputs = {x for _, x, _ in observations}
+            if target["input"] not in inputs and all(t in inputs for t in range(target["input"])):
+                advice = dict(subject=subject, observations=observations)
+        proofs.append(advice)
     return proofs

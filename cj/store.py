@@ -26,7 +26,7 @@ _SCOPE = re.compile(r"scope [a-z]{1,8} (?:saved|auto|induce|invent2?|"
                     r"[1-9][0-9]{0,2}(?: [1-9][0-9]{0,2}){1,3})")
 
 # Arity is part of the public interface. Never pass a raw CLI string to Origin.
-READS = {"status": 0, "history": 0, "topics": 0, "ask": 0,
+READS = {"status": 0, "history": 0, "topics": 0, "ask": 0, "study": 1,
          "recall": 1, "explain": 1, "simulate": 1, "probe": 2}
 WRITES = {"observe": 2, "teach": 3, "trace": 3, "scope": 2, "withdraw": 1, "correct": 2,
           "predict": 0, "renew": 1, "catalog": 1, "recover": 0,
@@ -443,6 +443,7 @@ class Snapshot:
     number: int | None = None
     details: dict | None = None
     omitted: int | None = None
+    consultation: dict | None = None
 
 
 def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False, lookup=None) -> Snapshot:
@@ -474,6 +475,7 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False,
         prior = None
         number = None
         query = None
+        study = None
         followup = action == "ask" and len(args) == 1
         if writing:
             prior = next((e for e in events if e["op"] == op), None)
@@ -490,6 +492,8 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False,
                 commands.append(command)
         elif action in ("ask", "history", "topics") and not followup:
             query = _question(*args) if args else "cube"
+        elif action == "study":
+            study = args[0]
         elif args:
             number = _reference(args[0], profile, events)
 
@@ -502,20 +506,23 @@ def resolve(path: Path, action: str, args=(), *, op=None, at=None, native=False,
         preview = number if action == "simulate" else None
         omitted = _reference(args[1], profile, events) if action == "probe" else None
         probe = (number, omitted) if omitted is not None else None
+        consult = action in ("ask", "explain", "recall")
         states = engine.run(commands, native=native, preview=preview, view=view, query=query,
-                            audit=audit, probe=probe)
-        # Initial proof, saved receipts, current proof, then any read details.
-        # For a new write the proposed event is the current proof.
-        has_details = preview is not None or view is not None or probe is not None
-        if len(states) != len(events) + 2 + int(has_details):
+                            audit=audit, probe=probe, study=study, consult=consult)
+        # After the initial proof and saved receipts, a study adds only its
+        # observations. Other requests add a current proof and optional details.
+        extra = preview is not None or view is not None or probe is not None
+        if len(states) != len(events) + 2 + int(extra) + int(consult):
             raise ValueError("unexpected number of proofs")
-        details = states.pop() if has_details else None
+        consultation = states.pop() if consult else None
+        details = states.pop() if extra or study is not None else None
         for n, event in enumerate(events, 1):
             if event["state"] != states[n]:
                 raise ValueError(f"stored proof differs from replay at event {n}")
         state = states[-1]
         if not writing:
-            return Snapshot(profile, events, state, number=number, details=details, omitted=omitted)
+            return Snapshot(profile, events, state, number=number, details=details,
+                            omitted=omitted, consultation=consultation)
         if prior is not None:
             # A retried operation may have died between rename and directory sync.
             _sync_directory(directory)

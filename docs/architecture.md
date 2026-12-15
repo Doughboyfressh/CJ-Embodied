@@ -319,6 +319,24 @@ observations require under this event encoding. Further generations
 and a [proposed test on a fresh table](../cj/constructor_probe.py)
 stay outside the planner and the journal.
 
+### Deriving operations from a named sequence
+
+A [sequence study](study.md) can work with measured values even if
+there are no saved solutions. Both Origin runtimes and the host check
+the active observations against the same journal. A question about
+the first missing input can also consult this evidence directly from
+the verified question replay. The existing decision retains authority.
+
+The [search](../cj/study_search.py) proposes an order for reading
+previous values. Given just the measurements and order, Axiom derives
+sparse operation tables by grouping compatible observations. It uses
+the same code for native and Fabric execution. A [separate implementation](../cj/study_primitives.py)
+uses bit sets to reconstruct the tables. The [host](../cj/study.py)
+requires exact agreement on every cell, the baseline delay, trial
+forecasts, status, next forecast and first contradiction across a gap.
+The search, ranking criterion and experiment selection run on the host.
+No inferred table, suggestion or forecast becomes a journal event.
+
 ### Revising a decision
 
 A new observation can force a longer program or a different search

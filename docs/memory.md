@@ -151,8 +151,9 @@ run `status` with that path. Existing stream profiles accept numeric examples
 without conversion. A rejected request exits with a nonzero status and
 writes a diagnostic to standard error.
 
-Each result includes the profile ID, revision (event count), `snapshot`
-(`PROFILE:REVISION`) and current `state`. Copy the full `event.id` from a write
+Each result includes the profile ID, revision (event count) and
+`snapshot` (`PROFILE:REVISION`). A sequence study returns its own
+`study` record. Other commands include the current `state`. Copy the full `event.id` from a write
 or `history` when a command needs an ID. The form is `PROFILE:N`. Numbers in
 `state.active` and stored command strings are local to this profile.
 
@@ -164,6 +165,7 @@ or `history` when a command needs an ID. The form is `PROFILE:N`. Numbers in
 | `topics` | Active observation IDs by name, including `cube`. A previously taught name with no active examples has an empty list. |
 | `history` | All saved events, including withdrawn reports and stale decisions. |
 | `ask` | Ask whether the cube floats. The wording shown above is optional. |
+| `study NAME [--reply]` | [Learn a provisional sequence rule](study.md) and propose the next measurement. |
 | `ask NAME X` | Calculate a value. Use `OUTER/INNER` to evaluate `INNER` first, then `OUTER`. |
 | `ask PROFILE:N` | Revisit a saved prediction using current evidence and include its full explanation. |
 | `recall PREDICTION` | Compare the saved answer with current evidence and check which permissions survived. |
@@ -205,6 +207,22 @@ cannot change a profile.
 For `ask`, the `answer` field contains an integer, `floats` or `sinks`. If CJ
 withholds an answer, the field is JSON `null` and `reply` explains why. For
 `status`, `topics` and `history`, the top-level `state` describes the cube.
+
+### Reading a sequence study
+
+`study NAME` uses only active final measurements of that subject.
+`study.observations` lists the profile-qualified ID, input and value
+of every report, including independent duplicates. The sequence starts
+at zero, stops at the first missing coordinate and needs at least 48
+consecutive values. Conflicting observations block the study. Traces,
+generated continuations, predictions and lessons cannot supply values.
+
+When a single-name question asks for that first missing input and the
+regular catalog has no answer, `ask`, `recall` and `explain` can consult
+the same observations and include the same study. The study cannot
+alter `state`, `answer`, `permissions` or a saved prediction. Choose
+`study` if the catalog already has an answer or to explore a different
+measurement. Read [the example and field definitions](study.md).
 
 ### Read a prediction across revisions
 

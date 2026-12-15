@@ -39,6 +39,7 @@ REQUESTS = [
     ("teach units 0 1", "teach units 0 1"),
     ("teach units 2 5", "teach units 2 5"),
     ("topics", None),
+    ("study units", None),
     ("ask units 4", None),
     ("predict units 4", "predict units 4"),
     ("learn @:14", "learn 14"),
@@ -88,6 +89,7 @@ class ProfileContract(unittest.TestCase):
         view = 3 if followup else {"status": 0, "recall": 3, "explain": 5}.get(argv[1])
         self.assertEqual(run.call_args.kwargs.get("view"), view)
         self.assertEqual(run.call_args.kwargs.get("preview"), 5 if argv[1] == "simulate" else None)
+        self.assertEqual(run.call_args.kwargs.get("study"), "units" if argv[1] == "study" else None)
         self.assertEqual(run.call_args.kwargs.get("probe"), (18, 17) if argv[1] == "probe" else None)
         self.assertEqual(run.call_args.kwargs.get("audit", False), followup or argv[1] in ("recall", "explain"))
         self.assertEqual(commit.call_count, int(publish))

@@ -5267,6 +5267,393 @@ fn usesSource(rows: List, log: List, cube: Int, source: Int, name: Int) -> Bool 
     return false;
 }
 
+// Each table starts with its cell count, followed by (state, symbol, result)
+// triples in observation order. Only the last table returns raw symbols.
+fn studyFilled(n: Int, value: Int) -> List {
+    let result: List = list();
+    while size(result) < n { push(result, value); }
+    return result;
+}
+
+// Intern a nonnegative key with the first label offered. Each index has
+// more than twice as many slots as rows. Row and cell labels fit in 8 bits.
+fn studyIntern(index: List, key: Int, label: Int) -> Int {
+    let slot: Int = key * 7919 % 104729 % size(index);
+    let entry: Int = get(index, slot);
+    while entry >= 0 {
+        if entry / 256 == key { return entry % 256; }
+        slot = (slot + 1) % size(index);
+        entry = get(index, slot);
+    }
+    set(index, slot, key * 256 + label);
+    return label;
+}
+
+// Intern suffixes from right to left. A column identifies a continuation
+// by the first row that exhibited it. The empty suffix has label zero.
+fn studySuffixes(series: List, order: List, rows: Int) -> List {
+    let codes: List = studyFilled(rows, 0);
+    let i: Int = size(order) - 1;
+    while i > 0 {
+        let index: List = studyFilled(2 * rows + 1, -1);
+        let start: Int = 12 - get(order, i);
+        let base: Int = size(codes) - rows;
+        let r: Int = 0;
+        while r < rows {
+            let key: Int = get(codes, base + r) * 10000 + get(series, start + r);
+            push(codes, studyIntern(index, key, r));
+            r = r + 1;
+        }
+        i = i - 1;
+    }
+    return codes;
+}
+
+// Each vertex represents an observed (state, symbol). Two vertices conflict
+// exactly when a shared continuation leads to different observations.
+fn studyColors(series: List, vertices: List, count: Int, codes: List, base: Int) -> List {
+    let rows: Int = size(vertices);
+    let index: List = studyFilled(2 * rows + 1, -1);
+    let byVertex: List = studyFilled(count, -1);
+    let bySuffix: List = studyFilled(rows, -1);
+    let nextVertex: List = list();
+    let nextSuffix: List = list();
+    let r: Int = 0;
+    while r < rows {
+        let v: Int = get(vertices, r);
+        let suffix: Int = get(codes, base + r);
+        let prior: Int = studyIntern(index, v * 256 + suffix, r);
+        push(nextVertex, get(byVertex, v));
+        push(nextSuffix, get(bySuffix, suffix));
+        if prior == r {
+            set(byVertex, v, r);
+            set(bySuffix, suffix, r);
+        } else {
+            if get(series, 12 + prior) != get(series, 12 + r) { return list(); }
+        }
+        r = r + 1;
+    }
+
+    // Store each neighbor once even if multiple suffixes separate the pair.
+    let offsets: List = list();
+    let edges: List = list();
+    let visited: List = studyFilled(count, -1);
+    let v: Int = 0;
+    while v < count {
+        push(offsets, size(edges));
+        r = get(byVertex, v);
+        while r >= 0 {
+            let y: Int = get(series, 12 + r);
+            let other: Int = get(bySuffix, get(codes, base + r));
+            while other >= 0 {
+                let u: Int = get(vertices, other);
+                if get(visited, u) != v && get(series, 12 + other) != y {
+                    push(edges, u);
+                    set(visited, u, v);
+                }
+                other = get(nextSuffix, other);
+            }
+            r = get(nextVertex, r);
+        }
+        v = v + 1;
+    }
+    push(offsets, size(edges));
+
+    // Descending degree, breaking ties by first observation. Prepend in
+    // reverse vertex order so the degree buckets preserve that tie break.
+    let head: List = studyFilled(count, -1);
+    let next: List = studyFilled(count, -1);
+    v = count - 1;
+    while v >= 0 {
+        let degree: Int = get(offsets, v + 1) - get(offsets, v);
+        set(next, v, get(head, degree));
+        set(head, degree, v);
+        v = v - 1;
+    }
+    let colors: List = studyFilled(count, -1);
+    let blocked: List = studyFilled(count, -1);
+    let degree: Int = count - 1;
+    while degree >= 0 {
+        v = get(head, degree);
+        while v >= 0 {
+            let j: Int = get(offsets, v);
+            while j < get(offsets, v + 1) {
+                let used: Int = get(colors, get(edges, j));
+                if used >= 0 { set(blocked, used, v); }
+                j = j + 1;
+            }
+            let label: Int = 0;
+            while get(blocked, label) == v { label = label + 1; }
+            set(colors, v, label);
+            v = get(next, v);
+        }
+        degree = degree - 1;
+    }
+
+    // Give new states consecutive labels in first-use order.
+    let names: List = studyFilled(count, -1);
+    let total: Int = 0;
+    v = 0;
+    while v < count {
+        let color: Int = get(colors, v);
+        if get(names, color) < 0 {
+            set(names, color, total);
+            total = total + 1;
+        }
+        set(colors, v, get(names, color));
+        v = v + 1;
+    }
+    return colors;
+}
+
+fn studyFit(series: List, order: List, end: Int) -> List {
+    let width: Int = size(order);
+    if width < 1 || width > 5 || end <= 12 || end > 256 || end > size(series) {
+        return list();
+    }
+    let i: Int = 0;
+    while i < width {
+        let lag: Int = get(order, i);
+        if lag < 1 || lag > 12 { return list(); }
+        let j: Int = 0;
+        while j < i {
+            if get(order, j) == lag { return list(); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < end {
+        if get(series, i) < 0 || get(series, i) > 9999 { return list(); }
+        i = i + 1;
+    }
+    let rows: Int = end - 12;
+    let codes: List = studySuffixes(series, order, rows);
+    let states: List = studyFilled(rows, 0);
+    let program: List = list();
+    i = 0;
+    while i < width {
+        let index: List = studyFilled(2 * rows + 1, -1);
+        let vertices: List = list();
+        let start: Int = 12 - get(order, i);
+        let first: Int = size(program);
+        let count: Int = 0;
+        push(program, 0);
+        let r: Int = 0;
+        while r < rows {
+            let state: Int = get(states, r);
+            let symbol: Int = get(series, start + r);
+            let cell: Int = studyIntern(index, state * 10000 + symbol, count);
+            push(vertices, cell);
+            if cell == count {
+                push(program, state);
+                push(program, symbol);
+                push(program, get(series, 12 + r));
+                count = count + 1;
+            } else {
+                if i + 1 == width && get(program, first + 3 + 3 * cell) != get(series, 12 + r) {
+                    return list();
+                }
+            }
+            r = r + 1;
+        }
+        set(program, first, count);
+        if i + 1 < width {
+            let colors: List = studyColors(series, vertices, count, codes, (width - i - 1) * rows);
+            if size(colors) == 0 { return list(); }
+            let v: Int = 0;
+            while v < count {
+                set(program, first + 3 + 3 * v, get(colors, v));
+                v = v + 1;
+            }
+            r = 0;
+            while r < rows {
+                set(states, r, get(colors, get(vertices, r)));
+                r = r + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return program;
+}
+
+// Study is a separate read of the same final observations. The host
+// proposes an input order. Origin receives no program or claimed score.
+fn studyPredict(program: List, order: List, series: List, t: Int) -> Int {
+    let state: Int = 0;
+    let pos: Int = 0;
+    let i: Int = 0;
+    while i < size(order) {
+        let x: Int = get(series, t - get(order, i));
+        let stop: Int = pos + 1 + 3 * get(program, pos);
+        pos = pos + 1;
+        while pos < stop && (get(program, pos) != state || get(program, pos + 1) != x) {
+            pos = pos + 3;
+        }
+        if pos >= stop { return -1; }
+        state = get(program, pos + 2);
+        pos = stop;
+        i = i + 1;
+    }
+    return state;
+}
+
+fn studyCopy(series: List, end: Int) -> Int {
+    let best: Int = 0;
+    let highest: Int = -1;
+    let lag: Int = 1;
+    while lag <= 12 {
+        let t: Int = 12;
+        let hits: Int = 0;
+        while t < end {
+            if get(series, t) == get(series, t - lag) { hits = hits + 1; }
+            t = t + 1;
+        }
+        if hits > highest {
+            highest = hits;
+            best = lag;
+        }
+        lag = lag + 1;
+    }
+    return best;
+}
+
+// A complete test checks both windows against persistence and the
+// best delay chosen in the design prefix. Further misses retire the fit.
+fn studyJudge(series: List, order: List, future: List) -> Int {
+    let n: Int = size(series);
+    let end: Int = 36 + 12 * ((n - 48) / 12);
+    let program: List = studyFit(series, order, end);
+    if size(program) == 0 { return fail("Unusable study order."); }
+    let delay: Int = studyCopy(series, end);
+    let trials: List = list();
+    let status: Text = "supported";
+    let lastWins: Int = 0;
+    let copyWins: Int = 0;
+    let t: Int = end;
+    while t < n {
+        let forecast: Int = studyPredict(program, order, series, t);
+        push(trials, forecast);
+        let actual: Int = get(series, t);
+        if t < end + 12 {
+            if actual != forecast { status = "rejected"; }
+            if get(series, t - 1) != actual { lastWins = lastWins + 1; }
+            if get(series, t - delay) != actual { copyWins = copyWins + 1; }
+            if (t - end) % 6 == 5 {
+                if lastWins == 0 || copyWins == 0 { status = "rejected"; }
+                lastWins = 0;
+                copyWins = 0;
+            }
+        } else {
+            if actual != forecast && status == "supported" { status = "retired"; }
+        }
+        t = t + 1;
+    }
+    let y: Int = -1;
+    let conflict: Int = -1;
+    // A later measurement can contradict a rollout across a gap. A
+    // hypothetical value never goes back into the evidence journal.
+    while t < n + 12 && status == "supported" {
+        let step: Int = studyPredict(program, order, series, t);
+        if step < 0 {
+            if t == n { status = "unknown"; }
+            t = n + 12;
+        } else {
+            if t == n { y = step; }
+            let measured: Int = get(future, t - n);
+            if measured != 0 && measured - 1 != step {
+                status = "challenged";
+                y = -1;
+                conflict = t;
+            }
+            push(series, step);
+            t = t + 1;
+        }
+    }
+    writeNumbers(program, 0, size(program));
+    write(cat("|", str(delay)));
+    write("|");
+    writeNumbers(trials, 0, size(trials));
+    write(cat("|", status));
+    write(cat("|", str(y)));
+    print(cat("|", str(conflict)));
+    return 0;
+}
+
+fn examine(input: Text) -> Int {
+    let data: List = list();
+    let pos: Int = 0;
+    while pos < len(input) {
+        let stop: Int = pos;
+        while stop < len(input) && at(input, stop) != 10 { stop = stop + 1; }
+        if stop == len(input) || size(data) >= 275 { return fail("Invalid study input."); }
+        push(data, natural(slice(input, pos, stop), 5));
+        pos = stop + 1;
+    }
+    if size(data) < 2 { return fail("Missing study input."); }
+    let n: Int = get(data, 0);
+    let width: Int = get(data, 1);
+    if n < 48 || n > 256 || width < 1 || width > 5 || size(data) != 14 + n + width {
+        return fail("Invalid study dimensions.");
+    }
+    let series: List = list();
+    let order: List = list();
+    let future: List = list();
+    let i: Int = 2;
+    while i < size(data) {
+        let item: Int = get(data, i);
+        if i < 2 + n {
+            if item > 9999 { return fail("Invalid measurement."); }
+            push(series, item);
+        } else {
+            if i < 2 + n + width {
+                push(order, item);
+            } else {
+                if item > 10000 { return fail("Invalid future measurement."); }
+                push(future, item);
+            }
+        }
+        i = i + 1;
+    }
+    if get(future, 0) != 0 { return fail("Expected a gap."); }
+    return studyJudge(series, order, future);
+}
+
+// Study reads the same live final measurements as ordinary decisions.
+// Sort by the input coordinate. Keep independent reports at the same
+// coordinate in journal order so a contradiction can never disappear.
+fn studyObservations(log: List, name: Int) -> Int {
+    let ids: List = list();
+    let id: Int = 1;
+    while id <= logSize(log) {
+        if event(log, id) == 13 && outerOf(log, id) == name && active(log, id) {
+            let atIndex: Int = size(ids);
+            push(ids, id);
+            while atIndex > 0 && inputOf(log, get(ids, atIndex - 1)) > inputOf(log, id) {
+                set(ids, atIndex, get(ids, atIndex - 1));
+                atIndex = atIndex - 1;
+            }
+            set(ids, atIndex, id);
+        }
+        id = id + 1;
+    }
+    write(cat("study|", nameText(name)));
+    write("|");
+    let i: Int = 0;
+    while i < size(ids) {
+        if i > 0 { write("/"); }
+        id = get(ids, i);
+        write(str(id));
+        write(",");
+        write(str(inputOf(log, id)));
+        write(",");
+        write(str(detail(log, id)));
+        i = i + 1;
+    }
+    print("");
+    return 0;
+}
+
 fn replay(rows: List, log: List, cube: Int, input: Text, engine: Bool) -> Int {
     let epoch: Int = 0;
     let ticks: Int = 0;
@@ -5304,6 +5691,7 @@ fn replay(rows: List, log: List, cube: Int, input: Text, engine: Bool) -> Int {
     if !engine || argc() == 1 { return 0; }
     let target: Text = arg(2);
     let source: Int = 0;
+    if arg(1) == "--study" { return studyObservations(log, nameId(target)); }
     if arg(1) == "--query" {
         if len(target) > 0 && at(target, 0) == 64 {
             source = reference(log, slice(target, 1, len(target)));
@@ -5360,15 +5748,16 @@ fn heldOut(rows: List) -> Int {
 }
 
 fn main() -> Int {
+    if argc() == 1 && arg(0) == "--examine" { return examine(read()); }
     let budget: Int = 2;
     if argc() > 0 {
         let single: Bool = arg(0) == "--one-test" || arg(0) == "--replay" || arg(0) == "--engine";
         let readMode: Bool = arg(1) == "--preview" || arg(1) == "--view";
-        let query: Bool = argc() == 3 && (arg(1) == "--query" || readMode);
+        let query: Bool = argc() == 3 && (arg(1) == "--query" || arg(1) == "--study" || readMode);
         let full: Bool = argc() == 4 && ((readMode && arg(3) == "--current") ||
             (arg(1) == "--view" && arg(3) == "--audit") || arg(1) == "--probe");
         if !(argc() == 1 && single) && !(arg(0) == "--engine" && (query || full)) {
-            fail("Usage: stream [--one-test | --replay | --engine [--query Q | --preview N | --view N [--audit] | --probe N M]]");
+            fail("Usage: stream [--one-test | --replay | --engine [--study NAME | --query Q | --preview N | --view N [--audit] | --probe N M]]");
         }
         budget = 1;
     }

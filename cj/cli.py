@@ -21,6 +21,7 @@ HELP = """Start with ./cj.sh PATH init. Give each later change a unique --op KEY
 
 Read a profile
   status | history | topics
+  study NAME [--reply]       Discover a sequence rule from measurements beginning at input 0
   ask                        Will the cube float?
   ask NAME X                 Evaluate a named relationship
   ask OUTER/INNER X          Evaluate INNER first, then OUTER
@@ -82,10 +83,10 @@ def parse(argv):
     parser.add_argument("--op", metavar="KEY", action="append", help="operation ID for an append or retry")
     parser.add_argument("--at", action="append", help="require the specified PROFILE:REVISION")
     parser.add_argument("--native", action="store_true", help="run native Origin first, then check Fabric")
-    parser.add_argument("--reply", action="store_true", help="print only the reply to an ask command")
+    parser.add_argument("--reply", action="store_true", help="print only the reply to ask or study")
     req = parser.parse_args(argv)
-    if req.reply and req.action != "ask":
-        parser.error("--reply is only available for ask")
+    if req.reply and req.action not in ("ask", "study"):
+        parser.error("--reply is only available for ask or study")
     for name in ("op", "at"):
         values = getattr(req, name)
         if values:
@@ -1493,8 +1494,27 @@ def execute(req):
                   state=view.state)
     if view.receipt is not None:
         result.update(event=view.receipt, duplicate=view.duplicate)
+    elif req.action == "study":
+        result.pop("state")
+        result.update(permissions=dict(answer=False, act=False, lesson=False))
     elif req.action != "init":
         result.update(read_view(req.action, view, req.intent))
+
+    evidence = view.details if req.action == "study" else view.consultation
+    if evidence:
+        from cj import study
+        observations = evidence["observations"]
+        analysis = study.review(observations, native=req.native)
+        subject = evidence["subject"]
+        result["study"] = dict(subject=subject, report=analysis,
+                               observations=[[view.events[i - 1]["id"], x, y]
+                                             for i, x, y in observations])
+        if req.action == "study":
+            result["reply"] = study.explain(subject, analysis)
+        elif req.action == "ask" and req.intent not in SEARCH_INTENTS:
+            if view.state["verdict"] == "conflict" and req.intent is None:
+                result["reply"] = f'The current catalog cannot resolve {subject}({view.state["input"]}).'
+            result["reply"] += " " + study.explain(subject, analysis)
     return result
 
 

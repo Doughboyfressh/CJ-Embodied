@@ -73,6 +73,15 @@ python3 tests/constructor_build.py
 python3 tests/constructor_probe.py
 python3 tests/constructor_control.py
 python3 tests/profile_constructor.py
+python3 tests/study_representation.py
+python3 tests/study_primitives.py
+python3 tests/study_criteria.py
+python3 tests/study_experiment.py
+python3 tests/study_search.py
+python3 tests/study_probe.py
+python3 tests/study_wire.py
+python3 tests/study_origin.py
+python3 tests/profile_study.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do
