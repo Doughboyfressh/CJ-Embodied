@@ -178,8 +178,13 @@ in `strategy.utility.weights` and the result of this stage in
 If no two-input program fits, CJ can [find the minimum set of earlier
 states needed to separate conflicting outcomes](boundary.md) and learn
 an equation on those inputs. A passing equation uses the same weight
-rule and the same optimizer. The final weights are available in
-`strategy.boundary.weights`.
+rule and the same optimizer. The result is in `strategy.boundary.weights`.
+
+If neither kind of equation fits and identical six-group histories
+give opposite results, CJ can [learn how events act on hidden states](language.md).
+The same planner tests the predicted group. At 28 or more eligible
+solutions, `strategy.language.weights` always gives the final weights.
+The optional paired test changes no evidence or permissions.
 
 ## Results and limits
 

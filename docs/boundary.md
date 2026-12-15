@@ -196,6 +196,11 @@ why CJ abstains even with a perfect continuation. **Five inputs are
 attainable** under these constraints. The mathematical machinery is
 established. CJ discovers an equation and its checks for this task.
 
+When neither the two-input learner nor the wider equation fits,
+CJ can [learn a state machine and derive its operations](language.md).
+This next experiment keeps the same evidence and planner. The comparison
+below continues to measure the wider equations in isolation.
+
 ## Population comparison
 
 The [replay](../tools/replay_boundary.py) uses 512 histories per family,

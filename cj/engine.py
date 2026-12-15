@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from collections import Counter
+from functools import lru_cache
 from itertools import chain, combinations, combinations_with_replacement, permutations, product
 from math import prod
 from pathlib import Path
@@ -1171,6 +1172,90 @@ def _fit_boundary(history: list, n: int, lessons: list) -> Optional[dict]:
                 recoverable=recoverable, witnesses=witnesses, checks=_boundary_checks(points, relations))
 
 
+@lru_cache(maxsize=3)
+def _action_graphs(size: int) -> tuple:
+    """Enumerate rooted binary transition graphs independently of the evidence."""
+    # Every edge must be observed, so every state is reachable from zero.
+    # Number states in breadth-first order, visiting event 0 before event 1.
+    # This gives one graph per isomorphism class, even when the actual
+    # observations visit the states in a different order.
+    def grow(cells, seen):
+        if len(cells) == 2 * seen:
+            if seen == size:
+                yield cells
+            return
+        for target in range(min(size, seen + 1)):
+            yield from grow((*cells, target), max(seen, target + 1))
+
+    return tuple(grow((), 1))
+
+
+def _distinguish(outputs: list, transitions: list, a: int, b: int) -> list:
+    """Shortest event sequence proving that two hidden states differ."""
+    # Start with the two output classes. Until all states are separated,
+    # each extra event must refine the partition of a minimal machine.
+    for length in range(len(outputs) - 1):
+        for word in product((0, 1), repeat=length):
+            left, right = a, b
+            for event in word:
+                left, right = transitions[left][event], transitions[right][event]
+            if outputs[left] != outputs[right]:
+                return list(word)
+    raise ValueError("Indistinguishable states in a minimum machine")
+
+
+def _fit_language(history: list, n: int, lessons: list) -> Optional[dict]:
+    """Find a unique smallest graph after proving a six-output rule impossible."""
+    if n != 4 or len(set(history)) != n:
+        return None
+    codes = ((0, 0, 1, 1), (0, 1, 0, 1), (0, 1, 1, 0))
+    cases = []
+    for classes in codes:
+        trace = [classes[i - 1] for i in history]
+        if not 2 <= sum(trace[6:]) <= 10:
+            continue
+        conflict = next(([lessons[i], lessons[j]] for i, j in combinations(range(6, 18), 2)
+                         if trace[i] != trace[j] and trace[i - 6:i] == trace[j - 6:j]), None)
+        if not conflict:
+            continue
+        # The two choices of event differ by XOR with the current output.
+        # Swapping the edges of output-one states makes them equivalent.
+        events = next(code for code in codes if code != classes)
+        steps = [(events[i - 1], y) for i, y in zip(history, trace[1:])]
+        cases.append((classes, events, conflict, trace[0], steps))
+
+    for size in (2, 3, 4):
+        winner = None
+        for classes, events, conflict, initial, steps in cases:
+            for graph in _action_graphs(size):
+                state = 0
+                labels = {0: initial}
+                counts = [0] * (2 * size)
+                for event, output in steps:
+                    cell = 2 * state + event
+                    counts[cell] += 1
+                    state = graph[cell]
+                    if labels.setdefault(state, output) != output:
+                        break
+                else:
+                    if 0 in counts:
+                        continue
+                    if winner:
+                        return None  # Even an exact fit can be ambiguous.
+                    # Translate breadth-first numbering back to visit order.
+                    order = {key: i for i, key in enumerate(labels)}
+                    transitions = [[order[graph[2 * q + e]] for e in (0, 1)] for q in labels]
+                    winner = dict(classes=list(classes), events=list(events), outputs=list(labels.values()),
+                                  transitions=transitions, counts=[counts[2 * q:2 * q + 2] for q in labels],
+                                  conflict=conflict)
+        if winner:
+            winner["distinctions"] = [
+                [a, b, _distinguish(winner["outputs"], winner["transitions"], a, b)]
+                for a, b in combinations(range(size), 2)]
+            return winner
+    return None
+
+
 def _representation_status(trials: list, reports: dict) -> tuple:
     def wins(rows):
         total = sum(r["cost"] for r in rows)
@@ -1296,36 +1381,54 @@ class _SearchReview:
                     checked.add(key)
 
     def _representation(self, sequence: list, base: dict, reports: dict, claims: list,
-                        *, boundary: bool = False) -> dict:
-        weights = reports["representation" if boundary else "utility"]["weights"]
+                        kind: str) -> dict:
+        predecessor = {"representation": "utility", "boundary": "representation", "language": "boundary"}
+        weights = reports[predecessor[kind]]["weights"]
         n = len(weights)
         prior = reports["evolution"]["trials"]
         first = len(sequence) - len(prior)
         program = None
         if max(base.values()) > 1:
             history = sequence[first - 18:first]
-            if not boundary:
+            if kind == "representation":
                 program = _fit_representation(history, n)
             elif reports["representation"]["program"] is None:
                 lessons = [e["lesson"] for e in reports["evaluation"]["episodes"]]
-                program = _fit_boundary(history, n, lessons[first - 18:first])
+                if kind == "boundary":
+                    program = _fit_boundary(history, n, lessons[first - 18:first])
+                elif reports["boundary"]["program"] is None:
+                    program = _fit_language(history, n, lessons[first - 18:first])
                 if program:
                     self._check_baselines(sequence, first, lessons)
         status, encoded, trials = "none", "-", []
-        operands, members = [], []
+        context = dict(state=None) if kind == "language" else dict(operands=[])
+        members = []
         predicted = retired = None
         if program:
-            classes, lags, counts = program["classes"], program["lags"], program["counts"]
+            classes, counts = program["classes"], program["counts"]
             trace = [classes[i - 1] for i in sequence]
+            if kind == "language":
+                # At each trial the machine has consumed only earlier events.
+                # Keep replaying even a failed program for the retirement audit.
+                events, outputs = program["events"], program["outputs"]
+                states = [0]
+                for candidate in sequence[first - 18:]:
+                    event = events[candidate - 1]
+                    states.append(program["transitions"][states[-1]][event])
+            else:
+                lags = program["lags"]
 
             def predict(pos):
+                if kind == "language":
+                    q = states[pos - first + 18]
+                    return outputs[q], dict(state=q)
                 inputs = [trace[pos - lag] for lag in lags]
-                if boundary:
+                if kind == "boundary":
                     x = sum(bit << i for i, bit in enumerate(inputs))
                     result = sum(x & term == term for term in program["terms"]) % 2
-                    return inputs, result, counts[x] == 0
+                    return result, dict(operands=inputs, inferred=counts[x] == 0)
                 left, right = inputs
-                return inputs, program["table"][left][right], counts[left][right] == 0
+                return program["table"][left][right], dict(operands=inputs, inferred=counts[left][right] == 0)
 
             # A predicted class changes weights throughout the tree. Verify
             # each distinct plan once and reuse its depths on every trial.
@@ -1335,19 +1438,22 @@ class _SearchReview:
                 root, forced = self._check_plan(plans[state])
                 depths[state] = forced[root]
             for pos, old in enumerate(prior, first):
-                inputs, state, inferred = predict(pos)
+                state, details = predict(pos)
                 target = sequence[pos]
                 phase = "check" if old["phase"] == "fit" else old["phase"]
-                trials.append(dict(lesson=old["lesson"], phase=phase, operands=inputs,
+                trials.append(dict(lesson=old["lesson"], phase=phase,
                                    predicted=state, actual=trace[pos], cost=depths[state][target],
-                                   baseline=old["baseline"], uniform=base[target],
-                                   inferred=inferred))
+                                   baseline=old["baseline"], uniform=base[target], **details))
             status, retired = _representation_status(trials, reports)
-            operands, predicted, _ = predict(len(sequence))
+            predicted, context = predict(len(sequence))
+            context.pop("inferred", None)
             members = [i for i, code in enumerate(classes, 1) if code == predicted]
             if status == "active":
                 weights = plans[predicted]
-            if boundary:
+            if kind == "language":
+                fields = [len(outputs), *classes, *events, *outputs,
+                          *chain(*program["transitions"]), context["state"]]
+            elif kind == "boundary":
                 mask = sum(1 << (lag - 1) for lag in lags)
                 terms = program["terms"]
                 fields = [mask, program["degree"], program["recoverable"], sum(c > 0 for c in counts),
@@ -1357,10 +1463,10 @@ class _SearchReview:
                 fields = [len(table), *lags, *classes, *chain(*table), *chain(*counts), predicted]
             encoded = ",".join(map(str, fields))
         if claims != [str(_PROPOSAL_STATES.index(status)), ",".join(map(str, weights)), encoded]:
-            raise ValueError("Inconsistent search boundary" if boundary else "Inconsistent search representation")
-        report = dict(status=status, weights=weights, program=program, operands=operands,
+            raise ValueError(f"Inconsistent search {kind}")
+        report = dict(status=status, weights=weights, program=program, **context,
                       predicted=predicted, members=members, trials=trials, retired=retired)
-        if boundary and status == "active":
+        if kind == "boundary" and status == "active":
             # Only explain a verified decision. Never feed later observations
             # or the rival back into selection, scoring or the question tree.
             limit = _extrapolation(program, trace, lessons, first - 12)
@@ -1390,7 +1496,10 @@ class _SearchReview:
         earliest = start
         evolution = None
         if k >= 28:
-            if len(extra) != 24 or extra[0] != "boundary":
+            if len(extra) != 28 or extra[0] != "language":
+                raise ValueError("Missing or malformed search language")
+            language, extra = extra[1:4], extra[4:]
+            if extra[0] != "boundary":
                 raise ValueError("Missing or malformed search boundary")
             boundary, extra = extra[1:4], extra[4:]
             if extra[0] != "representation":
@@ -1447,11 +1556,23 @@ class _SearchReview:
                 actual = reports["utility"]["weights"]
                 if any(w != 1 for w in actual):
                     self._check_plan(actual)
-                reports["representation"] = self._representation(
-                    sequence, forced[uniform], reports, representation)
-                reports["boundary"] = self._representation(
-                    sequence, forced[uniform], reports, boundary, boundary=True)
-                actual = reports["boundary"]["weights"]
+                for kind, claims in (("representation", representation), ("boundary", boundary),
+                                     ("language", language)):
+                    reports[kind] = self._representation(sequence, forced[uniform], reports, claims, kind)
+                proposal = reports["language"]
+                if proposal["program"]:
+                    from cj.algebra import describe, experiment
+                    algebra = describe(proposal["program"], sequence[first - 18:])
+                    if algebra["maps"][algebra["current"]][0] != proposal["state"]:
+                        raise ValueError("Event composition disagrees with state replay")
+                    # Seven monitored solutions fit before the next review.
+                    # A hypothetical test has no role in choosing the plan.
+                    if proposal["status"] == "active" and len(proposal["trials"]) == 10:
+                        test = experiment(proposal["program"], proposal["state"])
+                        if test:
+                            algebra["experiment"] = test
+                    reports["algebra"] = algebra
+                actual = proposal["weights"]
         return actual, reports
 
 

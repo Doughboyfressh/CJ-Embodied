@@ -60,6 +60,11 @@ python3 tests/boundary_wire.py
 python3 tests/boundary_limits.py
 python3 tests/boundary_trials.py
 python3 tests/profile_boundary.py
+python3 tests/language_wire.py
+python3 tests/language_limits.py
+python3 tests/language_trials.py
+python3 tests/language_memory.py
+python3 tests/profile_language.py
 python3 tests/profile_atomic.py
 python3 tests/arithmetic.py
 for src in examples/*.ori; do

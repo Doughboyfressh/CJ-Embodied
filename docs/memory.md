@@ -192,6 +192,7 @@ After the [nested discovery](recursive.md) example, try these forms.
 | `"How did you invent the search for PROFILE:N?"` | Explain the [estimated saving from a different first question](utility.md), the equation and the evidence for each term. |
 | `"How did you represent experience for PROFILE:N?"` | Explain [which solutions share a state](representation.md), how two states combine, the evidence for each result and the effect on the search. |
 | `"How did you change your learning limits for PROFILE:N?"` | Show [why CJ needed more inputs](boundary.md), the lessons justifying each input, an equation and a consistency check. |
+| `"How did you replace the math for PROFILE:N?"` | Explain [the conflicting histories, learned transitions and memory requirement](language.md). Show the proposed paired test when one exists. |
 | `"What would change without PROFILE:M for PROFILE:N?"` | Probe prediction N without report M. |
 
 Named lookups require exactly one match for each reference. Use IDs if
@@ -388,7 +389,7 @@ candidates, which may still tie.
 With at least three comparable solutions, `strategy.evaluation` gives
 the winning baseline `policy`, its `weights` in candidate order and
 question totals in `scores`. For the weights used in `strategy.cost`
-look first in `strategy.boundary`, then `strategy.representation`,
+look first in `strategy.language`, then `strategy.boundary`, `strategy.representation`,
 `strategy.utility`, `strategy.evolution`,
 `strategy.revision` and `strategy.evaluation` in that order.
 Use the first section present. Each method
@@ -455,8 +456,8 @@ comparison. A search requiring only one question skips the fit.
 With the same 28 eligible solutions, `strategy.boundary` reports
 [the search for a wider rule](boundary.md). CJ tries it only if the
 two-input learner found no program. It uses the same status codes,
-trial fields and retirement rule. Its `weights` are the final weights,
-even when it makes no proposal. In that case `program` is `null`.
+trial fields and retirement rule. Its `weights` give the recommendation
+after checking wider equations. Without a proposal `program` is `null`.
 
 | Program field | Meaning |
 |---|---|
@@ -480,6 +481,34 @@ all degrees below `degree`. The alternative `terms` describe an equation
 of that degree agreeing on the observed inputs and reversing the new
 answer. The grouping and lags stay fixed. This read-only explanation
 is absent for known inputs and inactive proposals.
+
+With at least 28 eligible solutions, `strategy.language` records the
+[finite state experiment](language.md) and the final `weights`. The
+previous two methods must have no fit. The same status codes, phases,
+question counts and retirement rule apply. `state` gives the hidden
+state before a solution and `predicted` the group it predicts. Each
+trial records both fields, the observed group in `actual` and the
+lesson ID. `members` lists the one-based candidate numbers in today's
+proposed group. A missing program gives null state and prediction.
+
+| Program field | Meaning |
+|---|---|
+| `classes`, `events` | Group and event for each of the four alternatives in candidate order. |
+| `outputs`, `transitions` | Predicted group and two successors per state, indexed from zero. |
+| `counts` | Observed transitions by state and event over the 17 design steps. |
+| `conflict` | Two lesson IDs with identical preceding six groups and different outcomes. |
+| `distinctions` | For each state pair, the shortest sequence of events that separates the predictions. An empty sequence means the predictions already differ. |
+
+When a machine fits, `strategy.algebra` describes the transformations
+it generates, even if the search later rejects it.
+
+| Algebra field | Meaning |
+|---|---|
+| `maps`, `words` | For each transformation, the destination of every starting state and a shortest event sequence producing it. The empty word is the identity. |
+| `append`, `current` | Transformation indices after appending each event, and the index for all observed events since the design window began. |
+| `commute`, `reset` | Whether reversing 01 to 10 preserves every destination, and a shortest event sequence erasing the initial state, if any. |
+| `memory` | Minimum sufficient number of recent candidate identities in `limit`, or null when unbounded. Two `prefixes` reach `starts`. Repeating `loop` and following `suffix` gives opposite `predictions`. The loop is empty for a finite limit. These sequences contain one-based candidate numbers. |
+| `experiment` | Optional test immediately after promotion. Try each of two `choices` separately followed by the same six solutions in `suffix`. The proposed next groups are in `predictions`. Neither branch supplies evidence. |
 
 These are read-time suggestions. A later lesson can influence their
 order even when the target's scope is frozen. It cannot add a new

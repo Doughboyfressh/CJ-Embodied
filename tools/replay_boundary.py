@@ -8,7 +8,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from replay_utility import ROOT, STATES, audit, follow
+from replay_utility import ROOT, STATES, audit, check_grouped_tree, follow
 from boundary_trials import BoundaryTrials, RULES, forecast, number
 from cj import engine
 from evolution_trials import paths, prepare
@@ -49,7 +49,7 @@ def teacher(family, seed):
     return "".join(rng.choice(members[bit]) for bit in trace), (classes, lags, table)
 
 
-def check_plan(wire, report, override):
+def check_plan(wire, report, override, *, past=None, examples=None):
     """Compare the native model and every path with the independent enumeration."""
     header, claims = wire.split(":boundary:")
     status, weights, encoded = claims.split(":representation:")[0].split(":")
@@ -66,6 +66,13 @@ def check_plan(wire, report, override):
             or weights != ",".join(map(str, report["weights"]))):
         raise ValueError("Incorrect boundary program or deployment")
     routes = paths(tuple(report["weights"]))
+    if ":language:4:" in header:
+        # Preserve the isolated boundary costs even when a later machine
+        # actually controls the tree. Verify that deployment independently.
+        if past is None or examples is None or override is not None or program:
+            raise ValueError("Cannot justify a language intervention")
+        check_grouped_tree(header, past, examples)
+        return list(map(len, routes))
     nodes = [node.split(",") for node in header.split(":")[10].split("/")]
     actual = [[int(node[1]) for node in nodes if len(node) > 1 and int(node[0]) & (1 << i)]
               for i in range(4)]
@@ -88,7 +95,7 @@ def measure(case):
     learn, wire = audit(current, log, len(log))
     if learn:
         raise ValueError("Premature permission to save")
-    costs = check_plan(wire, ref, override)
+    costs = check_plan(wire, ref, override, past=past, examples=examples)
     old_tree = paths(tuple(prior["weights"]))
     before = DEPTHS[override] if override is not None else list(map(len, old_tree))
     index = RULES.index(key)

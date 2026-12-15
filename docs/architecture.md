@@ -282,6 +282,23 @@ and retirement path. No rule gets to try a larger model after seeing the
 answers in the comparison windows. A later scheduled review may shrink
 the rule as well as expand it. The journal format stays unchanged.
 
+### Replacing fixed inputs with learned state
+
+When neither earlier representation fits, [Axiom can learn a finite
+action](language.md). It searches for a unique smallest machine by
+merging prefixes with compatible outcomes and transitions. Origin
+encodes each transformation as the destinations of every possible
+initial state. Appending events until no new maps appear gives a closed
+set of operations. The planner reads the image of state zero.
+
+The host independently enumerates rooted graphs and checks the
+emissions and transition counts. It compares direct replay with
+[composition of the learned maps](../cj/algebra.py). A paired walk
+calculates the exact length of recent history sufficient under the
+model or exhibits a loop that defeats any fixed length. A proposed
+experiment uses two hypothetical histories and cannot create lessons.
+The profile still stores the original evidence alone.
+
 ### Revising a decision
 
 A new observation can force a longer program or a different search

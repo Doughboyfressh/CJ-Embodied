@@ -74,17 +74,29 @@ def follow(program, log, value, key, root):
     raise ValueError("Unsolved schedule")
 
 
-def check_grouped_tree(header, past, examples, evo, earlier):
+def check_grouped_tree(header, past, examples, evo=None, earlier=False):
     """Verify a later representation without crediting it to an older learner."""
-    from representation_trials import oracle
-
-    report = oracle(past, examples, RULES, evo["trials"], evo["weights"], earlier)
-    marker = ":representation:4:"
-    if ":boundary:4:" in header:
-        from boundary_trials import oracle as wider
-        marker = ":boundary:4:"
-        report = wider(past, examples, evo["trials"], report["weights"], earlier,
-                       blocked=report["program"] is not None)
+    if ":language:4:" in header:
+        from language_trials import forecast as replacement
+        marker = ":language:4:"
+        # The independent replay also checks that neither earlier model fit.
+        report = replacement(past, examples)[0]
+        model = report["program"]
+        if earlier or report["status"] != "active":
+            raise ValueError("Unverified language intervention")
+        fields = [len(model["outputs"]), *model["classes"], *model["events"], *model["outputs"],
+                  *itertools.chain(*model["transitions"]), report["state"]]
+        if header.split(marker)[1].split(":")[1] != ",".join(map(str, fields)):
+            raise ValueError("Unexpected machine or hidden state")
+    else:
+        from representation_trials import oracle
+        report = oracle(past, examples, RULES, evo["trials"], evo["weights"], earlier)
+        marker = ":representation:4:"
+        if ":boundary:4:" in header:
+            from boundary_trials import oracle as wider
+            marker = ":boundary:4:"
+            report = wider(past, examples, evo["trials"], report["weights"], earlier,
+                           blocked=report["program"] is not None)
     weights = list(map(int, header.split(marker)[1].split(":")[0].split(",")))
     tree = [list(map(int, node.split(","))) for node in header.split(":")[10].split("/")]
     routes = [[x[1] for x in tree if len(x) > 1 and x[0] & (1 << j)] for j in range(4)]
@@ -107,7 +119,7 @@ def compare(case):
     code, weights, law, _ = section.split(":", 3)
     active = ref["status"] == "active"
     root = ref["input"] if active else control[0][0]
-    grouped = ":representation:4:" in header or ":boundary:4:" in header
+    grouped = ":representation:4:" in header or ":boundary:4:" in header or ":language:4:" in header
     if grouped:
         check_grouped_tree(header, past, examples, evo, superseded or active)
     if (learn or (not grouped and int(header.split(":")[1]) != root) or STATES[int(code)] != ref["status"]

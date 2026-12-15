@@ -14,7 +14,8 @@ from cj import engine, store
 
 
 QUESTION = "Will the cube float?"
-REVIEW_INTENTS = ("evaluation", "revision", "evolution", "utility", "representation", "boundary")
+MODEL_INTENTS = ("representation", "boundary", "language")
+REVIEW_INTENTS = ("evaluation", "revision", "evolution", "utility", *MODEL_INTENTS)
 SEARCH_INTENTS = ("search", *REVIEW_INTENTS)
 HELP = """Start with ./cj.sh PATH init. Give each later change a unique --op KEY.
 
@@ -37,6 +38,7 @@ Read a profile
   ask "How did you invent the search for PROFILE:N?" --reply
   ask "How did you represent experience for PROFILE:N?" --reply
   ask "How did you change your learning limits for PROFILE:N?" --reply
+  ask "How did you replace the math for PROFILE:N?" --reply
   ask "What would change without PROFILE:M for PROFILE:N?" --reply
   ask "Why did you predict 2401 for z of 3?" --reply
   ask "What would change without scale of 1 for z of 3?" --reply
@@ -106,6 +108,7 @@ def parse(argv):
         review = re.fullmatch(r"How did you (evaluate|revise|improve|invent) the search for (\S+)\?", text)
         representation = re.fullmatch(r"How did you represent experience for (\S+)\?", text)
         boundary = re.fullmatch(r"How did you change your learning limits for (\S+)\?", text)
+        language = re.fullmatch(r"How did you replace the math for (\S+)\?", text)
         without = re.fullmatch(r"What would change without (\S+) for (\S+)\?", text)
         named_why = re.fullmatch(r"Why did you predict (-?[0-9]+) for ([a-z]{1,8}) of ([0-9]+)\?", text)
         named_without = re.fullmatch(r"What would change without ([a-z]{1,8}) of ([0-9]+) "
@@ -138,6 +141,9 @@ def parse(argv):
         elif boundary:
             req.intent = "boundary"
             req.args = [boundary[1]]
+        elif language:
+            req.intent = "language"
+            req.args = [language[1]]
         elif without:
             req.intent = "without"
             req.action = "probe"
@@ -741,7 +747,7 @@ def utility_note(strategy, view, *, detailed=False):
     program = report["program"]
     status = report["status"]
     weights = ", ".join(map(str, report["weights"]))
-    replaced = any(strategy.get(key, {}).get("status") == "active" for key in ("representation", "boundary"))
+    replaced = any(strategy.get(key, {}).get("status") == "active" for key in MODEL_INTENTS)
     current = (f"Before grouping alternatives, the planner proposed weights of {weights}."
                if replaced else f"Current weights in alternative order are {weights}.")
     if program is None:
@@ -834,6 +840,8 @@ def representation_note(strategy, view, *, detailed=False):
     if program is None:
         if strategy.get("boundary", {}).get("program"):
             return "No two-input representation qualified. " + boundary_note(strategy, view, detailed=detailed)
+        if strategy.get("language", {}).get("program"):
+            return language_note(strategy, view, detailed=detailed)
         weights = ", ".join(map(str, report["weights"]))
         return ("No representation qualified. CJ needs a search with more than one question, "
                 "examples of every alternative and a rule that fits the evidence. A wider rule also needs "
@@ -881,6 +889,8 @@ def boundary_note(strategy, view, *, detailed=False):
             return ("The two-input representation already fits the design cases. "
                     "CJ keeps the two-input limit for this review. "
                     + representation_note(strategy, view, detailed=detailed))
+        if strategy.get("language", {}).get("program"):
+            return language_note(strategy, view, detailed=detailed)
         weights = ", ".join(map(str, report["weights"]))
         return ("No wider rule qualified. CJ requires evidence that two inputs are insufficient, "
                 "a unique rule and a way to check its predictions across different inputs. "
@@ -932,19 +942,135 @@ def boundary_note(strategy, view, *, detailed=False):
     return state_proposal(lines, prediction, report, view, detailed)
 
 
-def state_proposal(lines, prediction, report, view, detailed):
-    """Both learned state models share the same checks and deployment policy."""
+def algebra_note(algebra):
+    """Illustrate identities on the whole machine, including unvisited event sequences."""
+    words, append, maps = algebra["words"], algebra["append"], algebra["maps"]
+    lines = [f"Event sequences produce {len(maps)} distinct transformations. "
+             "Two sequences count as equal if they end in the same state from every starting state."]
+    if algebra["commute"]:
+        lines.append("Events 0 then 1 and 1 then 0 always have the same effect.")
+    else:
+        start = words.index("")
+        first = maps[append[append[start][0]][1]]
+        second = maps[append[append[start][1]][0]]
+        i = next(i for i, pair in enumerate(zip(first, second)) if pair[0] != pair[1])
+        lines.append(f"Events 0 then 1 and 1 then 0 take state {i} to different states, "
+                     f"{first[i]} and {second[i]} respectively.")
+    reset = algebra["reset"]
+    if reset is None:
+        lines.append("No event sequence takes every starting state to a single state.")
+    else:
+        target = maps[words.index(reset)][0]
+        lines.append(f"The shortest reset sequence is {reset}. It takes every starting state to state {target}.")
+    # Prefer a return to the starting state, then a short example.
+    reductions = [(len(words[j]), len(word), word + str(bit), words[j])
+                  for word, row in zip(words, append) for bit, j in enumerate(row)
+                  if len(words[j]) <= len(word)]
+    _, _, longer, shorter = min(reductions)
+    if shorter:
+        lines.append(f"Events {longer} have the same effect as {shorter} from every starting state.")
+    else:
+        lines.append(f"Applying {longer} returns every state to itself.")
+    current = words[algebra["current"]]
+    if current:
+        lines.append(f"The full event sequence since fitting began has the same effect as {current}.")
+    else:
+        lines.append("The full event sequence since fitting began returns every state to itself.")
+    if "memory" in algebra:
+        memory = algebra["memory"]
+        limit = memory["limit"]
+        if limit is None:
+            a, b = memory["starts"]
+            lines.append(f'Within this machine, no fixed number of recent solutions suffices. '
+                         f'From states {a} and {b}, repeat alternatives {memory["loop"]} any number '
+                         f'of times, then follow {memory["suffix"]}. The same ending gives different '
+                         'predictions for the next group.')
+        elif limit == 1:
+            lines.append("Within this machine, the most recent solution alone determines the next group.")
+        else:
+            lines.append(f'Within this machine, the last {limit} solutions determine the next group. '
+                         f'One fewer can leave both groups possible, as when the last alternatives '
+                         f'are {memory["suffix"]}.')
+    return " ".join(lines)
+
+
+def language_note(strategy, view, *, detailed=False):
+    report = strategy.get("language")
+    if report is None:
+        intro = "Testing a replacement for the current math requires at least 28 eligible lessons."
+        if "evaluation" in strategy:
+            intro += f' This search has {len(strategy["evaluation"]["episodes"])}.'
+        return intro
+    program = report["program"]
+    if program is None:
+        for key, explain in (("representation", representation_note), ("boundary", boundary_note)):
+            if strategy[key]["program"]:
+                return ("An earlier rule fit the design cases. CJ cannot use later checks to choose "
+                        "a replacement. " + explain(strategy, view, detailed=detailed))
+        weights = ", ".join(map(str, report["weights"]))
+        return ("No state machine qualified. CJ needs four alternatives, a search requiring more than "
+                "one question, conflicting outcomes after the same six groups and a unique smallest "
+                "machine with two to four states and evidence for every transition. "
+                f"Current weights in alternative order are {weights}.")
+
+    classes = program["classes"]
+    lines = [f'The learned state machine is {report["status"]}. '
+             f'In alternative order, groups are {classes} and events are {program["events"]}.',
+             "Event 0 means the first member of a group and event 1 the second. "
+             "CJ predicts a group before seeing the solution, then uses its event to change state."]
+    if detailed:
+        episodes = strategy["evaluation"]["episodes"]
+        positions = {row["lesson"]: i for i, row in enumerate(episodes)}
+        a, b = program["conflict"]
+        i, j = positions[a], positions[b]
+        candidates = [row["candidate"] for row in episodes]
+        groups = [classes[c - 1] for c in candidates]
+        lines.append(f'Lessons {view.events[a - 1]["id"]} and {view.events[b - 1]["id"]} followed the same six '
+                     f'groups {groups[i - 6:i]} but gave groups {groups[i]} and {groups[j]}. '
+                     "For this grouping no rule using only those six groups can predict both outcomes.")
+        if candidates[i - 6:i] == candidates[j - 6:j]:
+            lines.append(f"Even the six alternatives were identical in order, {candidates[i - 6:i]}. "
+                         "Distinguishing these cases requires information from further back.")
+        lines.append("CJ started in state 0. The 18 design lessons identified a unique smallest machine "
+                     "among the eligible machines with two to four states. CJ observed every transition "
+                     "and froze the machine before the checks.")
+        for state, row in enumerate(program["transitions"]):
+            lines.append(f'- State {state} predicts group {program["outputs"][state]}. '
+                         f'Events 0 and 1 lead to states {row}, with counts {program["counts"][state]}.')
+        for left, right, word in program["distinctions"]:
+            if word:
+                lines.append(f"- States {left} and {right} predict the same group now. "
+                             f"The shortest event sequence that separates their predictions is {word}.")
+        lines.append(algebra_note(strategy["algebra"]))
+        test = strategy["algebra"].get("experiment")
+        if test:
+            left, right = test["choices"]
+            a, b = test["predictions"]
+            lines.append(f"A possible test starts two copies with alternatives {left} and {right}. "
+                         f"Give both the same six later solutions {test['suffix']}. "
+                         f"CJ predicts group {a} in the first case and group {b} in the second. "
+                         "These are hypothetical solutions. They add no evidence.")
+        lesson = episodes[-1]["lesson"]
+        event = program["events"][candidates[-1] - 1]
+        lines.append(f'Lesson {view.events[lesson - 1]["id"]} supplied event {event}, taking the machine '
+                     f'from state {report["trials"][-1]["state"]} to state {report["state"]}.')
+    prediction = f'The current state {report["state"]}'
+    return state_proposal(lines, prediction, report, view, detailed, outcome="group")
+
+
+def state_proposal(lines, prediction, report, view, detailed, *, outcome="state"):
+    """All learned state models share the same checks and deployment policy."""
     status = report["status"]
     classes = report["program"]["classes"]
     weights = ", ".join(map(str, report["weights"]))
     current = f"Current weights in alternative order are {weights}."
     members = joined(list(map(str, report["members"])))
     kind = "alternative" if len(report["members"]) == 1 else "alternatives"
-    lines.append(f'{prediction} predicts state {report["predicted"]}. '
+    lines.append(f'{prediction} predicts {outcome} {report["predicted"]}. '
                  f'The proposal gives weight {len(classes) + 1} to '
                  f'{kind} {members} and 1 to all others.')
     if detailed:
-        lines.append("In each replay, the proposal must predict every state correctly and use fewer "
+        lines.append(f"In each replay, the proposal must predict every {outcome} correctly and use fewer "
                      "questions in total than both the rolling baseline and the equal-weight search.")
         for phase, title in (("check", "Six checks"), ("validation", "Four validation trials")):
             rows = [row for row in report["trials"] if row["phase"] == phase]
@@ -955,10 +1081,10 @@ def state_proposal(lines, prediction, report, view, detailed):
     if status == "retired":
         ref = report["retired"]
         row = next(row for row in report["trials"] if row["lesson"] == ref)
-        lines.append(f'On lesson {view.events[ref - 1]["id"]}, the proposal predicted state {row["predicted"]} '
-                     f'and the solution had state {row["actual"]}. Question counts were proposal {row["cost"]}, '
+        lines.append(f'On lesson {view.events[ref - 1]["id"]}, the proposal predicted {outcome} {row["predicted"]} '
+                     f'and the solution had {outcome} {row["actual"]}. Question counts were proposal {row["cost"]}, '
                      f'baseline {row["baseline"]}, uniform {row["uniform"]}. '
-                     "A wrong state or a longer search retires the proposal.")
+                     f"A wrong {outcome} or a longer search retires the proposal.")
     elif status == "superseded":
         lines.append("The proposal passed. An earlier strategy is active and keeps priority.")
     if status == "active":
@@ -1020,10 +1146,9 @@ def search_note(strategy, view=None, *, intent="search"):
             kind = ("rule", "test", "combination of tests")[len(operators[i - 1]["tests"])]
             matches.append(f"Alternative {i} uses the same {kind} as {joined(names)}.")
     notes = []
-    if intent == "boundary":
-        notes.append(boundary_note(strategy, view, detailed=True))
-    elif intent == "representation":
-        notes.append(representation_note(strategy, view, detailed=True))
+    model_notes = {"representation": representation_note, "boundary": boundary_note, "language": language_note}
+    if intent in model_notes:
+        notes.append(model_notes[intent](strategy, view, detailed=True))
     elif intent == "evolution" and "evolution" in strategy:
         notes.append(evolution_note(strategy, view, standalone=True))
     elif intent != "utility" or "utility" not in strategy:
@@ -1033,12 +1158,12 @@ def search_note(strategy, view=None, *, intent="search"):
             notes.append(revision_note(strategy, view))
         if "evolution" in strategy or intent == "evolution":
             notes.append(evolution_note(strategy, view))
-    if intent not in ("representation", "boundary") and ("utility" in strategy or intent == "utility"):
+    if intent not in model_notes and ("utility" in strategy or intent == "utility"):
         notes.append(utility_note(strategy, view, detailed=intent == "utility"))
-        if strategy.get("representation", {}).get("program"):
-            notes.append(representation_note(strategy, view))
-        elif strategy.get("boundary", {}).get("program"):
-            notes.append(boundary_note(strategy, view))
+        for key, explain in model_notes.items():
+            if strategy.get(key, {}).get("program"):
+                notes.append(explain(strategy, view))
+                break
     if intent == "search":
         lines.extend(notes)
     else:
@@ -1207,6 +1332,10 @@ def read_view(action, view, intent=None):
                     limit = review["extrapolation"]
                     review["extrapolation"] = dict(limit, lessons=[
                         events[n - 1]["id"] for n in limit["lessons"]])
+            elif section == "language" and review["program"]:
+                program = review["program"]
+                review["program"] = dict(program, conflict=[
+                    events[n - 1]["id"] for n in program["conflict"]])
             result["strategy"][section] = review
     if action in ("explain", "ask"):
         result.update(explain(events, event, audit["changes"]))

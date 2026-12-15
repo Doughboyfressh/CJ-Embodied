@@ -83,9 +83,9 @@ def measure(case):
     selected = DEPTHS[root] if override else list(map(len, after))
     nodes = [node.split(",") for node in prefix.split(":")[10].split("/")]
     depths = [sum(len(node) > 1 and bool(int(node[0]) & (1 << i)) for node in nodes) for i in range(4)]
-    if ":boundary:4:" in prefix:
+    if ":boundary:4:" in prefix or ":language:4:" in prefix:
         # Score the two-input planner in isolation. Verify the current
-        # deployment separately when it uses a wider rule.
+        # deployment separately when it uses a wider rule or a machine.
         check_grouped_tree(prefix, past, examples, evo, prior or override)
     elif depths != selected or int(prefix.split(":")[1]) != root:
         raise ValueError(f"Unexpected tree for {family} {seed}")
