@@ -3,13 +3,16 @@
 import json
 import sys
 import unittest
+from itertools import combinations
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cj import equations, evaluation, inquiry, learning, study, transfer
-from cj.program import compile_candidate, compose, evaluate, rollout
+from cj.program import (compile_candidate, compose, evaluate, feature, features, fit_columns,
+                        fit_inputs, induce, induce_columns, rollout)
 from cj.study_primitives import fit
+from tools.challenges.second import binary_partitions
 from tools.replay_framework import compound_teacher, generate, teacher
 from tools.replay_rewrite import sample
 
@@ -111,6 +114,60 @@ class ReplayProgram(unittest.TestCase):
                      ["mul", ["data", [1]], 3], ["loop", 0, 0, 1, 0, 0, 0]):
             with self.assertRaises(ValueError):
                 evaluate(expr, 1)
+
+
+class Induction(unittest.TestCase):
+    def test_all_projections_including_redundant_and_single_kind_inputs(self):
+        data = [8, 8, 11, 11] * 5
+        bank = [(0, 1), (0, 2), (0, 3), (1, 2), (2, 2), (3, 2)]
+        expected = []
+        for size in range(1, 4):
+            for specs in combinations(bank, size):
+                cells = set()
+                for t in range(4, len(data)):
+                    row = [data[t-k] if op == 0 else data[t//k] if op == 1 else
+                           t % k if op == 2 else (t//k) % k for op, k in specs]
+                    cells.add((*row, data[t]))
+                if len(cells) == len({row[:-1] for row in cells}):
+                    expected.append(dict(inputs=list(map(list, specs)), cost=len(cells) + size,
+                                         cells=list(map(list, sorted(cells)))))
+        found = list(induce(data, features=[*reversed(bank), bank[0]], start=4))
+        self.assertEqual(found, expected)
+        self.assertEqual(len(features()), 21)
+        self.assertEqual(list(induce(data, features=[(0, 1)], start=4)), [])
+        for item in found:
+            expr = freeze("composition", **item)
+            self.assertEqual(rollout(expr, data[:4], len(data) - 4), data[4:])
+
+    def test_generic_columns_and_nested_expressions_use_the_same_exact_fit(self):
+        cols = {1: [8, 8, 2, 2], 2: [4, 5, 4, 5], 3: [0, None, 1, 1]}
+        targets = [1, 3, 3, 1]
+        cells = [[2, 4, 3], [2, 5, 1], [8, 4, 1], [8, 5, 3]]
+        self.assertEqual(list(induce_columns(cols, targets)), [((1, 2), cells)])
+        self.assertEqual(fit_columns([cols[1], cols[2]], targets), cells)
+        self.assertIsNone(fit_columns([cols[1]], targets))
+        self.assertIsNone(fit_inputs(targets, [["history", ["input"]]], start=0))
+        inner = compose(freeze("rule", cycle=[0, 1]), ["div", ["input"], 2])
+        self.assertEqual(fit_inputs([71, 71, 0, 0] * 3, [inner], 0), [[0, 71], [1, 0]])
+        self.assertIsNone(fit_inputs([71, 71, 0, 0, 3], [inner], 0))
+
+    def test_binary_partitions_from_a_prefix_with_unfamiliar_numeric_labels(self):
+        values = list(binary_partitions())
+        for labels in ([0, 1, 2], [9876, 23, 511]):
+            series = [labels[x] for x in values]
+            design = series[:36]
+            candidates = sorted(induce(design), key=lambda c: c["cost"])
+            best = candidates[0]
+            self.assertLess(best["cost"], candidates[1]["cost"])
+            self.assertEqual(best["inputs"], [[0, 1], [1, 2], [2, 2]])
+            # Only cells actually witnessed by the cutoff may appear.
+            observed = {(design[t-1], design[t//2], t % 2, design[t]) for t in range(12, 36)}
+            self.assertEqual(best["cells"], list(map(list, sorted(observed))))
+            self.assertEqual(fit_inputs(design, list(map(feature, best["inputs"]))), best["cells"])
+            expr = freeze("composition", **best)
+            self.assertEqual(rollout(expr, design[:12], 24), design[12:])
+            self.assertEqual(rollout(expr, design, 92), series[36:])
+            self.assertIsNone(evaluate(expr, 36, [labels[0]] * 36))
 
 
 class ReplayEvidence(unittest.TestCase):

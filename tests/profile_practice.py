@@ -8,7 +8,7 @@ if __package__:
 else:
     from evolution_trials import prepare
     from profile_recursive import ProfileCase
-from cj import engine, store
+from cj import engine, program, store
 from tools.challenges.second import coastal_headings
 
 
@@ -63,6 +63,10 @@ class ProfilePractice(ProfileCase):
         self.assertEqual(strategy["tree"]["input"], active["challenge"]["input"])
         self.assertEqual(strategy["evaluation"]["episodes"], episodes)
         reuse = strategy["practice"]
+        self.assertEqual(reuse["support"], ["analogy"])
+        self.assertEqual(reuse["programs"], {"analogy": reuse["program"]})
+        roles = [e["candidate"] for e in episodes]
+        self.assertEqual(program.rollout(reuse["program"], [], len(roles) + 1), roles + [4])
         self.assertEqual(reuse["weights"], [1, 1, 1, 5])
         self.assertEqual((reuse["source"], reuse["axis"], reuse["root"]), ("coast", 0, 0))
         self.assertEqual(reuse["evidence"], [row[0] for row in study["observations"]])

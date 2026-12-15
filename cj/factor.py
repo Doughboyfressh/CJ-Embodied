@@ -3,7 +3,7 @@
 from functools import lru_cache
 from itertools import combinations, product
 
-from . import framework
+from . import evaluation, framework
 from .rewrite import canonical
 
 
@@ -32,11 +32,6 @@ def _partitions(size, width):
                 yield from extend((*prefix, symbol), max(seen, symbol + 1))
 
     return tuple(extend((), 0))
-
-
-def _rank(model):
-    rows = model["rows"]
-    return len(rows), sum(map(len, rows))
 
 
 def synthesize(series, *, uniform=False, visible=False):
@@ -74,30 +69,29 @@ def synthesize(series, *, uniform=False, visible=False):
     # earlier partition first, without comparing the raw label values.
     pairs = (combinations(axes[height], 2) if height == width
              else product(axes[height], axes[width]))
-    best, models, count = None, [], 0
+    ranking = evaluation.Ranking(limit=MAX_MODELS)
     for (left, xs), (right, ys) in pairs:
         if work >= MAX_WORK:
             return dict(status="budget", models=[], work=work)
         work += 1
         if len(set(zip(left, right))) != size:
             continue
-        rank = tuple(a + b for a, b in zip(_rank(xs[0]), _rank(ys[0])))
-        if best is not None and rank > best:
+        rank = framework.size(xs[0], ys[0])
+        if ranking.cost is not None and rank > ranking.cost:
             continue
-        if best is None or rank < best:
-            best, models, count = rank, [], 0
         joins = len(xs) * len(ys)
         if work + joins > MAX_WORK:
             return dict(status="budget", models=[], work=MAX_WORK)
         work += joins
-        count += joins
-        if count > MAX_MODELS:
-            # A later, lower rank can still supersede this entire tie.
-            continue
         grid = [[None] * width for _ in range(height)]
         for x, y, label in zip(left, right, labels):
             grid[x][y] = label
-        models.extend(dict(factors=[x, y], grid=grid) for x, y in product(xs, ys))
-    if count > MAX_MODELS:
+        for x, y in product(xs, ys):
+            ranking.offer(rank, dict(factors=[x, y], grid=grid))
+            # A later, lower rank can still supersede this entire tie.
+            if len(ranking.winners) > MAX_MODELS:
+                break
+    models = ranking.winners
+    if len(models) > MAX_MODELS:
         return dict(status="budget", models=[], work=work)
     return dict(status="fit" if models else "none", models=models, work=work)

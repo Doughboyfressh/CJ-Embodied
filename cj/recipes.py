@@ -1,11 +1,10 @@
-"""Lower authenticated Axiom receipts to portable, executable expressions.
+"""Fit ordinary expressions from evidence and replay checked recipes.
 
-Origin supplies candidates, evidence and permissions. Replay does no search.
-Only lesson definitions enter expressions. Recorded selections, paths and
-answers are independent checks on what those expressions actually compute.
+Only measured rows and lesson definitions enter expressions. Origin's
+witnesses independently constrain candidate identity, paths and authority.
 """
 
-from . import program
+from . import evaluation, program
 
 
 def _check(condition):
@@ -18,7 +17,7 @@ def _stage(name, x, expressions):
                 outputs=[program.evaluate(expr, x) for expr in expressions])
 
 
-def _stream(state):
+def _features():
     # Feature columns from Axiom's fictional samples, including held-out
     # cube #4. No observation of whether any object floated is included.
     def feature(*values):
@@ -28,23 +27,110 @@ def _stream(state):
     volume = feature(90, 32, 8, 20, 125)
     red = feature(1, 1, 0, 1, 0)
     light = ["lt", mass, 50]
-    expressions = {
+    return {
         "red-v1": red,
         "round-v1": feature(1, 0, 1, 0, 0),
         "light-v1": light,
         "density-v1": ["lt", mass, volume],
         "light-red-v1": ["mul", light, red],
     }
+
+
+def _numeric(mode, points):
+    if not points:
+        return
+    # Once shape and slope are fixed, two distinct inputs suffice to
+    # reject an impossible intercept. Survivors still face every example.
+    anchor = list(points.items())[:2]
+    for square in range(1 if mode == "affine-v1" else 2):
+        for slope in range(10):
+            _, offset = evaluation.agreement(y - x * (slope + square * x) for x, y in anchor)
+            if offset is None:
+                continue
+            rule = dict(slope=slope, intercept=offset)
+            if square:
+                rule["square"] = square
+            yield rule, program.compile_candidate("rule", rule)
+    if mode == "cycle-v1":
+        # The same projection search used on sequences works on sparse
+        # inputs. One column per period, indexed by its residue.
+        columns = {}
+        for period in range(2, 5):
+            phase = program.feature((2, period))
+            columns[period] = [program.evaluate(phase, x) for x in points]
+        for (period,), cells in program.induce_columns(columns, list(points.values()), width=1):
+            table = dict(cells)
+            cycle = [table.get(i) for i in range(period)]
+            # Collapse a complete repetition of a shorter block only.
+            if None not in cycle and any(cycle == cycle[:k] * (period // k)
+                                         for k in range(1, period)):
+                continue
+            rule = dict(cycle=cycle)
+            yield rule, program.compile_candidate("rule", rule)
+
+
+def _fit(candidates, evidence):
+    if evidence.conflict is not None:
+        return []
+
+    def trials():
+        for rule, expr in candidates:
+            # A single counterexample excludes a rule, even if every
+            # candidate fails. All exact fits have equal standing.
+            failed = any(program.evaluate(expr, x) != y for x, y in evidence.values.items())
+            yield failed, rule
+
+    return [rule for failed, rule in evaluation.select(trials(), lambda trial: trial[0])
+            if not failed]
+
+
+def induce(state, history, omitted=None):
+    """Rebuild the full ordered candidate set for this evidence revision."""
+    def measurements(name):
+        # An older watched decision can be revisited after a correction.
+        # Its active IDs were checked against the journal at that revision.
+        return evaluation.read((n, history.inputs[n], history.reported[n])
+                               for n in state["active"] if n != omitted
+                               and history.proofs[n].get("subject", "cube") == name)
+
+    if "subject" not in state:
+        pool = _features()
+        if state["catalog"] == "v1":
+            del pool["light-red-v1"]
+        rules = _fit(pool.items(), measurements("cube"))
+        _check(rules == state["rules"])
+        return dict(state, rules=rules)
+
+    stages = []
+    modes = state["catalog"].split("/")[::-1]
+    for i, stage in enumerate(state["stages"]):
+        if "scope" in stage:
+            # Saved procedures are identified by their lesson references.
+            stages.append(stage)
+            continue
+        mode = modes[i] if len(modes) > 1 else modes[0]
+        evidence = measurements(stage["name"])
+        rules = _fit(_numeric(mode, evidence.values), evidence)
+        _check(rules == stage["rules"])
+        if not rules:
+            _check(state["verdict"] == ("conflict" if evidence.values else "missing"))
+        stages.append(dict(stage, rules=rules))
+    return dict(state, stages=stages)
+
+
+def _stream(state):
+    expressions = _features()
     rules = state["rules"]
     result = _stage("cube", 4, [expressions[name] for name in rules])
     votes = result["outputs"]
     _check([name for name, vote in zip(rules, votes) if vote] == state["floating"])
-    if not votes:
+    status, value = evaluation.agreement(votes)
+    if status == "withheld":
         verdict = "conflict"
-    elif len(set(votes)) > 1:
+    elif status == "conflict":
         verdict = "disputed"
     else:
-        verdict = "floats" if votes[0] else "sinks"
+        verdict = "floats" if value else "sinks"
     _check(state["verdict"] == verdict and state["answer"] == (verdict in ("floats", "sinks")))
     return [result]
 

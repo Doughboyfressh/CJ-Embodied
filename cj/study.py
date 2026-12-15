@@ -6,7 +6,7 @@ from .study_search import design
 
 
 def _trial(series, model, end):
-    lag = max(range(1, 13), key=lambda k: sum(series[t-k] == series[t] for t in range(12, end)))
+    lag = evaluation.copy_lag(series, end)
     rows = []
     for t in range(end, len(series)):
         y = predict(model["program"], model["order"], series[:t])

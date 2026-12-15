@@ -1,10 +1,52 @@
-"""Evidence and decisions shared by the sequence learners.
+"""Selection, evidence and validation shared by executable proposals.
 
 Only consecutive measurements count towards a test. A later observation
 across a gap can disprove a forecast, never supply a missing test case.
 """
 
 from collections import Counter
+
+
+class Ranking:
+    """Stream a finite search and keep minimum-cost ties in encounter order.
+
+    A bounded pool keeps one overflow witness, so a budget limit can
+    never silently turn a tie into a unique solution.
+    """
+
+    def __init__(self, limit=None):
+        self.limit = limit
+        self.cost = None
+        self.winners = []
+
+    def offer(self, cost, model):
+        if self.cost is None or cost < self.cost:
+            self.cost = cost
+            self.winners.clear()
+        if cost == self.cost and (self.limit is None or len(self.winners) <= self.limit):
+            self.winners.append(model)
+
+
+def select(options, cost):
+    """Freeze all cheapest alternatives before looking at validation data."""
+    ranking = Ranking()
+    for option in options:
+        ranking.offer(cost(option), option)
+    return ranking.winners
+
+
+def choose(options, cost):
+    """For a deterministic policy with an explicit tie order, take the first."""
+    ranking = Ranking(limit=0)
+    for option in options:
+        ranking.offer(cost(option), option)
+    if not ranking.winners:
+        raise ValueError("No available alternatives")
+    return ranking.winners[0]
+
+
+def copy_lag(series, end):
+    return choose(range(1, 13), lambda k: sum(series[t-k] != series[t] for t in range(12, end)))
 
 
 class Evidence:
@@ -79,7 +121,7 @@ def separate(series, options, end, sparse, predict):
     return None, end, dict(remaining=len(pool), viable=len(live), experiment=experiment(live, n))
 
 
-FAMILIES = ("report", "replacement", "transfer", "relation", "framework", "analogy")
+FAMILIES = ("report", "replacement", "transfer", "relation", "framework", "analogy", "composition")
 
 
 def agreement(values, *, blocked=False):

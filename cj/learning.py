@@ -1,4 +1,4 @@
-"""One journal revision, one study, one provisional decision."""
+"""One search over measured values or the outcomes of earlier searches."""
 
 from . import analogy, evaluation, inquiry, program, study, transfer
 
@@ -16,13 +16,15 @@ def _checked(name, candidate, data):
     series = data.prefix
     n, end = len(series), candidate["end"]
     tests = 6 if name in ("transfer", "relation") else 12
+    if name == "composition" and end == 72:
+        tests = 24
     # Lag fitting starts at 12. Every later value, including the first
     # withheld one, must follow from earlier values alone.
-    seed = series[:12] if name == "report" else []
+    seed = series[:12] if name in ("report", "composition") else []
     expr = program.compile_candidate(name, candidate)
     path = seed + program.rollout(expr, seed, n + 12 - len(seed))
     if (not len(seed) <= end <= n - tests or path[:n] != series
-            or len(path) <= n or (name != "report" and len(path) != n + 12)):
+            or len(path) <= n or (not seed and len(path) != n + 12)):
         raise ValueError("Executable proposal disagrees with its measured history")
     if "law" in candidate:
         graph = program.compile_candidate(name, dict(model=candidate["model"]))
@@ -40,13 +42,80 @@ def _checked(name, candidate, data):
     return expr, path[n:]
 
 
-def checked_source(history, *, native=False):
-    """Lend only an independently replayed recurrence from the current evidence."""
-    if history.conflict is None and len(history.prefix) >= 60:
-        source = inquiry.analyze(history.prefix, sparse=history.values, native=native)
-        if source["status"] == "supported":
-            _checked("framework", source, history)
-            return source
+def _combine(data, donors):
+    """Select an input expression on a design prefix and freeze its cells.
+
+    Reuse transfers only the choice of inputs. Every output cell comes
+    from the recipient. Never search the full vocabulary on a short trace.
+    """
+    series = data.prefix
+    n = len(series)
+    if n >= 96:
+        end = 72
+        pool = program.induce(series[:end])
+    elif n >= 48:
+        end = 36
+        schemes = {}
+        for source, donor in sorted(donors.items()):
+            if "scheme" in donor:
+                key = tuple(map(tuple, donor["scheme"]["inputs"]))
+                schemes.setdefault(key, source)
+        pool = []
+        for inputs, source in schemes.items():
+            cells = program.fit_inputs(series[:end], [program.feature(key) for key in inputs])
+            if cells:
+                pool.append(dict(inputs=list(map(list, inputs)), cells=cells,
+                                 source=source, cost=len(inputs) + len(cells)))
+    else:
+        return None
+
+    # Charge each distinct cell and operand once. A tie is never settled
+    # by a good validation result or by the order of enumeration.
+    leaders = evaluation.select(pool, lambda item: item["cost"])
+    if not leaders:
+        return None
+    if len(leaders) > 1:
+        return dict(status="ambiguous", end=end, forecast=None, validation=[],
+                    remaining=len(leaders), cost=leaders[0]["cost"])
+    candidate, = leaders
+    expr = program.compile_candidate("composition", candidate)
+    path = series[:end] + program.rollout(expr, series[:end], n + 12 - end)
+    if len(path) <= n:
+        # Until a missing cell is measured there is no continuation.
+        path.extend([None] * (n + 1 - len(path)))
+    check = evaluation.judge(series, path, end, 96 if end == 72 else 48, data.values)
+    return dict(candidate, end=end, **check)
+
+
+def _confirm(series, candidate, native):
+    """Independent Origin reconstruction receives no fitted cells or claims."""
+    from . import engine
+
+    inputs = candidate["inputs"]
+    fields = [len(series), candidate["end"], len(inputs),
+              *(v for pair in inputs for v in pair), *series]
+    wire = "".join(f"{v}\n" for v in fields).encode("ascii")
+    answer = engine._both(["--combine"], wire, native)
+    if answer != f'{candidate["forecast"]}\n'.encode("ascii"):
+        raise ValueError("Combined program and Origin disagree")
+
+
+def checked_source(history, *, native=False, legacy=False):
+    """Only a witnessed recurrence or a frozen input expression can transfer."""
+    if history.conflict is not None or len(history.prefix) < 60:
+        return None
+    if not legacy and len(history.prefix) >= 96:
+        record = discover(history, donors={}, native=native)
+        if record["decision"]["status"] != "supported":
+            return None
+        source = record["framework"] if "framework" in record["programs"] else None
+        if "composition" in record["programs"]:
+            return dict(source or {}, scheme=record["composition"])
+        return source
+    source = inquiry.analyze(history.prefix, sparse=history.values, native=native)
+    if source["status"] == "supported":
+        _checked("framework", source, history)
+        return source
     return None
 
 
@@ -78,42 +147,61 @@ def _disagreement(paths, data):
     return None
 
 
-def review(evidence, events, *, native=False):
-    """Build every proposal from the same current observations, never from advice."""
+def discover(data, *, donors, histories=None, native=False, legacy=False):
+    """A lesson role and a measured symbol use exactly the same search.
+
+    Generators supply constrained hypotheses. The shared execution,
+    validation and disagreement rules alone can admit their programs.
+    """
+    data = evaluation.read(data)
+    histories = histories or {}
+    record = dict(report=study.review(data, native=native))
+    n = len(data.prefix)
+    if data.conflict is None:
+        record.update(transfer.review(data, histories if len(histories) >= 2 else {}, native=native))
+        _check_donors(record, histories)
+        if n >= 48:
+            local = inquiry.analyze(data.prefix, sparse=data.values, native=native)
+            if local["status"] != "none":
+                record["framework"] = local
+        if donors and n >= 16:
+            cross = analogy.analyze(data.prefix, donors, sparse=data.values, native=native)
+            if cross["status"] != "no_fit":
+                record.update(analogy=cross, donors=donors)
+        if not legacy:
+            candidate = _combine(data, donors)
+            if candidate is not None:
+                record["composition"] = candidate
+                if "source" in candidate:
+                    record["donors"] = donors
+    record["programs"], paths = {}, {}
+    for name in evaluation.FAMILIES:
+        if name in record and record[name]["status"] == "supported":
+            record["programs"][name], paths[name] = _checked(name, record[name], data)
+            if name == "composition":
+                _confirm(data.prefix, record[name], native)
+    record["decision"] = evaluation.decide(record)
+    test = _disagreement(paths, data)
+    if test:
+        record["experiment"] = test
+    return record
+
+
+def review(evidence, events, *, native=False, legacy=False):
+    """Project a verified journal into the same evidence used by search."""
     def references(rows):
         return [[events[i - 1]["id"], x, y] for i, x, y in rows]
 
     rows = evidence["observations"]
     data = evaluation.read(rows)
-    record = dict(subject=evidence["subject"], observations=references(rows),
-                  report=study.review(data, native=native))
-    if data.conflict is None:
-        sources = evidence.get("sources", {})
-        histories = {name: evaluation.read(rows) for name, rows in sources.items()}
-        # Matching variable-length rewrite rules requires a pair. A validated
-        # recurrence can instead contribute a single reachable subsystem.
-        record.update(transfer.review(data, histories if len(histories) >= 2 else {}, native=native))
-        _check_donors(record, histories)
-        if len(data.prefix) >= 48:
-            local = inquiry.analyze(data.prefix, sparse=data.values, native=native)
-            if local["status"] != "none":
-                record["framework"] = local
-        donors = {name: source for name, history in histories.items()
-                  if (source := checked_source(history, native=native))}
-        if donors:
-            cross = analogy.analyze(data.prefix, donors, sparse=data.values, native=native)
-            if cross["status"] != "no_fit":
-                record.update(analogy=cross, donors=donors)
-        if "transfer" in record or "analogy" in record:
-            record["sources"] = {name: references(items) for name, items in sources.items()}
-    record["programs"], paths = {}, {}
-    for name in evaluation.FAMILIES:
-        if name in record and record[name]["status"] == "supported":
-            record["programs"][name], paths[name] = _checked(name, record[name], data)
-    record["decision"] = evaluation.decide(record)
-    test = _disagreement(paths, data)
-    if test:
-        record["experiment"] = test
+    sources = evidence.get("sources", {}) if data.conflict is None else {}
+    histories = {name: evaluation.read(items) for name, items in sources.items()}
+    donors = {name: source for name, history in histories.items()
+              if (source := checked_source(history, native=native, legacy=legacy))}
+    record = discover(data, donors=donors, histories=histories, native=native, legacy=legacy)
+    record.update(subject=evidence["subject"], observations=references(rows))
+    if "transfer" in record or "donors" in record:
+        record["sources"] = {name: references(items) for name, items in sources.items()}
     return record
 
 
@@ -170,6 +258,17 @@ def _describe(item):
 def explain(subject, record, original):
     """Combine the different explanations without allowing one to override another."""
     lines, next_input = transfer.describe(record)
+    item = record.get("composition", {})
+    if item.get("status") == "supported":
+        features = [("the value {0} steps back", "the value at the index divided by {0} and rounded down",
+                     "the index modulo {0}", "the second base-{0} digit from the right")[op].format(k)
+                    for op, k in item["inputs"]]
+        if "source" in item:
+            lines.append(f'CJ reused the inputs from {item["source"]} and learned new outputs here.')
+        lines.append(f'CJ used {", ".join(features)}. The rule passed '
+                     f'{len(item["validation"])} fresh checks.')
+    elif item.get("challenge"):
+        lines.append(f'The combined rule failed at input {item["challenge"]["input"]}.')
     for name in ("framework", "analogy"):
         if name in record:
             candidate = record[name]

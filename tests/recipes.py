@@ -5,6 +5,7 @@ import sys
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cj import engine, program, recipes
@@ -39,6 +40,31 @@ class RecipeReplay(unittest.TestCase):
         self.assertEqual([program.evaluate(light_red, i) for i in range(5)], [1, 1, 0, 0, 0])
         with self.assertRaises(ValueError):
             recipes.replay(dict(proofs[0], floating=[]), proofs)
+
+    def test_agreeing_backends_cannot_drop_a_tied_candidate(self):
+        # Each deletion preserves both the wire shape and the local vote.
+        # Detect it by inducing the full set from the same observations.
+        log = ["teach a 0 8", "catalog a v2", "catalog a v4", "catalog v2"]
+        data = ("\n".join(log) + "\n").encode("ascii")
+        rows = engine._execute([engine._native(), "--engine"], data).decode().splitlines()
+        for index, token in enumerate(("round-v1,", "/9,8", "/19,8", "/22,8,,,", ",light-red-v1")):
+            with self.subTest(token=token):
+                altered = list(rows)
+                altered[index] = rows[index].replace(token, "")
+                self.assertNotEqual(rows[index], altered[index])
+                proof = engine._proof(altered[index], index)
+                recipes.replay(proof, [])
+                wire = ("\n".join(altered) + "\n").encode("ascii")
+                with patch.object(engine, "_both", return_value=wire):
+                    with self.assertRaisesRegex(ValueError, "recipe disagrees"):
+                        engine.run(log)
+
+    def test_stream_correction_and_probe_refit_their_active_examples(self):
+        log = ["marble sinks", "metal sinks", "predict", "correct 1 floats"]
+        proofs = engine.run(log, probe=(3, 4))
+        self.assertEqual(proofs[3]["rules"], ["density-v1"])
+        self.assertEqual(proofs[-2]["rules"], ["round-v1", "light-v1"])
+        self.assertEqual(proofs[-1]["rules"], ["round-v1", "light-v1", "density-v1"])
 
     def test_composed_questions_check_intermediate_and_answer(self):
         log = lessons(dict(a=Formula(2, -1), b=Formula(0, 1, 1)))

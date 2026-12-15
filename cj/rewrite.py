@@ -18,8 +18,8 @@ def collision(series):
     return None
 
 
-def synthesize(roles):
-    """Enumerate every fully witnessed substitution, ordered by size then spelling.
+def proposals(roles):
+    """Enumerate every fully witnessed substitution before ranking.
 
     The source of each rewrite is the observed sequence itself. Its first
     rule writes at least two symbols starting with zero. Each later rule
@@ -62,7 +62,16 @@ def synthesize(roles):
             solutions.append(tuple(rules))
 
     bind(0, 0)
-    return tuple(sorted(solutions, key=lambda g: (sum(map(len, g)), g)))
+    return solutions
+
+
+def size(grammar):
+    return sum(map(len, grammar))
+
+
+def synthesize(roles):
+    """Return the full enumeration in size and spelling order for comparisons."""
+    return tuple(sorted(proposals(roles), key=lambda g: (size(g), g)))
 
 
 def generate(grammar, n):

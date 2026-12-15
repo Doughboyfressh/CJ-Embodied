@@ -6,6 +6,7 @@ scores, forecasts or journal references. Only prior inputs are readable.
 """
 
 from copy import deepcopy
+from itertools import combinations
 from operator import add, eq, floordiv, lt, mod, mul
 
 
@@ -13,6 +14,7 @@ _BINARY = {"add": add, "mul": mul, "rem": mod, "div": floordiv, "eq": eq, "lt": 
 _ARITY = dict(input=0, pos=0, state=0, data=1, size=1, history=1, at=2, join=2,
               apply=2, loop=6, **{"if": 3, "range": 3})
 _INPUT, _POS, _STATE = ["input"], ["pos"], ["state"]
+_FEATURES = tuple((op, k) for op in range(4) for k in (range(1, 13) if op == 0 else range(2, 5)))
 
 
 class _Missing(Exception):
@@ -125,6 +127,148 @@ def rollout(program, series, horizon):
     return prefix[len(series):]
 
 
+def features():
+    """Stable identifiers for expressions available before seeing any examples."""
+    return _FEATURES
+
+
+def feature(spec):
+    """Use the same input, history and arithmetic nodes for reading experience."""
+    op, k = spec
+    if type(op) is not int or type(k) is not int or (op, k) not in _FEATURES:
+        raise ValueError("Invalid feature")
+    index = ["input"]
+    if op == 0:
+        return ["history", ["add", index, -k]]
+    if op == 1:
+        return ["history", ["div", index, k]]
+    return ["rem", index if op == 2 else ["div", index, k], k]
+
+
+def fit_columns(columns, targets):
+    """Learn exact cells for arbitrary aligned integer columns. Never fill a gap."""
+    columns = tuple(columns)
+    if not columns or not targets:
+        return None
+    if any(len(col) != len(targets) for col in columns):
+        raise ValueError("Inputs and targets must cover the same examples")
+    if any(type(x) is not int for col in (*columns, targets) for x in col):
+        return None
+    cells = _cells(columns, targets)
+    if any(a[:-1] == b[:-1] for a, b in zip(cells, cells[1:])):
+        return None
+    return cells
+
+
+def _cells(columns, targets):
+    return list(map(list, sorted(set(zip(*columns, targets)))))
+
+
+def _column(series, expr, start):
+    if type(start) is not int or start < 0:
+        raise ValueError("Expected a nonnegative design offset")
+    return tuple(evaluate(expr, t, series) for t in range(start, len(series)))
+
+
+def fit_inputs(series, inputs, start=12):
+    """Refit the table on the supplied prefix, keeping the input expressions fixed."""
+    return fit_columns((_column(series, expr, start) for expr in inputs), series[start:])
+
+
+def lag_columns(series, lags, start=12):
+    """Materialize history reads at constant delays without interpreting each row."""
+    return {k: series[start-k:-k] for k in lags}
+
+
+def _pairs(column, stride, invert=0):
+    """Pack one bit per example pair. Byte-aligned rows allow a single linear join."""
+    rows = {}
+    for i, value in enumerate(column):
+        rows[value] = rows.get(value, 0) | (1 << i)
+    encoded = {v: (bits ^ invert).to_bytes(stride, "little") for v, bits in rows.items()}
+    return int.from_bytes(b"".join(encoded[v] for v in column), "little")
+
+
+def _masks(columns, targets):
+    n = len(targets)
+    stride = (n + 7) // 8
+    if not n or any(y is None for y in targets):
+        return 0, {}, 0
+    conflicts = _pairs(targets, stride, (1 << n) - 1)
+    same = {}
+    for name in sorted(columns):
+        col = columns[name]
+        if len(col) != n:
+            raise ValueError("Inputs and targets must cover the same examples")
+        if all(v is not None for v in col):
+            same[name] = conflicts & _pairs(col, stride)
+    return conflicts, same, stride * 8
+
+
+def projections(columns, targets, *, width=3, minimal=False):
+    """Yield all subsets separating unequal outcomes, by arity then column name."""
+    conflicts, same, _ = _masks(columns, targets)
+    if minimal and not conflicts:
+        return
+    irreducible = conflicts
+    for pairs in same.values():
+        irreducible &= pairs
+    if irreducible:
+        return
+    # Each layer keeps unresolved pairs for the next one. For minimal
+    # covers, a working subset excludes all supersets from consideration.
+    layer = {(): conflicts}
+    width = min(width, len(same))
+    for size in range(1, width + 1):
+        following = {}
+        for names in combinations(same, size):
+            prior = layer.get(names[:-1])
+            if prior is None:
+                continue
+            remaining = prior & same[names[-1]]
+            if not remaining and (not minimal or all(
+                    names[:i] + names[i+1:] in layer for i in range(size - 1))):
+                yield names
+            if size < width and (remaining or not minimal):
+                following[names] = remaining
+        if not following:
+            break
+        layer = following
+
+
+def witnesses(columns, targets, names):
+    """Find the earliest opposing examples separated by each named input alone."""
+    conflicts, same, stride = _masks(columns, targets)
+    result = []
+    for name in names:
+        pairs = conflicts
+        for other in names:
+            if other != name:
+                pairs &= same.get(other, 0)
+        if not pairs or name not in same or pairs & same[name]:
+            raise ValueError("Expected an inclusion-minimal representation")
+        a, b = divmod((pairs & -pairs).bit_length() - 1, stride)
+        result.append((name, a, b))
+    return result
+
+
+def induce_columns(columns, targets, *, width=3):
+    """Attach exactly the witnessed cells to each deterministic numeric projection."""
+    if any(type(y) is not int for y in targets):
+        return
+    columns = {k: col for k, col in columns.items() if all(type(v) is int for v in col)}
+    for names in projections(columns, targets, width=width):
+        yield names, _cells((columns[k] for k in names), targets)
+
+
+def induce(series, *, features=None, start=12, width=3):
+    """Evaluate each candidate input once per example. Search only the supplied prefix."""
+    bank = _FEATURES if features is None else sorted(set(map(tuple, features)))
+    columns = {spec: _column(series, feature(spec), start) for spec in bank}
+    for specs, cells in induce_columns(columns, series[start:], width=width):
+        yield dict(inputs=list(map(list, specs)), cells=cells, cost=len(cells) + len(specs))
+
+
 def _at(values, *indices):
     result = ["data", values]
     for i in indices:
@@ -208,6 +352,8 @@ def _lower(name, candidate):
         return ["add", candidate["intercept"], ["mul", _INPUT, slope]]
     if name == "table":
         return _lookup(candidate["cells"], _INPUT)
+    if name == "composition":
+        return _lookup(candidate["cells"], *(feature(spec) for spec in candidate["inputs"]))
     if name == "report":
         model = candidate["model"]
         order, tables = model["order"], model["program"]

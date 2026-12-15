@@ -8,6 +8,22 @@
 
 [Phase 1 mechanism](#one-history-and-one-way-to-make-a-decision) · [Start here](#run-origin) · [Teach CJ](#teach-cj-two-rules) · [Discover a procedure](#discover-a-procedure) · [Reuse a discovery](docs/recursive.md) · [Find a hidden switch](docs/induction.md) · [Learn a new test](docs/invention.md) · [Evaluate a search](docs/assessment.md) · [Study a sequence](docs/study.md) · [Transfer a pattern](docs/transfer.md) · [Test a relationship](docs/relations.md) · [Discover hidden coordinates](docs/frameworks.md) · [Stream experiment](#cj-at-the-stream) · [What survives a correction?](#what-survives-a-correction) · [Persistent memory](docs/memory.md) · [Nine systems](#the-nine-systems) · [Fabric VM](docs/fabric.md) · [Architecture](docs/architecture.md) · [Roadmap](#roadmap) · [Research tests](docs/experiments.md)
 
+## Phase 1 architecture freeze
+
+Keep Origin, Fabric, Axiom, Continuum and the shared executable representation.
+Improve the existing mechanism in place. These five rules apply to every change.
+
+1. **No new independent learning systems.**
+2. **Every capability must emerge through the shared mechanism.**
+3. **Every implementation must reduce or prevent architectural fragmentation.**
+4. **Existing specialized solutions must progressively become reusable operations.**
+5. **No advancement beyond Phase 1 until unification is demonstrated.**
+
+A change to learning must identify the independent path it removes or prevents,
+show the shared operations it uses and include a test that fails if it bypasses
+them. Preserve previous behavior and history during migration. Keep independent
+tests and evidence checks outside the control of the candidates they judge.
+
 ## Where we are
 
 **CJ is the intelligence. [Origin](docs/origin.md) is his programming language. [Fabric](docs/fabric.md) is the virtual machine that runs Origin programs.** The [Origin compiler](origin/compiler) is itself written in Origin. It can compile its own source. [Axiom](cj/axiom.ori) uses the same language to decide what CJ can answer, learn or act on.

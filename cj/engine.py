@@ -13,7 +13,7 @@ from math import prod
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import tactics
+from . import evaluation, tactics
 
 _ROOT = Path(__file__).resolve().parents[1]
 _DRIVER = _ROOT / "origin.sh"
@@ -820,8 +820,7 @@ def _bank_depths(bank: dict, weights: list) -> tuple:
             return memo[indices]
         # If no column separates these candidates, their shared leaf
         # requires no further measurement.
-        best = None
-        depths = dict.fromkeys(indices, 0)
+        ranking = evaluation.Ranking(limit=0)
         for x, column in bank.items():
             groups = {}
             for i in indices:
@@ -833,10 +832,11 @@ def _bank_depths(bank: dict, weights: list) -> tuple:
             if indices == full:
                 forced[x] = lengths
             cost = sum(weights[i - 1] * depth for i, depth in lengths.items())
-            rank = cost, max(lengths.values()), x
-            if best is None or rank < best:
-                best, depths = rank, lengths
-                choices[indices] = x
+            ranking.offer((cost, max(lengths.values()), x), (x, lengths))
+        if ranking.winners:
+            choices[indices], depths = ranking.winners[0]
+        else:
+            depths = dict.fromkeys(indices, 0)
         memo[indices] = depths
         return depths
 
@@ -1793,7 +1793,11 @@ class _History:
         report = op in ("teach", "trace", "correct", "ball", "wood", "marble", "metal")
         if report:
             self.active[number] = name
-            if name != "cube":
+            if name == "cube":
+                self.inputs[number] = (self.inputs[int(words[0])] if op == "correct" else
+                                       ("ball", "wood", "marble", "metal").index(op))
+                self.reported[number] = int(words[-1] == "floats")
+            else:
                 self.reported[number] = _number(words[-1], 9999)
                 self.inputs[number] = int(target.partition(" ")[2])
                 if op == "trace" or (op == "correct" and int(words[0]) in self.traces):

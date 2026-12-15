@@ -1,6 +1,6 @@
 """Learn how to factor a recurrence using only measurements before the test."""
 
-from . import study_criteria as criteria
+from . import evaluation, study_criteria as criteria
 from . import study_primitives as operations
 from .study_representation import search, evidence
 
@@ -44,7 +44,7 @@ class _Problem:
             f = model["features"]
             return (model["prediction"] is None, -criteria.rank(criterion, f),
                     f[0], f[2], -f[4], f[1], model["order"])
-        return min(self.candidates(moves), key=preference, default=None)
+        return evaluation.choose(self.candidates(moves), preference) if self.roots else None
 
     def alternatives(self, moves=()):
         orders = dict.fromkeys(_reorder(lags, (*moves, position))
@@ -60,6 +60,10 @@ def _calibrate(series, begin, end):
         rows.append([dict(features=m["features"], correct=m["prediction"] == series[t])
                      for m in candidates if m["prediction"] is not None])
     return criteria.learn(rows)
+
+
+def _improves(proposal, baseline):
+    return proposal["correct"] > baseline["correct"] and proposal["score"] > baseline["score"]
 
 
 def _redesign(series, begin, end, criterion, use_edits):
@@ -83,12 +87,11 @@ def _redesign(series, begin, end, criterion, use_edits):
     current = replay([])
     history = [current]
     for _ in range(3 if use_edits else 0):
-        edits = [replay(current["moves"] + [position]) for position in range(1, 5)]
-        improvements = [e for e in edits if e["correct"] > current["correct"]
-                        and e["score"] > current["score"]]
+        edits = (replay(current["moves"] + [position]) for position in range(1, 5))
+        improvements = [e for e in edits if _improves(e, current)]
         if not improvements:
             break
-        current = max(improvements, key=lambda e: (e["score"], e["correct"]))
+        current = evaluation.choose(improvements, lambda e: (-e["score"], -e["correct"]))
         history.append(current)
     return baseline, history
 
@@ -104,9 +107,7 @@ def design(series, *, use_criterion=True, use_edits=True, guard=True):
     criterion = _calibrate(series, end - 12, end - 6) if use_criterion else criteria.learn([])
     baseline, generations = _redesign(series, end - 6, end, criterion, use_edits)
     proposed = generations[-1]
-    improved = (proposed["score"] > baseline["score"]
-                and proposed["correct"] > baseline["correct"])
-    accepted = improved or not guard
+    accepted = _improves(proposed, baseline) or not guard
     moves = proposed["moves"]
     selected = (problem.choose(moves, criterion) if accepted
                 else problem.choose([], criteria.learn([])))

@@ -92,33 +92,37 @@ def _check(series, grammar, end, stop, observed):
     return result
 
 
+def _local(series, roles, stop, observed):
+    """Freeze the shortest grammars and their lexical tie order before testing."""
+    pool = rewrite.proposals(roles)
+    tied = sorted(evaluation.select(pool, rewrite.size))
+    report = _check(series, tied[0], len(roles), stop, observed) if tied else _empty("none")
+    return report, len(pool), tied[1:]
+
+
 def discover(series, observed=None):
     """Fix the shortest fully observed explanation before 12 further tests."""
     if not 48 <= len(series) <= 256:
         raise ValueError("Expected 48 to 256 measurements")
     roles, _ = rewrite.canonical(series[:48])
     witness = rewrite.collision(series)
-    candidates = rewrite.synthesize(roles)
-    report = _check(series, candidates[0], 48, 60, observed or {}) if candidates else _empty("none")
+    report, count, ties = _local(series, roles, 60, observed or {})
     # A lexical tie is harmless when reproducing the measurements, but
     # moving a rule boundary can change what transfers to another subject.
-    alternatives = []
+    alternatives, forecasts = [], [report["forecast"]]
     if report["status"] == "supported":
-        size = sum(map(len, candidates[0]))
-        for g in candidates[1:]:
-            if sum(map(len, g)) > size:
-                break
-            if _check(series, g, 48, 60, observed or {})["status"] == "supported":
-                alternatives.append(_list(g))
+        for g in ties:
+            trial = _check(series, g, 48, 60, observed or {})
+            if trial["status"] == "supported":
+                alternatives.append(trial["grammar"])
+                forecasts.append(trial["forecast"])
                 if len(alternatives) == 16:
                     break
     if len(alternatives) >= 16:
         report.update(status="budget", forecast=None, path=[])
-    elif alternatives:
-        n, labels = len(series), report["labels"]
-        if any(labels[rewrite.generate(g, n + 1)[-1]] != report["forecast"] for g in alternatives):
-            report.update(status="ambiguous", forecast=None, path=[])
-    report.update(collision=list(witness) if witness else None, candidates=len(candidates),
+    elif evaluation.agreement(forecasts)[0] == "conflict":
+        report.update(status="ambiguous", forecast=None, path=[])
+    report.update(collision=list(witness) if witness else None, candidates=count,
                   alternatives=alternatives)
     return report
 
@@ -168,8 +172,7 @@ def analyze(series, sources, *, observed=None, extra=None, single=False):
         raise ValueError("Expected 16 to 256 measurements")
     observed, extra = observed or {}, extra or {}
     roles, labels = rewrite.canonical(series[:10])
-    local = rewrite.synthesize(roles)
-    baseline = _check(series, local[0], 10, 16, observed) if local else _empty("none")
+    baseline, _, _ = _local(series, roles, 16, observed)
     reports = {name: discover(history, extra.get(name)) for name, history in sorted(sources.items())}
     result = dict(_empty("no_pair"), sources=reports, baseline=baseline, template=None)
     proposals = {}

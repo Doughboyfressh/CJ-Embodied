@@ -1,6 +1,6 @@
-"""Ask cheaper questions by reusing a measured recurrence on solved lesson roles."""
+"""Use the shared discovery process to ask cheaper questions on solved lesson roles."""
 
-from . import analogy, engine, evaluation, learning, program, tactics
+from . import engine, evaluation, learning, program, tactics
 
 
 def _tree(bank, choices, roles):
@@ -36,7 +36,7 @@ def improve(strategy, bank, sources, *, native=False):
     """
     assessment = strategy.get("evaluation", {})
     episodes = assessment.get("episodes", ())
-    if (not sources or len(episodes) < 22 or strategy.get("truncated")
+    if (len(episodes) < 22 or strategy.get("truncated")
             or any(isinstance(r, dict) and r.get("status") == "active"
                    for r in strategy.values())):
         return None
@@ -45,12 +45,26 @@ def improve(strategy, bank, sources, *, native=False):
         raise ValueError("Practice requires distinct chronological lessons")
     roles = [e["candidate"] for e in episodes]
     donors = {name: r for name, r in sources.items() if name != strategy["name"]}
-    report = analogy.analyze(roles, donors, native=native)
-    if report["status"] != "supported":
-        return None
     data = evaluation.read((lessons[i], i, role) for i, role in enumerate(roles))
-    executable, future = learning._checked("analogy", report, data)
-    end, predicted = report["end"], future[0]
+    record = learning.discover(data, donors=donors, native=native)
+    decision = record["decision"]
+    if decision["status"] != "supported":
+        return None
+    support = decision["support"]
+    # All contributors share a single untouched price window. A later
+    # fitting or tie-breaking case cannot be scored for an earlier rule.
+    end = max(record[k]["end"] for k in support)
+    if len(roles) - end < 12:
+        return None
+    programs = {k: record["programs"][k] for k in support}
+
+    def forecast(pos):
+        outputs = [program.evaluate(expr, pos, roles[:pos]) for expr in programs.values()]
+        status, value = evaluation.agreement(outputs)
+        expected = roles[pos] if pos < len(roles) else decision["value"]
+        if status != "supported" or None in outputs or value != expected:
+            raise ValueError("Practice and independent execution disagree")
+        return value
 
     review = engine._SearchReview(strategy["sources"], bank)
     indices = list(review.signatures)
@@ -66,10 +80,12 @@ def improve(strategy, bank, sources, *, native=False):
 
     def prefer(role):
         # Keep a positive vote for every other possible answer.
-        weights = [1] * len(indices)
-        weights[role - 1] += len(indices)
-        return weights
+        return [program.evaluate(["add", 1, ["mul", len(indices), ["eq", i, ["input"]]]], role)
+                for i in indices]
 
+    predicted = forecast(len(roles))
+    if predicted not in indices:
+        return None
     weights = prefer(predicted)
     tree, depths = plan(weights)
     prior_input = strategy["tree"]["input"]
@@ -94,12 +110,10 @@ def improve(strategy, bank, sources, *, native=False):
         prices["rolling"] = prices[winner]
         for name, price in prices.items():
             controls[name] += price
-        forecast = program.evaluate(executable, i, roles[:i])
-        if forecast != actual:
-            raise ValueError("Practice and independent execution disagree")
-        price = plan(prefer(forecast))[1][actual]
+        role = forecast(i)
+        price = plan(prefer(role))[1][actual]
         cost += price
-        validation.append(dict(lesson=lessons[i], predicted=forecast, actual=actual,
+        validation.append(dict(lesson=lessons[i], predicted=role, actual=actual,
                                cost=price, uniform=prices["uniform"], policy=winner,
                                prices=prices))
         # A later run of successes cannot rescue a failed initial test.
@@ -114,8 +128,17 @@ def improve(strategy, bank, sources, *, native=False):
         raise ValueError("Practice and executable price comparison disagree")
     for row in validation:
         row["baseline"] = row["prices"][rival]
-    detail = {k: report[k] for k in ("source", "root", "axis", "end") if k in report}
-    detail.update(program=executable, predicted=predicted, weights=weights, validation=validation, cost=cost,
+    detail = dict(end=end, support=support, programs=programs,
+                  program=programs.get("analogy", programs[support[0]]))
+    if "analogy" in support:
+        report = record["analogy"]
+        detail.update({k: report[k] for k in ("source", "root", "axis") if k in report})
+    if "composition" in support:
+        report = record["composition"]
+        detail["composition"] = {k: report[k] for k in ("inputs", "cost", "source") if k in report}
+        if "source" in report:
+            detail.setdefault("source", report["source"])
+    detail.update(predicted=predicted, weights=weights, validation=validation, cost=cost,
                   controls=controls, rival=rival, baseline=controls[rival],
                   prior_input=prior_input, prior_cost=prior_cost, predicted_cost=depths[predicted])
     challenge = dict(name=strategy["name"], input=tree["input"],

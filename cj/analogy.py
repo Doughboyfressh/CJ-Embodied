@@ -2,7 +2,7 @@
 
 from itertools import combinations
 
-from . import evaluation, framework, inquiry
+from . import evaluation, framework, inquiry, program
 
 
 def _reroot(rows, root):
@@ -31,16 +31,14 @@ def _readout(source, root, design):
         old, new = classes[row[0]], classes[i]
         classes = [new if c == old else c for c in classes]
     model = dict(rows=rows, origins=origins, outputs=classes)
-    seen = {}
-    for t, y in enumerate(design):
-        group = framework.predict(model, t)
-        if design[seen.setdefault(group, t)] != y:
-            return None
-    if set(classes) != seen.keys():
+    groups = [framework.predict(model, t) for t in range(len(design))]
+    cells = program.fit_columns([groups], design)
+    if not cells or len(cells) != len(set(classes)):
         return None  # No later case can supply a missing output.
 
-    witnesses = [seen[c] for c in classes]
-    outputs = [design[t] for t in witnesses]
+    witnesses = [groups.index(c) for c in classes]
+    labels = dict(cells)
+    outputs = [labels[c] for c in classes]
     model["outputs"] = outputs
     prior = [source["outputs"][i] for i in states]
     pairs = list(combinations(range(len(states)), 2))

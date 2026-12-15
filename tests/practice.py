@@ -10,7 +10,8 @@ if __package__:
 else:
     from analogy import expand
     from assessment_trials import RULES, reference, route, trees
-from cj import analogy, inquiry, practice, program
+from cj import analogy, evaluation, inquiry, learning, practice, program
+from tools.challenges.second import binary_partitions
 
 
 CUTS = dict(zip(RULES, range(1, 5)))
@@ -43,6 +44,8 @@ class Practice(unittest.TestCase):
         self.assertEqual(set(result), {"tree", "challenge", "practice", "cost", "depth"})
         self.assertEqual(result["challenge"], dict(name="w", input=3, outputs=[10, 20]))
         detail = result["practice"]
+        self.assertEqual(detail["support"], ["analogy"])
+        self.assertEqual(detail["programs"], {"analogy": detail["program"]})
         self.assertEqual((detail["source"], detail["root"], detail["predicted"]), ("pulse", 0, 4))
         self.assertNotIn("axis", detail)
         expected = [RULES.index(r) + 1 for r in self.history[:34]]
@@ -68,6 +71,60 @@ class Practice(unittest.TestCase):
             self.assertEqual(row["prices"], prices)
             self.assertEqual(row["baseline"], prices[detail["rival"]])
             self.assertEqual(row["cost"], 1)
+
+    def test_discover_role_predictions_with_and_without_an_earlier_example(self):
+        # Independent synthetic roles exercise longer histories than fit
+        # alongside teaching all four schedules in a 256-command journal.
+        values = list(binary_partitions())
+        measured = evaluation.read((i + 1, i, y) for i, y in enumerate(values[:96]))
+        donor = learning.checked_source(measured)
+        roles = [(1, 2, 4)[y] for y in values]
+        for n, end, donors, savings in ((96, 72, {}, (32, 40)), (48, 36, dict(parts=donor), (16, 21))):
+            with self.subTest(episodes=n):
+                examples = [(101 + i, RULES[r - 1]) for i, r in enumerate(roles[:n])]
+                strategy = reference(RULES, CUTS, value, examples)[0]
+                original = deepcopy(strategy)
+                with patch.object(learning, "discover", wraps=learning.discover) as discover:
+                    result = practice.improve(strategy, BANK, donors)
+                discover.assert_called_once()
+                self.assertEqual(discover.call_args.args[0].prefix, roles[:n])
+                self.assertEqual(discover.call_args.kwargs["donors"], donors)
+                self.assertEqual(strategy, original)
+                detail = result["practice"]
+                self.assertIn("composition", detail["support"])
+                self.assertEqual(detail.get("source"), "parts" if donors else None)
+                self.assertEqual(detail["end"], end)
+                self.assertEqual(detail["composition"]["inputs"], [[0, 1], [1, 2], [2, 2]])
+                self.assertEqual(detail["composition"]["cost"], 19)
+                self.assertEqual((detail["cost"], detail["baseline"]), savings)
+                self.assertEqual([r["lesson"] for r in detail["validation"]],
+                                 [ref for ref, _ in examples[end:]])
+                self.assertEqual(detail["predicted"], roles[n])
+                self.assertEqual((detail["prior_cost"], detail["predicted_cost"]), (2, 1))
+                self.assertEqual(route(result["tree"], roles[n]), [result["challenge"]["input"]])
+                # A later continuation is checked independently of the
+                # price window and the receipt's recorded next role.
+                expr = detail["programs"]["composition"]
+                self.assertEqual(program.rollout(expr, roles[:end], len(roles) - end), roles[end:])
+
+    def test_agreeing_rules_share_one_unspent_price_window(self):
+        roles = expand([1, 4], [[0, 1], [1, 0]], 65)
+        examples = [(100 + i, RULES[r - 1]) for i, r in enumerate(roles[:64])]
+        strategy = reference(RULES, CUTS, value, examples)[0]
+        result = practice.improve(strategy, BANK, self.sources)
+        detail = result["practice"]
+        self.assertEqual(set(detail["support"]), {"analogy", "framework", "replacement"})
+        self.assertEqual((detail["end"], detail["cost"], detail["baseline"]), (48, 16, 19))
+        self.assertEqual([r["lesson"] for r in detail["validation"]], list(range(148, 164)))
+        for expr in detail["programs"].values():
+            self.assertEqual(program.rollout(expr, roles[:48], 17), roles[48:])
+
+    def test_shared_disagreement_can_withhold_a_cheap_question(self):
+        strategy = plan(self.history[:22])
+        blocked = dict(decision=dict(status="conflict", value=None))
+        with patch.object(learning, "discover", return_value=blocked) as discover:
+            self.assertIsNone(practice.improve(strategy, BANK, self.sources))
+        discover.assert_called_once()
 
     def test_tie_breakers_spend_two_cases_and_later_miss_revokes(self):
         a = expand([0, 0, 1, 0], [[0, 1], [1, 2, 3], [2, 1], [3, 2]])

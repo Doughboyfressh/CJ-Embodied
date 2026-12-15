@@ -45,12 +45,10 @@ def assess(series, model, end, sparse, *, native=False, verify=True):
 
 def _search(prefix, uniform, visible, factored, attempts):
     """Relax just one assumption at a time. Never use later scores to choose a branch."""
-    for cost in (0, 1, 2):
+    for level in (((True, True),), ((True, False), (False, True)), ((False, False),)):
         candidates = []
-        for same_width, same_label in ((True, True), (True, False), (False, True), (False, False)):
+        for same_width, same_label in level:
             if (uniform and not same_width) or (visible and not same_label):
-                continue
-            if 2 - same_width - same_label != cost:
                 continue
             result = framework.synthesize(prefix, uniform=same_width, visible=same_label)
             attempts.append(dict(design=len(prefix), uniform=same_width, visible=same_label,
@@ -59,11 +57,7 @@ def _search(prefix, uniform, visible, factored, attempts):
                 return None
             candidates.extend(result["models"])
         if candidates:
-            def size(m):
-                return len(m["rows"]), sum(map(len, m["rows"]))
-
-            minimum = min(map(size, candidates))
-            return [m for m in candidates if size(m) == minimum]
+            return evaluation.select(candidates, framework.size)
     if factored and len(set(prefix)) in (4, 6, 9):
         from . import factor
 
@@ -114,7 +108,7 @@ def distinctions(prefix, model):
 def _contrast(report, series, rivals, sparse):
     """A correction needs a new success against each previously failed proposal."""
     model, end, n = report["model"], report["end"], len(series)
-    lag = max(range(1, 13), key=lambda k: sum(series[t-k] == series[t] for t in range(12, end)))
+    lag = evaluation.copy_lag(series, end)
     report.update(copy_lag=lag, contrasts=[], unresolved=[])
     # A periodic copy baseline is fixed using only design measurements.
     def copy(i):

@@ -1,9 +1,17 @@
 """Infer a finite system of recurrences on residue classes of one sequence."""
 
+from . import evaluation
+
 
 MAX_STATES = 5
 MAX_WORK = 65536
 MAX_MODELS = 256
+
+
+def size(*graphs):
+    """A product pays for each component's states and edges once."""
+    rows = [row for graph in graphs for row in graph["rows"]]
+    return len(rows), sum(map(len, rows))
 
 
 def predict(model, n):
@@ -69,10 +77,10 @@ def synthesize(series, *, uniform=False, visible=False, _limit=None):
         raise ValueError("Expected 48 to 256 integer observations in the range 0 through 9999")
     symbols = len(set(series))
     limit = MAX_WORK if _limit is None else min(MAX_WORK, _limit)
-    work, best, models = 0, None, []
+    work, ranking = 0, evaluation.Ranking(limit=MAX_MODELS)
 
     def visit(prefixes, origins, rows):
-        nonlocal work, best, models
+        nonlocal work
         if work >= limit:
             raise _Limit
         work += 1
@@ -82,7 +90,7 @@ def synthesize(series, *, uniform=False, visible=False, _limit=None):
             return
         minimum = len(rows[0]) if uniform and rows else 2
         edges = sum(map(len, rows)) + minimum * (states - len(rows))
-        if best is not None and (states, edges) > best:
+        if ranking.cost is not None and (states, edges) > ranking.cost:
             return
 
         if not rows or rows[-1][-1] >= 0:
@@ -101,10 +109,7 @@ def synthesize(series, *, uniform=False, visible=False, _limit=None):
                 return
             if any(predict(model, i) != y for i, y in enumerate(series)):
                 return
-            if best is None or (states, edges) < best:
-                best, models = (states, edges), []
-            if len(models) <= MAX_MODELS:
-                models.append(model)
+            ranking.offer((states, edges), model)
             return
 
         state = len(rows) - 1
@@ -132,6 +137,7 @@ def synthesize(series, *, uniform=False, visible=False, _limit=None):
         visit((series,), ((0, 1),), ())
     except _Limit:
         return dict(status="budget", models=[], work=work)
+    models = ranking.winners
     if len(models) > MAX_MODELS:
         return dict(status="budget", models=[], work=work)
     models.sort(key=lambda model: model["rows"])

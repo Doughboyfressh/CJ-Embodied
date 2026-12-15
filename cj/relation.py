@@ -2,7 +2,7 @@
 
 from itertools import combinations, islice
 
-from . import correspondence, rewrite, transfer
+from . import correspondence, evaluation, rewrite, transfer
 from .relation_repair import repairs
 
 
@@ -63,9 +63,11 @@ def _design(prior, roles, stats):
 
 
 def _leaders(pool):
-    best = min(tuple(f["cost"]) for forms in pool.values() for f in forms)
-    return {g: [f for f in forms if tuple(f["cost"]) == best]
-            for g, forms in pool.items() if any(tuple(f["cost"]) == best for f in forms)}
+    derivations = ((g, f) for g, forms in pool.items() for f in forms)
+    leaders = {}
+    for grammar, form in evaluation.select(derivations, lambda pair: pair[1]["cost"]):
+        leaders.setdefault(grammar, []).append(form)
+    return leaders
 
 
 def _revise(form, edit):

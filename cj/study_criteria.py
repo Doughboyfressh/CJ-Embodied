@@ -3,6 +3,8 @@
 from fractions import Fraction
 from math import lcm
 
+from . import evaluation
+
 FEATURES = ("lag_count", "max_lag", "total_table_entries", "max_hidden_states",
             "min_support_along_current_path")
 
@@ -37,16 +39,16 @@ def _contrasts(rows):
     return len(groups) // 2, points
 
 
-def _fit(points, mass, net, depth):
+def _proposals(points, mass, net, depth):
     """Minimize weighted squared error for outcomes +1 and -1.
 
     A leaf predicts net/mass. A split gains the between-group sum of
     squares, plus any gain in its children. Evaluate even a zero-gain
     root because its children can reveal a conditional preference.
     """
-    best = Fraction(0), 0, Fraction(net, mass)
+    yield Fraction(0), 0, Fraction(net, mass)
     if abs(net) == mass:
-        return best
+        return
     for feature in range(len(FEATURES)):
         ordered = sorted(points, key=lambda row: row[0][feature])
         size = balance = 0
@@ -56,22 +58,20 @@ def _fit(points, mass, net, depth):
             threshold = values[feature]
             if threshold == ordered[i][0][feature]:
                 continue
-            num = (balance * mass - net * size) ** 2
-            den = mass * size * (mass - size)
+            gain = Fraction((balance * mass - net * size) ** 2, mass * size * (mass - size))
             if depth == 1:
-                if num * best[0].denominator <= den * best[0].numerator:
-                    continue
-                gain, splits = Fraction(num, den), 1
+                splits = 1
                 le, gt = Fraction(balance, size), Fraction(net - balance, mass - size)
             else:
                 a, m, le = _fit(ordered[:i], size, balance, depth - 1)
                 b, n, gt = _fit(ordered[i:], mass - size, net - balance, depth - 1)
-                gain, splits = Fraction(num, den) + a + b, 1 + m + n
-                # Prefer fewer splits, then the first feature and cut in order.
-                if (gain, -splits) <= (best[0], -best[1]):
-                    continue
-            best = gain, splits, (feature, threshold, le, gt)
-    return best
+                gain, splits = gain + a + b, 1 + m + n
+            yield gain, splits, (feature, threshold, le, gt)
+
+
+def _fit(points, mass, net, depth):
+    # Prefer fewer splits, then the first feature and cut in order.
+    return evaluation.choose(_proposals(points, mass, net, depth), lambda p: (-p[0], p[1]))
 
 
 def _scores(tree):

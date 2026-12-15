@@ -5292,8 +5292,9 @@ fn studyFilled(n: Int, value: Int) -> List {
     return result;
 }
 
-// Intern a nonnegative key with the first label offered. Each index has
-// more than twice as many slots as rows. Row and cell labels fit in 8 bits.
+// Intern a nonnegative key with the first label offered. A negative label
+// probes the frozen index without adding a cell. There are more than twice
+// as many slots as rows. Row and cell labels fit in 8 bits.
 fn studyIntern(index: List, key: Int, label: Int) -> Int {
     let slot: Int = key * 7919 % 104729 % size(index);
     let entry: Int = get(index, slot);
@@ -5302,7 +5303,7 @@ fn studyIntern(index: List, key: Int, label: Int) -> Int {
         slot = (slot + 1) % size(index);
         entry = get(index, slot);
     }
-    set(index, slot, key * 256 + label);
+    if label >= 0 { set(index, slot, key * 256 + label); }
     return label;
 }
 
@@ -6256,23 +6257,98 @@ fn heldOut(rows: List) -> Int {
     return sample(rows, 75, 125, 0, 0);
 }
 
+fn decisionFields(input: Text, limit: Int, digits: Int) -> List {
+    let fields: List = list();
+    let pos: Int = 0;
+    while pos < len(input) {
+        let stop: Int = pos;
+        while stop < len(input) && at(input, stop) != 10 { stop = stop + 1; }
+        if stop == len(input) || size(fields) >= limit { fail("Invalid decision input."); }
+        push(fields, natural(slice(input, pos, stop), digits));
+        pos = stop + 1;
+    }
+    return fields;
+}
+
+// Pack a fixed-width tuple of at most three symbols without collisions.
+// Only earlier outputs and the current coordinate are available to a key.
+fn combineKey(data: List, first: Int, history: List, t: Int) -> Int {
+    let key: Int = 0;
+    let i: Int = 3;
+    while i < first {
+        let op: Int = get(data, i);
+        let p: Int = get(data, i + 1);
+        let symbol: Int = 0;
+        if op == 0 { symbol = get(history, t - p); }
+        if op == 1 { symbol = get(history, t / p); }
+        if op == 2 { symbol = t % p; }
+        if op == 3 { symbol = t / p % p; }
+        key = key * 10000 + symbol;
+        i = i + 2;
+    }
+    return key;
+}
+
+// A proposal supplies only the schedule, features and measurements. Rebuild
+// the training rows, then freeze the table for every subsequent step.
+fn combineCheck(input: Text) -> Int {
+    if len(input) > 1304 { return fail("Oversized combination input."); }
+    let data: List = decisionFields(input, 265, 4);
+    if size(data) < 3 { return fail("Missing combination fields."); }
+    let n: Int = get(data, 0);
+    let end: Int = get(data, 1);
+    let width: Int = get(data, 2);
+    let first: Int = 3 + 2 * width;
+    let schedule: Bool = (end == 72 && n >= 96) || (end == 36 && n >= 48) || (end == 24 && n >= 36);
+    if !schedule || n > 256 || width < 1 || width > 3 || size(data) != first + n {
+        return fail("Invalid combination dimensions.");
+    }
+    let i: Int = 3;
+    let previous: Int = -1;
+    while i < first {
+        let op: Int = get(data, i);
+        let p: Int = get(data, i + 1);
+        if op > 3 || (op == 0 && (p < 1 || p > 12)) || (op > 0 && (p < 2 || p > 4)) {
+            return fail("Invalid combination feature.");
+        }
+        let feature: Int = op * 13 + p;
+        if feature <= previous { return fail("Invalid combination order."); }
+        previous = feature;
+        i = i + 2;
+    }
+    let index: List = studyFilled(2 * (end - 12) + 1, -1);
+    let history: List = list();
+    let t: Int = 0;
+    while t < end {
+        let observed: Int = get(data, first + t);
+        push(history, observed);
+        if t >= 12 {
+            let row: Int = studyIntern(index, combineKey(data, first, history, t), t);
+            if get(history, row) != observed { return fail("Conflicting combination cell."); }
+        }
+        t = t + 1;
+    }
+    // No teacher forcing. The held-out measurements can only veto a rollout.
+    while t <= n {
+        let row: Int = studyIntern(index, combineKey(data, first, history, t), -1);
+        if row < 0 { return fail("Unknown combination cell."); }
+        let y: Int = get(history, row);
+        if t < n && get(data, first + t) != y { return fail("Combination rollout failed."); }
+        push(history, y);
+        t = t + 1;
+    }
+    return print(str(get(history, n)));
+}
+
 // Fold checked stage predictions with the supported study proposals.
 // The caller supplies a verified permission ceiling. An observation
 // conflict or dissent can revoke it. A proposal can never increase it.
 // This pure operation cannot mutate a journal or issue a receipt.
 fn resolveClaims(input: Text) -> Int {
     // Presence, offset signed value, permission mask, observation conflict,
-    // candidate count and up to six individual unsigned predictions.
-    if len(input) > 46 { return fail("Oversized decision input."); }
-    let fields: List = list();
-    let pos: Int = 0;
-    while pos < len(input) {
-        let stop: Int = pos;
-        while stop < len(input) && at(input, stop) != 10 { stop = stop + 1; }
-        if stop == len(input) || size(fields) >= 11 { return fail("Invalid decision input."); }
-        push(fields, natural(slice(input, pos, stop), 7));
-        pos = stop + 1;
-    }
+    // candidate count and up to seven individual unsigned predictions.
+    if len(input) > 51 { return fail("Oversized decision input."); }
+    let fields: List = decisionFields(input, 12, 7);
     if size(fields) < 5 { return fail("Missing decision fields."); }
     let base: Int = get(fields, 0);
     let value: Int = get(fields, 1);
@@ -6304,6 +6380,7 @@ fn resolveClaims(input: Text) -> Int {
 }
 
 fn main() -> Int {
+    if argc() == 1 && arg(0) == "--combine" { return combineCheck(read()); }
     if argc() == 1 && arg(0) == "--resolve" { return resolveClaims(read()); }
     if argc() == 1 && arg(0) == "--product" { return productCheck(read()); }
     if argc() == 1 && arg(0) == "--framework" { return frameworkCheck(read()); }
